@@ -1,0 +1,188 @@
+import {
+  DEFAULT_EQ_PRESETS,
+  DEFAULT_EXCLUDED_FOLDERS,
+  DEFAULT_PARAMETRIC_BANDS,
+  SEED_DAC_DEVICES,
+} from './seedLibrary';
+import type {
+  DacDeviceProfile,
+  DiagnosticLogEntry,
+  DspSettings,
+  EqPreset,
+  LibrarySettings,
+  RepeatMode,
+  Track,
+} from './types';
+
+const STORAGE_KEY = 'vesper_hifi_state_v2';
+
+export interface PersistedState {
+  dsp: DspSettings;
+  eqPresets: EqPreset[];
+  dacProfiles: DacDeviceProfile[];
+  activeDacId: string;
+  librarySettings: LibrarySettings;
+  repeatMode: RepeatMode;
+  recentlyPlayedIds: string[];
+  trackOverrides: Record<
+    string,
+    Partial<
+      Pick<
+        Track,
+        | 'title'
+        | 'artist'
+        | 'album'
+        | 'genre'
+        | 'year'
+        | 'playCount'
+        | 'rating'
+        | 'lastPlayedPositionSec'
+        | 'lyricsOffsetMs'
+        | 'lrcLyrics'
+        | 'plainLyrics'
+        | 'lyricsSource'
+      >
+    >
+  >;
+  savedCustomPlaylists: { id: string; name: string; trackIds: string[] }[];
+  diagnosticLogs: DiagnosticLogEntry[];
+}
+
+export const DEFAULT_DSP_SETTINGS: DspSettings = {
+  pureMode: true,
+  eqEnabled: false,
+  eqMode: 'graphic',
+  activePresetId: 'flat',
+  bandGains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+  parametricBands: DEFAULT_PARAMETRIC_BANDS,
+  mseb: {
+    enabled: false,
+    bass: 0,
+    warmth: 0,
+    vocal: 0,
+    air: 0,
+    sibilance: 0,
+    soundstage: 0,
+  },
+  preampDb: 0,
+  autoPreamp: true,
+  bassBoostDb: 0,
+  virtualizerPct: 0,
+  crossfeedPct: 0,
+  channelSwap: false,
+  monoMode: false,
+  loudnessEnabled: false,
+  limiterEnabled: true,
+  balance: 0,
+  replayGainMode: 'album',
+  resamplerQuality: 'ultra-64bit',
+  crossfadeSec: 0,
+  playbackSpeed: 1.0,
+};
+
+export const DEFAULT_LIBRARY_SETTINGS: LibrarySettings = {
+  storagePermissionGranted: true,
+  excludedFolders: DEFAULT_EXCLUDED_FOLDERS,
+  includedFolders: [],
+  autoDetectContentObserver: true,
+  autoScanOnLaunch: true,
+  autoFetchOnlineLyrics: true,
+  visualizerMode: 'bars',
+  savedFolderLabel: null,
+  theme: {
+    mode: 'dark',
+    accentColor: '#f59e0b',
+    dynamicFromArt: true,
+    glassIntensityPct: 65,
+  },
+  scrobbleLastFm: false,
+  scrobbleListenBrainz: true,
+  sleepTimerMinutes: null,
+  sleepAfterCurrentTrack: false,
+};
+
+export function loadPersistedState(): PersistedState {
+  const fallback: PersistedState = {
+    dsp: DEFAULT_DSP_SETTINGS,
+    eqPresets: DEFAULT_EQ_PRESETS,
+    dacProfiles: SEED_DAC_DEVICES,
+    activeDacId: SEED_DAC_DEVICES[0].id,
+    librarySettings: DEFAULT_LIBRARY_SETTINGS,
+    repeatMode: 'folder',
+    recentlyPlayedIds: ['trk-14', 'trk-01', 'trk-03'],
+    trackOverrides: {},
+    savedCustomPlaylists: [
+      {
+        id: 'late-night-reference',
+        name: 'Late Night Reference Masters',
+        trackIds: ['trk-01', 'trk-03', 'trk-05', 'trk-09', 'trk-14'],
+      },
+    ],
+    diagnosticLogs: [
+      {
+        timestamp: new Date().toISOString(),
+        category: 'SCAN',
+        message: 'MediaStore initialized with nested folder index (including BD Band / Aftermath).',
+      },
+    ],
+  };
+
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<PersistedState>;
+    return {
+      dsp: {
+        ...DEFAULT_DSP_SETTINGS,
+        ...parsed.dsp,
+        mseb: { ...DEFAULT_DSP_SETTINGS.mseb, ...parsed.dsp?.mseb },
+        parametricBands: Array.isArray(parsed.dsp?.parametricBands)
+          ? parsed.dsp.parametricBands
+          : DEFAULT_PARAMETRIC_BANDS,
+      },
+      eqPresets:
+        Array.isArray(parsed.eqPresets) && parsed.eqPresets.length > 0
+          ? parsed.eqPresets
+          : DEFAULT_EQ_PRESETS,
+      dacProfiles:
+        Array.isArray(parsed.dacProfiles) && parsed.dacProfiles.length > 0
+          ? parsed.dacProfiles.map((d, idx) => ({
+              ...SEED_DAC_DEVICES[idx % SEED_DAC_DEVICES.length],
+              ...d,
+            }))
+          : SEED_DAC_DEVICES,
+      activeDacId: parsed.activeDacId || SEED_DAC_DEVICES[0].id,
+      librarySettings: {
+        ...DEFAULT_LIBRARY_SETTINGS,
+        ...parsed.librarySettings,
+        includedFolders: Array.isArray(parsed.librarySettings?.includedFolders)
+          ? parsed.librarySettings.includedFolders
+          : [],
+        theme: { ...DEFAULT_LIBRARY_SETTINGS.theme, ...parsed.librarySettings?.theme },
+      },
+      repeatMode: parsed.repeatMode || 'folder',
+      recentlyPlayedIds: Array.isArray(parsed.recentlyPlayedIds)
+        ? parsed.recentlyPlayedIds
+        : fallback.recentlyPlayedIds,
+      trackOverrides: parsed.trackOverrides || {},
+      savedCustomPlaylists: Array.isArray(parsed.savedCustomPlaylists)
+        ? parsed.savedCustomPlaylists
+        : fallback.savedCustomPlaylists,
+      diagnosticLogs: Array.isArray(parsed.diagnosticLogs)
+        ? parsed.diagnosticLogs.slice(-80)
+        : fallback.diagnosticLogs,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+export function savePersistedState(state: PersistedState): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // Ignore storage quota errors
+  }
+}

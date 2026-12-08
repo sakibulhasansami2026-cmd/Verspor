@@ -1,0 +1,257 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Globe, Minus, Pause, Play, Plus, RefreshCw, Upload, X } from 'lucide-react';
+import { formatDuration, getActiveLyricIndex, parseLrc } from '../core/libraryEngine';
+import type { Track } from '../core/types';
+
+interface FullLyricsModalProps {
+  open: boolean;
+  track: Track | null;
+  currentTimeSec: number;
+  isPlaying: boolean;
+  isFetchingOnline: boolean;
+  onlineLookupError: string | null;
+  onClose: () => void;
+  onSeek: (sec: number) => void;
+  onTogglePlay: () => void;
+  onAdjustOffsetMs: (trackId: string, deltaMs: number) => void;
+  onImportLrc: (trackId: string, lrcText: string) => void;
+  onFetchOnlineLyrics: (track: Track, forceRefresh?: boolean) => void;
+}
+
+export function FullLyricsModal({
+  open,
+  track,
+  currentTimeSec,
+  isPlaying,
+  isFetchingOnline,
+  onlineLookupError,
+  onClose,
+  onSeek,
+  onTogglePlay,
+  onAdjustOffsetMs,
+  onImportLrc,
+  onFetchOnlineLyrics,
+}: FullLyricsModalProps) {
+  const [userScrollingPausedUntil, setUserScrollingPausedUntil] = useState(0);
+  const modalScrollRef = useRef<HTMLDivElement | null>(null);
+  const activeLineRef = useRef<HTMLButtonElement | null>(null);
+
+  const offsetMs = track?.lyricsOffsetMs ?? 0;
+  const lines = useMemo(
+    () => (track ? parseLrc(track.lrcLyrics, offsetMs) : []),
+    [track, offsetMs]
+  );
+  const activeIdx = useMemo(
+    () => getActiveLyricIndex(lines, currentTimeSec),
+    [lines, currentTimeSec]
+  );
+
+  // Auto-scroll active line inside the modal container only (never scrolling window)
+  useEffect(() => {
+    if (!open || activeIdx < 0) return;
+    if (Date.now() < userScrollingPausedUntil) return;
+    const container = modalScrollRef.current;
+    const child = activeLineRef.current;
+    if (!container || !child) return;
+    const cRect = container.getBoundingClientRect();
+    const eRect = child.getBoundingClientRect();
+    const targetTop =
+      container.scrollTop + (eRect.top - cRect.top) - container.clientHeight / 2 + child.clientHeight / 2;
+    container.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
+  }, [open, activeIdx, userScrollingPausedUntil]);
+
+  if (!open || !track) return null;
+
+  const handleFileImport = async (file: File | undefined) => {
+    if (!file) return;
+    const text = await file.text();
+    onImportLrc(track.id, text);
+  };
+
+  const plainText = track.plainLyrics?.trim() || (lines.length === 0 ? track.lrcLyrics.trim() : '');
+  const sourceLabel =
+    track.lyricsSource === 'embedded'
+      ? 'Embedded Tag'
+      : track.lyricsSource === 'sidecar-lrc'
+      ? 'Sidecar .LRC'
+      : track.lyricsSource === 'online'
+      ? 'Online Auto-Fetch'
+      : track.lyricsSource === 'manual'
+      ? 'Imported .LRC'
+      : 'No Local Lyrics';
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Full-screen lyrics for ${track.title}`}
+      className="fixed inset-0 z-50 flex flex-col text-white"
+      style={{
+        backgroundColor: '#090a0f',
+        backgroundImage: `linear-gradient(160deg, ${track.dominantColor}cc 0%, #090a0f 75%)`,
+      }}
+    >
+      {/* Top Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-4 border-b border-white/15 bg-black/20 backdrop-blur-2xl">
+        <div className="min-w-0 flex-1">
+          <div className="truncate font-display text-lg font-semibold">{track.title}</div>
+          <div className="truncate text-xs text-white/75">
+            {track.artist} · {track.album} · {sourceLabel}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {/* Lyrics timing offset +/- 0.5s */}
+          {lines.length > 0 && (
+            <div className="flex items-center gap-1 rounded-xl bg-black/25 px-2 py-1 border border-white/15">
+              <button
+                type="button"
+                onClick={() => onAdjustOffsetMs(track.id, -500)}
+                aria-label="Delay lyrics by 0.5 seconds"
+                className="flex h-8 w-8 items-center justify-center rounded-lg hover:bg-white/15"
+              >
+                <Minus className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+              <span className="font-mono text-xs tabular-nums px-1.5">
+                {(offsetMs / 1000 >= 0 ? '+' : '') + (offsetMs / 1000).toFixed(1)}s
+              </span>
+              <button
+                type="button"
+                onClick={() => onAdjustOffsetMs(track.id, 500)}
+                aria-label="Advance lyrics by 0.5 seconds"
+                className="flex h-8 w-8 items-center justify-center rounded-lg hover:bg-white/15"
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            disabled={isFetchingOnline}
+            onClick={() => onFetchOnlineLyrics(track, true)}
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-black/25 px-3 text-xs font-medium border border-white/15 hover:bg-white/15 disabled:opacity-50"
+          >
+            {isFetchingOnline ? (
+              <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <Globe className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            <span>{isFetchingOnline ? 'Searching...' : 'Fetch Online'}</span>
+          </button>
+
+          <label className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-xl bg-black/25 px-3 text-xs font-medium border border-white/15 hover:bg-white/15">
+            <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="hidden sm:inline">Import .lrc</span>
+            <input
+              type="file"
+              accept=".lrc,.txt"
+              className="sr-only"
+              onChange={(e) => void handleFileImport(e.target.files?.[0])}
+            />
+          </label>
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close full-screen lyrics"
+            className="flex h-10 w-10 items-center justify-center rounded-xl bg-black/30 hover:bg-white/20"
+          >
+            <X className="h-5 w-5" aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+
+      {/* Scrollable Lyrics */}
+      <div
+        ref={modalScrollRef}
+        onWheel={() => setUserScrollingPausedUntil(Date.now() + 3000)}
+        onTouchMove={() => setUserScrollingPausedUntil(Date.now() + 3000)}
+        className="spotify-lyrics-mask flex-1 overflow-y-auto px-6 py-14 md:px-16"
+      >
+        <div className="mx-auto max-w-3xl space-y-6">
+          {lines.length > 0 ? (
+            lines.map((line, idx) => {
+              const isActive = idx === activeIdx;
+              const isPast = idx < activeIdx;
+              return (
+                <button
+                  key={`${line.timeSec}-${idx}`}
+                  ref={isActive ? activeLineRef : null}
+                  type="button"
+                  onClick={() => onSeek(line.timeSec)}
+                  className={`block w-full text-left transition-all duration-200 rounded-2xl px-4 py-2 ${
+                    isActive
+                      ? 'text-2xl md:text-4xl font-display font-semibold text-white scale-[1.01]'
+                      : isPast
+                      ? 'text-xl md:text-2xl font-display font-medium text-white/45 hover:text-white/80'
+                      : 'text-xl md:text-2xl font-display font-medium text-white/35 hover:text-white/80'
+                  }`}
+                >
+                  {line.words && isActive ? (
+                    <span className="flex flex-wrap gap-x-2 gap-y-1">
+                      {line.words.map((w, wi) => {
+                        const wordReached = currentTimeSec >= w.timeSec;
+                        return (
+                          <span
+                            key={`${w.timeSec}-${wi}`}
+                            className={wordReached ? 'text-white' : 'text-white/45'}
+                          >
+                            {w.text}
+                          </span>
+                        );
+                      })}
+                    </span>
+                  ) : (
+                    <span>{line.text}</span>
+                  )}
+                </button>
+              );
+            })
+          ) : plainText ? (
+            <div className="whitespace-pre-line text-xl md:text-2xl leading-relaxed text-white/85 font-display">
+              {plainText}
+            </div>
+          ) : (
+            <div className="py-20 text-center space-y-4">
+              <p className="text-base text-white/70">
+                {onlineLookupError || 'No embedded tag or sidecar .lrc lyrics found for this track.'}
+              </p>
+              <button
+                type="button"
+                disabled={isFetchingOnline}
+                onClick={() => onFetchOnlineLyrics(track, true)}
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-white px-5 text-sm font-semibold text-zinc-950 hover:opacity-90 disabled:opacity-50"
+              >
+                <Globe className="h-4 w-4" aria-hidden="true" />
+                <span>{isFetchingOnline ? 'Searching Online...' : 'Search Lyrics Online'}</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Bottom Mini Transport */}
+      <div className="flex items-center justify-between gap-4 px-6 py-4 border-t border-white/15 bg-black/35 backdrop-blur-md">
+        <span className="font-mono text-xs tabular-nums text-white/80">
+          {formatDuration(currentTimeSec)} / {formatDuration(track.durationSec)}
+        </span>
+        <button
+          type="button"
+          onClick={onTogglePlay}
+          aria-label={isPlaying ? 'Pause' : 'Play'}
+          className="flex h-12 w-12 items-center justify-center rounded-full bg-white text-zinc-950 hover:scale-105 transition-transform"
+        >
+          {isPlaying ? (
+            <Pause className="h-5 w-5 fill-current" aria-hidden="true" />
+          ) : (
+            <Play className="h-5 w-5 fill-current ml-0.5" aria-hidden="true" />
+          )}
+        </button>
+        <span className="text-xs text-white/65">
+          {lines.length > 0 ? 'Tap any line to seek' : plainText ? 'Unsynced Lyrics' : 'Offline Ready'}
+        </span>
+      </div>
+    </div>
+  );
+}

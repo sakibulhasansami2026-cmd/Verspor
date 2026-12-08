@@ -1,0 +1,6 @@
+{
+  "name": "Vesper Hi-Fi",
+  "description": "FLAC-first glass-UI Hi-Fi music player with bit-perfect USB DAC routing, hardware dB volume control, 10-band EQ, synced lyrics, and folder-aware library scanning.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

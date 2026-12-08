@@ -1,0 +1,549 @@
+import { useState } from 'react';
+import { ArrowLeft, Check, Cpu, Minus, Plus, ShieldCheck, Usb, Volume2 } from 'lucide-react';
+import { formatSampleRate, volumeStepToDb } from '../core/libraryEngine';
+import type { DetectedUsbDac } from '../core/usbDetector';
+import type {
+  DacDeviceProfile,
+  DacDigitalFilter,
+  DsdOutputMode,
+  DspSettings,
+  Track,
+} from '../core/types';
+
+interface UsbDacViewProps {
+  devices: DacDeviceProfile[];
+  activeDac: DacDeviceProfile;
+  detectedUsbDacs: DetectedUsbDac[];
+  currentTrack: Track | null;
+  dsp: DspSettings;
+  accentColor: string;
+  accentInkColor: string;
+  onSelectDac: (id: string) => void;
+  onUpdateDac: (id: string, patch: Partial<DacDeviceProfile>) => void;
+  onConnectUsbDac: () => Promise<DetectedUsbDac | null>;
+  onStepHardwareVolume: (deltaSteps: number) => void;
+  onSetVolumeStep: (step: number) => void;
+  onTogglePureMode: () => void;
+  onBack: () => void;
+}
+
+export function UsbDacView({
+  devices,
+  activeDac,
+  detectedUsbDacs,
+  currentTrack,
+  dsp,
+  accentColor,
+  accentInkColor,
+  onSelectDac,
+  onUpdateDac,
+  onConnectUsbDac,
+  onStepHardwareVolume,
+  onSetVolumeStep,
+  onTogglePureMode,
+  onBack,
+}: UsbDacViewProps) {
+  const [webUsbStatus, setWebUsbStatus] = useState<string | null>(null);
+
+  const handleProbeWebUsb = async () => {
+    const dev = await onConnectUsbDac();
+    if (dev) {
+      const idStr =
+        dev.vendorId !== undefined && dev.productId !== undefined
+          ? ` (${dev.vendorId.toString(16).padStart(4, '0')}:${dev.productId.toString(16).padStart(4, '0')})`
+          : '';
+      setWebUsbStatus(
+        `USB Exclusive Mode activated for ${dev.modelName}${idStr} · ${dev.chipsetHint}.`
+      );
+    } else {
+      setWebUsbStatus(
+        'No external USB Audio Class device selected or WebUSB unavailable; keeping active DAC profile.'
+      );
+    }
+  };
+
+  const trackSampleRate = currentTrack?.sampleRateHz ?? 96000;
+  const outputSampleRate =
+    activeDac.bitPerfectEnabled && activeDac.sampleRateAutoSwitch
+      ? Math.min(trackSampleRate, activeDac.maxSampleRateHz)
+      : Math.min(48000, activeDac.maxSampleRateHz);
+
+  return (
+    <section className="space-y-6">
+      <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+        <div className="space-y-2">
+          <button
+            type="button"
+            onClick={onBack}
+            className="inline-flex min-h-[34px] items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Back to Now Playing</span>
+          </button>
+          <h1 className="font-display text-2xl md:text-3xl font-semibold tracking-tight text-slate-900 dark:text-zinc-50">
+            USB DAC & 100-Step Hardware Volume
+          </h1>
+          <p className="text-sm text-slate-500 dark:text-zinc-400">
+            Direct UAC1/UAC2 isochronous routing, USB Exclusive mode, DSD output, digital filters, and gain stage controls.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => void handleProbeWebUsb()}
+          className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-slate-200 dark:border-white/[0.1] bg-white/80 dark:bg-white/[0.05] px-4 py-2 text-xs font-semibold text-slate-800 dark:text-zinc-100 whitespace-nowrap shrink-0 hover:bg-white dark:hover:bg-white/[0.1]"
+        >
+          <Usb className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
+          <span>Probe USB-C Audio Device</span>
+        </button>
+      </div>
+
+      {detectedUsbDacs.length > 0 && (
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-4 py-3 text-xs"
+          style={{ borderColor: `${accentColor}44`, backgroundColor: `${accentColor}12` }}
+        >
+          <div className="flex items-center gap-2 font-medium text-slate-900 dark:text-zinc-100">
+            <Usb className="h-4 w-4 shrink-0" style={{ color: accentColor }} aria-hidden="true" />
+            <span>
+              USB DAC Connected: <strong>{detectedUsbDacs[0].modelName}</strong>
+              {detectedUsbDacs[0].chipsetHint ? ` · ${detectedUsbDacs[0].chipsetHint}` : ''}
+            </span>
+          </div>
+          <span className="font-mono text-[11px]" style={{ color: accentColor }}>
+            {activeDac.usbExclusiveMode && activeDac.bitPerfectEnabled
+              ? 'USB Exclusive Bit-Perfect Active'
+              : 'Ready'}
+          </span>
+        </div>
+      )}
+
+      {webUsbStatus && (
+        <div className="rounded-xl border border-slate-200 dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.04] px-4 py-3 text-xs text-slate-700 dark:text-zinc-300">
+          {webUsbStatus}
+        </div>
+      )}
+
+      <div className="grid gap-6 lg:grid-cols-12">
+        {/* Device Profiles List (5 cols) */}
+        <div className="min-w-0 lg:col-span-5 rounded-3xl border border-slate-200 dark:border-white/[0.08] bg-white/85 dark:bg-white/[0.04] p-5 backdrop-blur-md space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="font-display text-base font-semibold text-slate-900 dark:text-zinc-100">
+              Output Devices & Per-DAC Profiles
+            </h2>
+            <span className="font-mono text-xs text-slate-500 dark:text-zinc-400">{devices.length} saved</span>
+          </div>
+
+          <div className="space-y-2">
+            {devices.map((dev) => {
+              const selected = dev.id === activeDac.id;
+              const liveMatch =
+                dev.isDetectedLive ||
+                detectedUsbDacs.some(
+                  (d) =>
+                    d.id === dev.id ||
+                    (d.sinkDeviceId && dev.sinkDeviceId === d.sinkDeviceId)
+                );
+              const vidPid =
+                dev.usbVendorId !== undefined && dev.usbProductId !== undefined
+                  ? ` · VID:PID ${dev.usbVendorId.toString(16).padStart(4, '0')}:${dev.usbProductId.toString(16).padStart(4, '0')}`
+                  : '';
+              return (
+                <button
+                  key={dev.id}
+                  type="button"
+                  onClick={() => onSelectDac(dev.id)}
+                  style={
+                    selected
+                      ? { borderColor: `${accentColor}88`, backgroundColor: `${accentColor}15` }
+                      : undefined
+                  }
+                  className={`w-full rounded-2xl border p-4 text-left transition-colors ${
+                    selected
+                      ? ''
+                      : 'border-slate-200 dark:border-white/[0.06] bg-slate-50/70 dark:bg-white/[0.02] hover:bg-slate-100 dark:hover:bg-white/[0.05]'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-semibold text-slate-900 dark:text-zinc-100 truncate">
+                          {dev.name}
+                        </span>
+                        {liveMatch && (
+                          <span
+                            className="font-mono text-[10px] font-semibold uppercase tracking-wide shrink-0"
+                            style={{ color: accentColor }}
+                          >
+                            Live USB
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-0.5 text-xs text-slate-500 dark:text-zinc-400">
+                        {dev.chipset}
+                        {vidPid}
+                      </div>
+                    </div>
+                    {selected && <Check className="h-4 w-4 shrink-0" style={{ color: accentColor }} aria-hidden="true" />}
+                  </div>
+                  <div className="mt-2 font-mono text-[11px] tabular-nums text-slate-500 dark:text-zinc-400">
+                    {dev.connectionType} · Max {dev.maxBitDepth}bit / {formatSampleRate(dev.maxSampleRateHz)}
+                    {dev.hasHardwareVolume ? ' · Hardware Vol' : ' · 64-bit TPDF Dither'}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Active DAC Controls (7 cols) */}
+        <div className="min-w-0 lg:col-span-7 space-y-6">
+          {/* 100-Step UAC2 Hardware Volume Control Card */}
+          <div className="rounded-3xl border border-slate-200 dark:border-white/[0.08] bg-white/85 dark:bg-white/[0.04] p-6 backdrop-blur-md space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <Volume2 className="h-5 w-5" style={{ color: accentColor }} aria-hidden="true" />
+                <div>
+                  <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-zinc-100">
+                    {activeDac.hasHardwareVolume
+                      ? '100-Step DAC Hardware Volume'
+                      : '100-Step 64-Bit Float Volume (Dithered Fallback)'}
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-zinc-400">
+                    {activeDac.hasHardwareVolume
+                      ? 'Fine 100-step attenuation mapped directly to UAC SET_CUR registers.'
+                      : 'Fixed-gain dongle detected; attenuating in 64-bit float with TPDF dither.'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="text-right">
+                <div
+                  className="font-mono text-2xl font-semibold tabular-nums"
+                  style={{ color: accentColor }}
+                  data-testid="dac-volume-readout"
+                >
+                  Step {activeDac.volumeStep}/100
+                </div>
+                <div className="font-mono text-xs tabular-nums text-slate-500 dark:text-zinc-400">
+                  {activeDac.currentDb.toFixed(1)} dB
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => onStepHardwareVolume(-2)}
+                aria-label="Decrease DAC volume by 2 steps"
+                className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 dark:border-white/[0.1] bg-slate-100 dark:bg-white/[0.05] text-slate-800 dark:text-zinc-100 hover:bg-slate-200/70 dark:hover:bg-white/[0.1] shrink-0"
+              >
+                <Minus className="h-4 w-4" aria-hidden="true" />
+              </button>
+
+              <div className="min-w-0 flex-1">
+                <label htmlFor="dac-hardware-volume-slider" className="sr-only">
+                  DAC hardware volume 0 to 100 steps
+                </label>
+                <input
+                  id="dac-hardware-volume-slider"
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={1}
+                  value={activeDac.volumeStep}
+                  onChange={(e) => onSetVolumeStep(Number(e.target.value))}
+                  className="vesper-slider w-full"
+                />
+                <div className="mt-1.5 flex justify-between font-mono text-[11px] tabular-nums text-slate-400 dark:text-zinc-500">
+                  <span>0 ({activeDac.minDb.toFixed(0)} dB)</span>
+                  <span>GET_RES: {activeDac.resDb} dB</span>
+                  <span>100 (+{activeDac.maxVolumeBoostDb.toFixed(1)} dB)</span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => onStepHardwareVolume(2)}
+                aria-label="Increase DAC volume by 2 steps"
+                className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 dark:border-white/[0.1] bg-slate-100 dark:bg-white/[0.05] text-slate-800 dark:text-zinc-100 hover:bg-slate-200/70 dark:hover:bg-white/[0.1] shrink-0"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            {/* Max Volume Boost + Gain Mode */}
+            <div className="grid gap-4 sm:grid-cols-2 border-t border-slate-200 dark:border-white/[0.06] pt-4">
+              <div className="space-y-2">
+                <div className="flex justify-between text-xs">
+                  <label htmlFor="max-volume-boost" className="font-medium text-slate-700 dark:text-zinc-300">
+                    Max Volume Boost
+                  </label>
+                  <span className="font-mono tabular-nums" style={{ color: accentColor }}>
+                    +{activeDac.maxVolumeBoostDb.toFixed(1)} dB
+                  </span>
+                </div>
+                <input
+                  id="max-volume-boost"
+                  type="range"
+                  min={0}
+                  max={6}
+                  step={0.5}
+                  value={activeDac.maxVolumeBoostDb}
+                  onChange={(e) => {
+                    const boost = Number(e.target.value);
+                    onUpdateDac(activeDac.id, {
+                      maxVolumeBoostDb: boost,
+                      currentDb: volumeStepToDb(activeDac.volumeStep, {
+                        ...activeDac,
+                        maxVolumeBoostDb: boost,
+                      }),
+                    });
+                  }}
+                  className="vesper-slider w-full"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <div className="text-xs font-medium text-slate-700 dark:text-zinc-300">
+                  Analog Output Gain
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  {(['low', 'high'] as const).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => onUpdateDac(activeDac.id, { gainMode: mode })}
+                      style={
+                        activeDac.gainMode === mode
+                          ? { backgroundColor: accentColor, color: accentInkColor }
+                          : undefined
+                      }
+                      className={`min-h-[36px] rounded-xl text-xs font-semibold capitalize transition-colors ${
+                        activeDac.gainMode === mode
+                          ? ''
+                          : 'border border-slate-200 dark:border-white/[0.08] bg-slate-100 dark:bg-white/[0.05] text-slate-700 dark:text-zinc-300'
+                      }`}
+                    >
+                      {mode === 'high' ? 'High (+3 dB)' : 'Low Gain'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Bit-Perfect Routing, DSD, Digital Filter & USB Buffer */}
+          <div className="rounded-3xl border border-slate-200 dark:border-white/[0.08] bg-white/85 dark:bg-white/[0.04] p-6 backdrop-blur-md space-y-5">
+            <div className="flex items-center gap-2.5">
+              <Cpu className="h-5 w-5" style={{ color: accentColor }} aria-hidden="true" />
+              <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-zinc-100">
+                Signal Routing, DSD & Digital Filter
+              </h2>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="rounded-2xl border border-slate-200 dark:border-white/[0.06] bg-slate-50 dark:bg-black/25 p-4">
+                <div className="text-xs text-slate-500 dark:text-zinc-400">Active Driver Path</div>
+                <div className="mt-1 font-mono text-xs text-slate-900 dark:text-zinc-100">{activeDac.driverPath}</div>
+              </div>
+              <div className="rounded-2xl border border-slate-200 dark:border-white/[0.06] bg-slate-50 dark:bg-black/25 p-4">
+                <div className="text-xs text-slate-500 dark:text-zinc-400">Clock Rate Status</div>
+                <div className="mt-1 font-mono text-xs tabular-nums font-medium" style={{ color: accentColor }}>
+                  Source {formatSampleRate(trackSampleRate)} → DAC {formatSampleRate(outputSampleRate)}
+                </div>
+              </div>
+            </div>
+
+            {/* DSD Mode + Digital Filter + USB Buffer */}
+            <div className="grid gap-4 sm:grid-cols-3">
+              <div>
+                <label htmlFor="dsd-mode-select" className="block text-xs font-medium text-slate-700 dark:text-zinc-300 mb-1.5">
+                  DSD Output Mode
+                </label>
+                <select
+                  id="dsd-mode-select"
+                  value={activeDac.dsdMode}
+                  onChange={(e) =>
+                    onUpdateDac(activeDac.id, { dsdMode: e.target.value as DsdOutputMode })
+                  }
+                  className="h-10 w-full rounded-xl border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-zinc-900 px-3 text-xs text-slate-900 dark:text-zinc-100"
+                >
+                  <option value="native" disabled={!activeDac.supportsNativeDsd}>
+                    Native DSD
+                  </option>
+                  <option value="dop" disabled={!activeDac.supportsDsdDop}>
+                    DoP (DSD over PCM)
+                  </option>
+                  <option value="pcm">DSD → PCM Convert</option>
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="dac-filter-select" className="block text-xs font-medium text-slate-700 dark:text-zinc-300 mb-1.5">
+                  DAC Digital Filter
+                </label>
+                <select
+                  id="dac-filter-select"
+                  value={activeDac.digitalFilter}
+                  onChange={(e) =>
+                    onUpdateDac(activeDac.id, {
+                      digitalFilter: e.target.value as DacDigitalFilter,
+                    })
+                  }
+                  className="h-10 w-full rounded-xl border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-zinc-900 px-3 text-xs text-slate-900 dark:text-zinc-100"
+                >
+                  <option value="fast-linear">Fast Roll-off Linear</option>
+                  <option value="slow-linear">Slow Roll-off Linear</option>
+                  <option value="minimum-phase">Minimum Phase</option>
+                  <option value="nos">NOS (Non-Oversampling)</option>
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="usb-buffer-select" className="block text-xs font-medium text-slate-700 dark:text-zinc-300 mb-1.5">
+                  USB Buffer Size
+                </label>
+                <select
+                  id="usb-buffer-select"
+                  value={activeDac.usbBufferMs}
+                  onChange={(e) =>
+                    onUpdateDac(activeDac.id, {
+                      usbBufferMs: Number(e.target.value) as 10 | 20 | 40 | 80,
+                    })
+                  }
+                  className="h-10 w-full rounded-xl border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-zinc-900 px-3 font-mono text-xs text-slate-900 dark:text-zinc-100"
+                >
+                  <option value={10}>10 ms (Ultra Low)</option>
+                  <option value={20}>20 ms (Balanced)</option>
+                  <option value={40}>40 ms (Safe)</option>
+                  <option value={80}>80 ms (Max Stability)</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Hardware Routing Switches */}
+            <div className="divide-y divide-slate-200/70 dark:divide-white/[0.06]">
+              <div className="flex items-center justify-between py-3 gap-4">
+                <div>
+                  <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">USB Exclusive Mode</div>
+                  <div className="text-xs text-slate-500 dark:text-zinc-400">
+                    Claim direct UAC2 USB interface access and mute system notifications during playback.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={activeDac.usbExclusiveMode}
+                  onClick={() =>
+                    onUpdateDac(activeDac.id, { usbExclusiveMode: !activeDac.usbExclusiveMode })
+                  }
+                  style={
+                    activeDac.usbExclusiveMode
+                      ? { backgroundColor: accentColor, color: accentInkColor }
+                      : undefined
+                  }
+                  className={`min-h-[38px] min-w-[78px] rounded-xl px-3 text-xs font-semibold transition-colors ${
+                    activeDac.usbExclusiveMode
+                      ? ''
+                      : 'bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-zinc-300'
+                  }`}
+                >
+                  {activeDac.usbExclusiveMode ? 'Exclusive' : 'Shared'}
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between py-3 gap-4">
+                <div>
+                  <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">Bit-Perfect Mixer Bypass</div>
+                  <div className="text-xs text-slate-500 dark:text-zinc-400">
+                    Bypass Android 48 kHz AudioFlinger resampler when USB DAC is attached.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={activeDac.bitPerfectEnabled}
+                  onClick={() =>
+                    onUpdateDac(activeDac.id, { bitPerfectEnabled: !activeDac.bitPerfectEnabled })
+                  }
+                  style={
+                    activeDac.bitPerfectEnabled
+                      ? { backgroundColor: accentColor, color: accentInkColor }
+                      : undefined
+                  }
+                  className={`min-h-[38px] min-w-[78px] rounded-xl px-3 text-xs font-semibold transition-colors ${
+                    activeDac.bitPerfectEnabled
+                      ? ''
+                      : 'bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-zinc-300'
+                  }`}
+                >
+                  {activeDac.bitPerfectEnabled ? 'Enabled' : 'Off'}
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between py-3 gap-4">
+                <div>
+                  <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">Pure Mode (Bypass EQ/MSEB)</div>
+                  <div className="text-xs text-slate-500 dark:text-zinc-400">
+                    Keep PCM untouched; turn off to enable MSEB, Parametric EQ, and Crossfeed.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={dsp.pureMode}
+                  onClick={onTogglePureMode}
+                  style={dsp.pureMode ? { backgroundColor: accentColor, color: accentInkColor } : undefined}
+                  className={`min-h-[38px] min-w-[78px] rounded-xl px-3 text-xs font-semibold transition-colors ${
+                    dsp.pureMode ? '' : 'bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-zinc-300'
+                  }`}
+                >
+                  {dsp.pureMode ? 'Pure' : 'DSP'}
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between py-3 gap-4">
+                <div>
+                  <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">Sample Rate Auto-Switch</div>
+                  <div className="text-xs text-slate-500 dark:text-zinc-400">
+                    Match DAC clock dynamically (44.1 / 48 / 88.2 / 96 / 192 / 384 kHz).
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={activeDac.sampleRateAutoSwitch}
+                  onClick={() =>
+                    onUpdateDac(activeDac.id, {
+                      sampleRateAutoSwitch: !activeDac.sampleRateAutoSwitch,
+                    })
+                  }
+                  style={
+                    activeDac.sampleRateAutoSwitch
+                      ? { backgroundColor: accentColor, color: accentInkColor }
+                      : undefined
+                  }
+                  className={`min-h-[38px] min-w-[78px] rounded-xl px-3 text-xs font-semibold transition-colors ${
+                    activeDac.sampleRateAutoSwitch
+                      ? ''
+                      : 'bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-zinc-300'
+                  }`}
+                >
+                  {activeDac.sampleRateAutoSwitch ? 'Auto' : 'Fixed'}
+                </button>
+              </div>
+            </div>
+
+            {activeDac.bitPerfectEnabled && dsp.pureMode && (
+              <div className="flex items-center gap-2 pt-1 text-xs font-medium" style={{ color: accentColor }}>
+                <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Bit-perfect hardware chain verified: zero software resampling or gain scaling.</span>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}

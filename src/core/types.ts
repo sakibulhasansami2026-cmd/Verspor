@@ -1,0 +1,239 @@
+export type AudioCodec = 'FLAC' | 'ALAC' | 'WAV' | 'DSD' | 'OPUS' | 'MP3' | 'AAC';
+
+export type StorageRoot = 'Internal Storage' | 'SD Card' | 'Local Folder';
+
+export type VisualizerMode = 'bars' | 'waveform' | 'halo' | 'vu';
+
+export type LyricsSource = 'embedded' | 'sidecar-lrc' | 'online' | 'manual' | 'none';
+
+export interface SynthProfile {
+  rootHz: number;
+  scaleIntervals: number[];
+  tempoBpm: number;
+  timbre: 'warm-piano' | 'analog-pad' | 'cello-strings' | 'acoustic-pluck' | 'quartz-bell';
+}
+
+export interface CueChapter {
+  trackNumber: number;
+  title: string;
+  performer: string;
+  startSec: number;
+}
+
+export interface Track {
+  id: string;
+  title: string;
+  artist: string;
+  albumArtist: string;
+  album: string;
+  genre: string;
+  year: number;
+  trackNumber: number;
+  discNumber: number;
+  totalTracks?: number;
+  totalDiscs?: number;
+  composer?: string;
+  conductor?: string;
+  lyricist?: string;
+  performer?: string;
+  bpm?: number;
+  isrc?: string;
+  publisher?: string;
+  catalogNumber?: string;
+  copyright?: string;
+  encoder?: string;
+  comment?: string;
+  mood?: string;
+  language?: string;
+  grouping?: string;
+  md5Signature?: string;
+  channels?: number;
+  totalSamples?: number;
+  replayGainTrackPeak?: number;
+  replayGainAlbumPeak?: number;
+  rawTags?: Record<string, string[]>;
+  durationSec: number;
+  codec: AudioCodec;
+  bitDepth: 16 | 24 | 32 | 1;
+  sampleRateHz: number;
+  bitrateKbps: number;
+  fileSizeBytes: number;
+  replayGainTrackDb: number;
+  replayGainAlbumDb: number;
+  folderPath: string;
+  storageRoot: StorageRoot;
+  fileName: string;
+  artUrl: string | null;
+  dominantColor: string;
+  lrcLyrics: string;
+  plainLyrics?: string;
+  lyricsSource?: LyricsSource;
+  lyricsOffsetMs?: number;
+  playCount: number;
+  rating?: number; // 0..5
+  addedAt: number;
+  lastPlayedPositionSec: number;
+  isLocalFile?: boolean;
+  objectUrl?: string;
+  synthProfile?: SynthProfile;
+  cueChapters?: CueChapter[];
+}
+
+export type DsdOutputMode = 'native' | 'dop' | 'pcm';
+export type DacGainMode = 'low' | 'high';
+export type DacDigitalFilter = 'fast-linear' | 'slow-linear' | 'minimum-phase' | 'nos';
+
+export interface DacDeviceProfile {
+  id: string;
+  name: string;
+  chipset: string;
+  connectionType: 'USB-C OTG' | 'Internal AudioTrack' | 'Bluetooth LDAC';
+  driverPath: 'Path A (Android 14+ Bit-Perfect Mixer)' | 'Path B (Custom NDK libusb UAC2)' | 'Android AudioTrack';
+  maxSampleRateHz: number;
+  maxBitDepth: 16 | 24 | 32;
+  supportsDsdDop: boolean;
+  supportsNativeDsd: boolean;
+  hasHardwareVolume: boolean;
+  minDb: number;
+  maxDb: number;
+  resDb: number;
+  currentDb: number;
+  volumeStep: number; // 0..100 HiBy-style 100-step volume
+  maxVolumeBoostDb: number; // 0..6 dB max headroom/boost
+  gainMode: DacGainMode;
+  usbExclusiveMode: boolean;
+  bitPerfectEnabled: boolean;
+  sampleRateAutoSwitch: boolean;
+  dsdMode: DsdOutputMode;
+  digitalFilter: DacDigitalFilter;
+  usbBufferMs: 10 | 20 | 40 | 80;
+  usbVendorId?: number;
+  usbProductId?: number;
+  sinkDeviceId?: string;
+  isDetectedLive?: boolean;
+}
+
+export const EQ_FREQUENCIES = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000] as const;
+
+export interface EqPreset {
+  id: string;
+  name: string;
+  gains: number[]; // length 10, dB (-12 to +12)
+  isCustom?: boolean;
+}
+
+export type ParametricFilterType = 'peaking' | 'lowshelf' | 'highshelf' | 'highpass' | 'lowpass';
+
+export interface ParametricBand {
+  id: string;
+  freqHz: number; // 20..20000
+  gainDb: number; // -15..+15
+  q: number; // 0.3..12.0
+  type: ParametricFilterType;
+  enabled: boolean;
+}
+
+export interface MsebSettings {
+  enabled: boolean;
+  bass: number; // -10..+10 (Overall bass & sub-bass weight)
+  warmth: number; // -10..+10 (Mid-bass / lower-mid thickness)
+  vocal: number; // -10..+10 (Vocal presence 1-3kHz)
+  air: number; // -10..+10 (Ultra-high air 10-16kHz)
+  sibilance: number; // -10..+10 (6-8kHz crispness vs softened)
+  soundstage: number; // 0..100 (Crossfeed / spatial width)
+}
+
+export type ReplayGainMode = 'off' | 'track' | 'album';
+export type EqEngineMode = 'graphic' | 'parametric';
+export type ResamplerQuality = 'standard' | 'sox-high' | 'ultra-64bit';
+
+export interface DspSettings {
+  pureMode: boolean; // true = bit-perfect bypasses all DSP
+  eqEnabled: boolean;
+  eqMode: EqEngineMode;
+  activePresetId: string;
+  bandGains: number[]; // length 10
+  parametricBands: ParametricBand[];
+  mseb: MsebSettings;
+  preampDb: number; // -12..+6
+  autoPreamp: boolean;
+  bassBoostDb: number; // 0..12
+  virtualizerPct: number; // 0..100
+  crossfeedPct: number; // 0..100 headphone speaker feel
+  channelSwap: boolean;
+  monoMode: boolean;
+  loudnessEnabled: boolean;
+  limiterEnabled: boolean;
+  balance: number; // -1 (Left) .. 0 .. +1 (Right)
+  replayGainMode: ReplayGainMode;
+  resamplerQuality: ResamplerQuality;
+  crossfadeSec: number; // 0..12
+  playbackSpeed: number; // 0.5..2.0
+}
+
+export type ThemeMode = 'dark' | 'amoled' | 'light';
+
+export interface ThemeSettings {
+  mode: ThemeMode;
+  accentColor: string;
+  dynamicFromArt: boolean;
+  glassIntensityPct: number; // 20..100
+}
+
+export interface LibrarySettings {
+  storagePermissionGranted: boolean;
+  excludedFolders: string[];
+  includedFolders: string[]; // empty = all folders (except excluded)
+  autoDetectContentObserver: boolean;
+  autoScanOnLaunch: boolean;
+  autoFetchOnlineLyrics: boolean;
+  visualizerMode: VisualizerMode;
+  savedFolderLabel: string | null;
+  theme: ThemeSettings;
+  scrobbleLastFm: boolean;
+  scrobbleListenBrainz: boolean;
+  sleepTimerMinutes: number | null;
+  sleepAfterCurrentTrack: boolean;
+}
+
+export interface FolderNode {
+  path: string;
+  name: string;
+  storageRoot: StorageRoot;
+  trackCount: number;
+  subfolders: FolderNode[];
+}
+
+export interface NestedFolderNode {
+  path: string;
+  name: string;
+  parentPath: string | null;
+  depth: number;
+  storageRoot: StorageRoot;
+  directTracks: Track[];
+  subfolders: NestedFolderNode[];
+  totalTrackCount: number;
+}
+
+export interface LyricWordToken {
+  timeSec: number;
+  text: string;
+}
+
+export interface LyricLine {
+  timeSec: number;
+  text: string;
+  words?: LyricWordToken[];
+}
+
+export type AppSection = 'home' | 'library' | 'search' | 'settings' | 'playing' | 'equalizer' | 'dac';
+export type LibraryTab = 'songs' | 'folders' | 'albums' | 'artists' | 'playlists';
+export type CodecFilter = 'all' | 'flac' | 'hires' | 'dsd';
+export type SortField = 'title' | 'artist' | 'sampleRate' | 'addedAt';
+export type RepeatMode = 'folder' | 'all' | 'one' | 'once' | 'off';
+
+export interface DiagnosticLogEntry {
+  timestamp: string;
+  category: 'SCAN' | 'DAC' | 'DSP' | 'PLAYBACK' | 'THEME' | 'LYRICS';
+  message: string;
+}

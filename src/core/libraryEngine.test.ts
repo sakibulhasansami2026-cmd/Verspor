@@ -1,0 +1,290 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildFolderTree,
+  buildNestedFolderTree,
+  clampDacVolumeDb,
+  computeAutoPreampDb,
+  computeMsebFilters,
+  dbToLinearGain,
+  exportToM3u,
+  filterActiveLibrary,
+  findDuplicateTracks,
+  formatOutputRoute,
+  formatTrackSpec,
+  getActiveLyricIndex,
+  getBreadcrumbsForPath,
+  getCompleteTrackMetadataRows,
+  getContrastTextColor,
+  getFolderNodeAtPath,
+  getNextSequentialFolderTracks,
+  getSmartPlaylistTracks,
+  parseCueSheet,
+  parseLrc,
+  parseM3uPaths,
+  resolveEffectiveDsp,
+  resolveNextPlaybackAction,
+  searchTracks,
+  stepDacVolume100,
+  volumeStepToDb,
+} from './libraryEngine';
+import { DEFAULT_EXCLUDED_FOLDERS, DEFAULT_PARAMETRIC_BANDS, SEED_DAC_DEVICES, SEED_TRACKS } from './seedLibrary';
+import { inferDacCapabilities, isLikelyExternalUsbAudioLabel } from './usbDetector';
+import type { DspSettings } from './types';
+
+const baseDsp: DspSettings = {
+  pureMode: false,
+  eqEnabled: true,
+  eqMode: 'graphic',
+  activePresetId: 'harman',
+  bandGains: [3, 2, 0, -1, 0, 1, 2, 3, 2, 1],
+  parametricBands: DEFAULT_PARAMETRIC_BANDS,
+  mseb: {
+    enabled: false,
+    bass: 0,
+    warmth: 0,
+    vocal: 0,
+    air: 0,
+    sibilance: 0,
+    soundstage: 0,
+  },
+  preampDb: 0,
+  autoPreamp: true,
+  bassBoostDb: 4,
+  virtualizerPct: 25,
+  crossfeedPct: 20,
+  channelSwap: false,
+  monoMode: false,
+  loudnessEnabled: false,
+  limiterEnabled: true,
+  balance: -0.2,
+  replayGainMode: 'track',
+  resamplerQuality: 'ultra-64bit',
+  crossfadeSec: 4,
+  playbackSpeed: 1,
+};
+
+test('filterActiveLibrary excludes WhatsApp and Call Recordings folders and supports whitelist inclusion', () => {
+  const active = filterActiveLibrary(SEED_TRACKS, DEFAULT_EXCLUDED_FOLDERS);
+  assert.equal(active.some((t) => t.folderPath.includes('WhatsApp Audio')), false);
+  assert.equal(active.some((t) => t.folderPath.includes('Recordings/Call')), false);
+  assert.ok(active.length >= 10);
+
+  const focused = filterActiveLibrary(
+    SEED_TRACKS,
+    DEFAULT_EXCLUDED_FOLDERS,
+    ['/Internal Storage/Music/BD Band']
+  );
+  assert.equal(focused.length, 3);
+  assert.ok(focused.every((t) => t.folderPath.includes('/BD Band/')));
+});
+
+test('searchTracks matches multi-token queries across artist, codec, and folder', () => {
+  const results = searchTracks(SEED_TRACKS, 'nadia flac', 'flac', 'sampleRate');
+  assert.equal(results.length, 2);
+  assert.equal(results[0].artist, 'Nadia Rahman');
+});
+
+test('buildFolderTree groups tracks by exact storage folder path', () => {
+  const active = filterActiveLibrary(SEED_TRACKS, DEFAULT_EXCLUDED_FOLDERS);
+  const folders = buildFolderTree(active);
+  const obsidian = folders.find((f) => f.name === 'Obsidian Resonance');
+  assert.ok(obsidian);
+  assert.equal(obsidian.trackCount, 2);
+  assert.equal(obsidian.storageRoot, 'SD Card');
+});
+
+test('buildNestedFolderTree supports hierarchical drill-down and auto-next folder sequence', () => {
+  const active = filterActiveLibrary(SEED_TRACKS, DEFAULT_EXCLUDED_FOLDERS);
+  const root = buildNestedFolderTree(active);
+
+  const bdBand = getFolderNodeAtPath(root, '/Internal Storage/Music/BD Band');
+  assert.equal(bdBand.name, 'BD Band');
+  assert.equal(bdBand.subfolders.length, 2);
+  assert.equal(bdBand.totalTrackCount, 3);
+
+  const aftermath = getFolderNodeAtPath(root, '/Internal Storage/Music/BD Band/Aftermath');
+  assert.equal(aftermath.directTracks.length, 2);
+
+  const crumbs = getBreadcrumbsForPath(aftermath.path);
+  assert.equal(crumbs[crumbs.length - 1].name, 'Aftermath');
+  assert.equal(crumbs[crumbs.length - 2].name, 'BD Band');
+
+  const nextFolder = getNextSequentialFolderTracks(root, aftermath.path);
+  assert.ok(nextFolder);
+  assert.equal(nextFolder.folderName, 'Nemesis');
+});
+
+test('resolveNextPlaybackAction honors Play Once, Repeat One, and Folder Auto-Next', () => {
+  const active = filterActiveLibrary(SEED_TRACKS, DEFAULT_EXCLUDED_FOLDERS);
+  const root = buildNestedFolderTree(active);
+  const aftermath = getFolderNodeAtPath(root, '/Internal Storage/Music/BD Band/Aftermath');
+  const lastInAftermath = aftermath.directTracks[aftermath.directTracks.length - 1];
+
+  // Play Once stops cleanly
+  const onceRes = resolveNextPlaybackAction({
+    queue: aftermath.directTracks,
+    currentTrack: aftermath.directTracks[0],
+    repeatMode: 'once',
+    shuffle: false,
+    folderRoot: root,
+  });
+  assert.equal(onceRes.action, 'stop');
+
+  // Repeat One restarts same track
+  const oneRes = resolveNextPlaybackAction({
+    queue: aftermath.directTracks,
+    currentTrack: aftermath.directTracks[0],
+    repeatMode: 'one',
+    shuffle: false,
+    folderRoot: root,
+  });
+  assert.equal(oneRes.action, 'restart');
+
+  // Folder mode auto-advances from end of Aftermath to Nemesis
+  const folderRes = resolveNextPlaybackAction({
+    queue: aftermath.directTracks,
+    currentTrack: lastInAftermath,
+    repeatMode: 'folder',
+    shuffle: false,
+    folderRoot: root,
+  });
+  assert.equal(folderRes.action, 'switch-folder');
+  if (folderRes.action === 'switch-folder') {
+    assert.equal(folderRes.folderName, 'Nemesis');
+    assert.equal(folderRes.track.artist, 'Nemesis');
+  }
+});
+
+test('resolveEffectiveDsp bypasses EQ, MSEB, Crossfeed, ReplayGain, and crossfade in Pure Bit-Perfect Mode', () => {
+  const dac = SEED_DAC_DEVICES[0];
+  const track = SEED_TRACKS[0];
+
+  const pureResult = resolveEffectiveDsp(track, { ...baseDsp, pureMode: true }, dac);
+  assert.equal(pureResult.isBitPerfectPath, true);
+  assert.equal(pureResult.eqActive, false);
+  assert.deepEqual(pureResult.effectiveBandGains, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  assert.equal(pureResult.effectiveCrossfadeSec, 0);
+  assert.equal(pureResult.effectiveReplayGainDb, 0);
+  assert.equal(pureResult.effectiveCrossfeedPct, 0);
+  assert.equal(pureResult.msebFilters.length, 0);
+
+  const dspResult = resolveEffectiveDsp(track, { ...baseDsp, pureMode: false }, dac);
+  assert.equal(dspResult.isBitPerfectPath, false);
+  assert.equal(dspResult.eqActive, true);
+  assert.equal(dspResult.effectiveCrossfadeSec, 4);
+  assert.equal(dspResult.effectiveCrossfeedPct, 20);
+  assert.ok(dspResult.effectivePreampDb < 0); // autoPreamp guards headroom
+});
+
+test('100-step DAC volume math maps linearly to dB and clamps cleanly', () => {
+  const dac = SEED_DAC_DEVICES[0]; // min -60, max 0, volumeStep 70 => -18.0 dB
+  assert.equal(volumeStepToDb(0, dac), -60);
+  assert.equal(volumeStepToDb(100, dac), 0);
+  assert.equal(volumeStepToDb(70, dac), -18.0);
+
+  const stepped = stepDacVolume100(dac, 5);
+  assert.equal(stepped.volumeStep, 75);
+  assert.equal(stepped.currentDb, -15.0);
+
+  assert.equal(clampDacVolumeDb(5, dac), 0);
+  assert.equal(clampDacVolumeDb(-100, dac), -60);
+  assert.equal(dbToLinearGain(0), 1);
+  assert.equal(dbToLinearGain(-60), 0);
+});
+
+test('MSEB filters and Auto Pre-amp calculate expected biquad bands and headroom', () => {
+  const filters = computeMsebFilters({
+    enabled: true,
+    bass: 5,
+    warmth: 2,
+    vocal: 3,
+    air: 4,
+    sibilance: -2,
+    soundstage: 40,
+  });
+  assert.equal(filters.length, 5);
+  assert.equal(filters[0].freqHz, 75);
+  assert.equal(filters[0].gainDb, 4);
+  assert.equal(computeAutoPreampDb(baseDsp), -4);
+});
+
+test('formatTrackSpec and formatOutputRoute include USB Exclusive and DSD mode', () => {
+  const track = SEED_TRACKS[0];
+  const dac = SEED_DAC_DEVICES[0];
+  assert.equal(formatTrackSpec(track), 'FLAC · 24bit · 96 kHz · 2,840 kbps');
+  assert.equal(
+    formatOutputRoute(track, dac, { ...baseDsp, pureMode: true }),
+    'FLAC 24bit / 96 kHz → FiiO KA17 Desktop Mode (USB Exclusive Bit-Perfect)'
+  );
+});
+
+test('parseLrc supports word-level karaoke tokens, timing offset, and binary search', () => {
+  const lines = parseLrc(SEED_TRACKS[0].lrcLyrics, 500);
+  assert.equal(lines.length, 7);
+  assert.ok(lines[0].words && lines[0].words.length >= 5);
+  assert.equal(lines[0].timeSec, 0.5);
+  assert.equal(getActiveLyricIndex(lines, 18.0), 2);
+});
+
+test('parseCueSheet extracts multi-track album chapters from CUE text', () => {
+  const cue = `
+PERFORMER "Nadia Rahman"
+TITLE "Nocturnes Live"
+FILE "nocturnes.flac" WAVE
+  TRACK 01 AUDIO
+    TITLE "Opening Glass"
+    INDEX 01 00:00:00
+  TRACK 02 AUDIO
+    TITLE "Midnight Brass"
+    INDEX 01 02:15:37
+`;
+  const parsed = parseCueSheet(cue);
+  assert.equal(parsed.albumTitle, 'Nocturnes Live');
+  assert.equal(parsed.chapters.length, 2);
+  assert.equal(parsed.chapters[1].title, 'Midnight Brass');
+  assert.ok(parsed.chapters[1].startSec >= 135 && parsed.chapters[1].startSec <= 136);
+});
+
+test('smart playlists, duplicate detection, and M3U roundtrip work reliably', () => {
+  const active = filterActiveLibrary(SEED_TRACKS, DEFAULT_EXCLUDED_FOLDERS);
+  const hires = getSmartPlaylistTracks(active, 'hires-flac');
+  assert.ok(hires.every((t) => t.bitDepth >= 24 || t.codec === 'DSD'));
+
+  const dupes = findDuplicateTracks(active);
+  assert.equal(dupes.length, 1);
+
+  const m3u = exportToM3u('Hi-Res Favorites', active.slice(0, 2));
+  const paths = parseM3uPaths(m3u);
+  assert.equal(paths.length, 2);
+});
+
+test('getContrastTextColor guarantees high-contrast button text for bright and dark accents', () => {
+  assert.equal(getContrastTextColor('#f59e0b'), '#090a0f');
+  assert.equal(getContrastTextColor('#eab308'), '#090a0f');
+  assert.equal(getContrastTextColor('#6366f1'), '#ffffff');
+  assert.equal(getContrastTextColor('#10b981'), '#090a0f');
+});
+
+test('getCompleteTrackMetadataRows groups stream specs, release credits, and embedded tags', () => {
+  const rows = getCompleteTrackMetadataRows(SEED_TRACKS[0]);
+  assert.ok(rows.some((r) => r.group === 'Audio Stream' && r.label === 'FLAC Audio MD5'));
+  assert.ok(rows.some((r) => r.group === 'Release & Credits' && r.label === 'Composer' && r.value === 'Nadia Rahman'));
+  assert.ok(rows.some((r) => r.group === 'Embedded Tags' && r.label === 'ISRC'));
+});
+
+test('usbDetector identifies external USB DAC models and infers high-res capabilities', () => {
+  assert.equal(isLikelyExternalUsbAudioLabel('FiiO KA17 USB Audio'), true);
+  assert.equal(isLikelyExternalUsbAudioLabel('Built-in Speaker'), false);
+
+  const fiio = inferDacCapabilities('FiiO KA17', 'FiiO', 0x2972, undefined);
+  assert.equal(fiio.maxSampleRateHz, 768000);
+  assert.equal(fiio.maxBitDepth, 32);
+  assert.equal(fiio.supportsNativeDsd, true);
+
+  const dongle = inferDacCapabilities('Apple USB-C to 3.5mm Headphone Jack Adapter', 'Apple', 0x05ac);
+  assert.equal(dongle.maxSampleRateHz, 48000);
+  assert.equal(dongle.hasHardwareVolume, false);
+});
+
+

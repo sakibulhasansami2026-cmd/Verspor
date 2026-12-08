@@ -1,0 +1,778 @@
+import type {
+  AudioCodec,
+  CodecFilter,
+  CueChapter,
+  DacDeviceProfile,
+  DspSettings,
+  FolderNode,
+  LyricLine,
+  LyricWordToken,
+  MsebSettings,
+  NestedFolderNode,
+  RepeatMode,
+  SortField,
+  Track,
+} from './types';
+
+export function formatDuration(seconds: number): string {
+  const safe = Math.max(0, Math.floor(seconds));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
+
+export function formatSampleRate(hz: number): string {
+  if (hz >= 1000000) {
+    return `${(hz / 1000000).toFixed(2)} MHz`;
+  }
+  const khz = hz / 1000;
+  return Number.isInteger(khz) ? `${khz} kHz` : `${khz.toFixed(1)} kHz`;
+}
+
+export function formatTrackSpec(track: Track): string {
+  const bits = track.codec === 'DSD' ? '1-bit' : `${track.bitDepth}bit`;
+  const rate = formatSampleRate(track.sampleRateHz);
+  const kbps = `${track.bitrateKbps.toLocaleString('en-US')} kbps`;
+  return `${track.codec} · ${bits} · ${rate} · ${kbps}`;
+}
+
+export function formatOutputRoute(track: Track, dac: DacDeviceProfile, dsp: DspSettings): string {
+  const bits = track.codec === 'DSD' ? '1-bit' : `${track.bitDepth}bit`;
+  const targetRate =
+    dac.bitPerfectEnabled && dac.sampleRateAutoSwitch
+      ? Math.min(track.sampleRateHz, dac.maxSampleRateHz)
+      : Math.min(48000, dac.maxSampleRateHz);
+  const modeLabel =
+    dac.bitPerfectEnabled && dsp.pureMode
+      ? dac.usbExclusiveMode
+        ? 'USB Exclusive Bit-Perfect'
+        : 'Bit-Perfect'
+      : dac.bitPerfectEnabled
+      ? 'DAC + DSP'
+      : '48kHz Mixer';
+
+  let rateStr = formatSampleRate(targetRate);
+  if (track.codec === 'DSD') {
+    if (dac.dsdMode === 'native' && dac.supportsNativeDsd) {
+      rateStr = 'Native DSD';
+    } else if (dac.dsdMode === 'dop' && dac.supportsDsdDop) {
+      rateStr = 'DoP';
+    } else {
+      rateStr = 'DSD→PCM';
+    }
+  }
+  return `${track.codec} ${bits} / ${rateStr} → ${dac.name} (${modeLabel})`;
+}
+
+export function isFolderExcluded(folderPath: string, excludedFolders: string[]): boolean {
+  const normalized = folderPath.toLowerCase();
+  return excludedFolders.some((ex) => {
+    const exNorm = ex.toLowerCase().trim();
+    return exNorm.length > 0 && (normalized === exNorm || normalized.startsWith(`${exNorm}/`));
+  });
+}
+
+export function isFolderIncluded(folderPath: string, includedFolders: string[]): boolean {
+  if (!includedFolders || includedFolders.length === 0) return true;
+  const normalized = folderPath.toLowerCase();
+  return includedFolders.some((inc) => {
+    const incNorm = inc.toLowerCase().trim();
+    return incNorm.length > 0 && (normalized === incNorm || normalized.startsWith(`${incNorm}/`));
+  });
+}
+
+export function filterActiveLibrary(
+  tracks: Track[],
+  excludedFolders: string[],
+  includedFolders: string[] = []
+): Track[] {
+  return tracks.filter(
+    (t) =>
+      !isFolderExcluded(t.folderPath, excludedFolders) &&
+      isFolderIncluded(t.folderPath, includedFolders)
+  );
+}
+
+export function isHiResTrack(track: Track): boolean {
+  if (track.codec === 'DSD') return true;
+  return track.bitDepth >= 24 || track.sampleRateHz > 48000;
+}
+
+export function searchTracks(
+  tracks: Track[],
+  query: string,
+  codecFilter: CodecFilter = 'all',
+  sortBy: SortField = 'title'
+): Track[] {
+  const q = query.trim().toLowerCase();
+  const filtered = tracks.filter((t) => {
+    if (codecFilter === 'flac' && t.codec !== 'FLAC') return false;
+    if (codecFilter === 'hires' && !isHiResTrack(t)) return false;
+    if (codecFilter === 'dsd' && t.codec !== 'DSD') return false;
+
+    if (!q) return true;
+    const haystack = `${t.title} ${t.artist} ${t.album} ${t.genre} ${t.codec} ${t.folderPath} ${t.fileName}`.toLowerCase();
+    return q.split(/\s+/).every((token) => haystack.includes(token));
+  });
+
+  return [...filtered].sort((a, b) => {
+    if (sortBy === 'title') return a.title.localeCompare(b.title);
+    if (sortBy === 'artist') return a.artist.localeCompare(b.artist) || a.title.localeCompare(b.title);
+    if (sortBy === 'sampleRate') return b.sampleRateHz - a.sampleRateHz || b.bitDepth - a.bitDepth;
+    return b.addedAt - a.addedAt;
+  });
+}
+
+export function buildFolderTree(tracks: Track[]): FolderNode[] {
+  const map = new Map<string, FolderNode>();
+
+  for (const track of tracks) {
+    const existing = map.get(track.folderPath);
+    if (existing) {
+      existing.trackCount += 1;
+    } else {
+      const segments = track.folderPath.split('/').filter(Boolean);
+      map.set(track.folderPath, {
+        path: track.folderPath,
+        name: segments[segments.length - 1] || track.folderPath,
+        storageRoot: track.storageRoot,
+        trackCount: 1,
+        subfolders: [],
+      });
+    }
+  }
+
+  return Array.from(map.values()).sort((a, b) => a.path.localeCompare(b.path));
+}
+
+/**
+ * Builds a true multi-level hierarchical directory tree so navigating
+ * /Internal Storage -> Music -> BD Band -> Aftermath drills down cleanly.
+ */
+export function buildNestedFolderTree(tracks: Track[]): NestedFolderNode {
+  const root: NestedFolderNode = {
+    path: '/',
+    name: 'All Storage',
+    parentPath: null,
+    depth: 0,
+    storageRoot: 'Internal Storage',
+    directTracks: [],
+    subfolders: [],
+    totalTrackCount: 0,
+  };
+
+  const nodeMap = new Map<string, NestedFolderNode>();
+  nodeMap.set('/', root);
+
+  for (const track of tracks) {
+    const segments = track.folderPath.split('/').filter(Boolean);
+    let current = root;
+    let builtPath = '';
+
+    for (let i = 0; i < segments.length; i++) {
+      const seg = segments[i];
+      builtPath += `/${seg}`;
+      let child = nodeMap.get(builtPath);
+      if (!child) {
+        child = {
+          path: builtPath,
+          name: seg,
+          parentPath: current.path,
+          depth: i + 1,
+          storageRoot: track.storageRoot,
+          directTracks: [],
+          subfolders: [],
+          totalTrackCount: 0,
+        };
+        nodeMap.set(builtPath, child);
+        current.subfolders.push(child);
+      }
+      current = child;
+    }
+
+    current.directTracks.push(track);
+  }
+
+  const sortAndCount = (node: NestedFolderNode): number => {
+    node.directTracks.sort(
+      (a, b) => a.trackNumber - b.trackNumber || a.fileName.localeCompare(b.fileName)
+    );
+    node.subfolders.sort((a, b) => a.name.localeCompare(b.name));
+    let sum = node.directTracks.length;
+    for (const sub of node.subfolders) {
+      sum += sortAndCount(sub);
+    }
+    node.totalTrackCount = sum;
+    return sum;
+  };
+
+  sortAndCount(root);
+  return root;
+}
+
+export function getFolderNodeAtPath(root: NestedFolderNode, targetPath: string): NestedFolderNode {
+  if (!targetPath || targetPath === '/') return root;
+  const normalized = targetPath.replace(/\/+$/, '') || '/';
+  const queue: NestedFolderNode[] = [root];
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    if (cur.path === normalized) return cur;
+    queue.push(...cur.subfolders);
+  }
+  return root;
+}
+
+export function getBreadcrumbsForPath(targetPath: string): { path: string; name: string }[] {
+  const crumbs = [{ path: '/', name: 'All Storage' }];
+  if (!targetPath || targetPath === '/') return crumbs;
+  const segments = targetPath.split('/').filter(Boolean);
+  let acc = '';
+  for (const seg of segments) {
+    acc += `/${seg}`;
+    crumbs.push({ path: acc, name: seg });
+  }
+  return crumbs;
+}
+
+export function collectSubtreeTracks(node: NestedFolderNode): Track[] {
+  const all: Track[] = [...node.directTracks];
+  for (const sub of node.subfolders) {
+    all.push(...collectSubtreeTracks(sub));
+  }
+  return all;
+}
+
+export function getOrderedLeafFolders(root: NestedFolderNode): {
+  folderPath: string;
+  folderName: string;
+  tracks: Track[];
+}[] {
+  const result: { folderPath: string; folderName: string; tracks: Track[] }[] = [];
+  const visit = (node: NestedFolderNode) => {
+    if (node.directTracks.length > 0) {
+      result.push({
+        folderPath: node.path,
+        folderName: node.name,
+        tracks: [...node.directTracks],
+      });
+    }
+    for (const sub of node.subfolders) {
+      visit(sub);
+    }
+  };
+  visit(root);
+  return result;
+}
+
+export function getNextSequentialFolderTracks(
+  root: NestedFolderNode,
+  currentFolderPath: string
+): { folderPath: string; folderName: string; tracks: Track[] } | null {
+  const ordered = getOrderedLeafFolders(root);
+  if (ordered.length === 0) return null;
+  const idx = ordered.findIndex((f) => f.folderPath === currentFolderPath);
+  if (idx === -1) return ordered[0];
+  if (idx + 1 < ordered.length) return ordered[idx + 1];
+  return ordered[0];
+}
+
+export type PlaybackAdvanceResult =
+  | { action: 'stop' }
+  | { action: 'restart' }
+  | { action: 'play'; track: Track }
+  | { action: 'switch-folder'; folderPath: string; folderName: string; tracks: Track[]; track: Track };
+
+export function resolveNextPlaybackAction(params: {
+  queue: Track[];
+  currentTrack: Track;
+  repeatMode: RepeatMode;
+  shuffle: boolean;
+  folderRoot: NestedFolderNode;
+}): PlaybackAdvanceResult {
+  const { queue, currentTrack, repeatMode, shuffle, folderRoot } = params;
+
+  if (repeatMode === 'one') {
+    return { action: 'restart' };
+  }
+
+  if (repeatMode === 'once') {
+    return { action: 'stop' };
+  }
+
+  if (queue.length === 0) return { action: 'stop' };
+
+  if (shuffle && queue.length > 1) {
+    const others = queue.filter((t) => t.id !== currentTrack.id);
+    return { action: 'play', track: others[Math.floor(Math.random() * others.length)] };
+  }
+
+  const idx = queue.findIndex((t) => t.id === currentTrack.id);
+  if (idx >= 0 && idx < queue.length - 1) {
+    return { action: 'play', track: queue[idx + 1] };
+  }
+
+  if (repeatMode === 'folder') {
+    const nextFolder = getNextSequentialFolderTracks(folderRoot, currentTrack.folderPath);
+    if (nextFolder && nextFolder.tracks.length > 0 && nextFolder.folderPath !== currentTrack.folderPath) {
+      return {
+        action: 'switch-folder',
+        folderPath: nextFolder.folderPath,
+        folderName: nextFolder.folderName,
+        tracks: nextFolder.tracks,
+        track: nextFolder.tracks[0],
+      };
+    }
+    return { action: 'play', track: queue[0] };
+  }
+
+  if (repeatMode === 'all') {
+    return { action: 'play', track: queue[0] };
+  }
+
+  return { action: 'stop' };
+}
+
+// 100-Step HiBy-style UAC2 Hardware Volume Math
+export function clampVolumeStep(step: number): number {
+  return Math.max(0, Math.min(100, Math.round(step)));
+}
+
+export function volumeStepToDb(
+  step: number,
+  dac: Pick<DacDeviceProfile, 'minDb' | 'maxDb' | 'maxVolumeBoostDb'>
+): number {
+  const clampedStep = clampVolumeStep(step);
+  const topDb = dac.maxDb + (dac.maxVolumeBoostDb || 0);
+  const span = topDb - dac.minDb;
+  const raw = dac.minDb + (clampedStep / 100) * span;
+  return Math.round(raw * 10) / 10;
+}
+
+export function dbToVolumeStep(
+  db: number,
+  dac: Pick<DacDeviceProfile, 'minDb' | 'maxDb' | 'maxVolumeBoostDb'>
+): number {
+  const topDb = dac.maxDb + (dac.maxVolumeBoostDb || 0);
+  const span = topDb - dac.minDb;
+  if (span <= 0) return 50;
+  return clampVolumeStep(((db - dac.minDb) / span) * 100);
+}
+
+export function clampDacVolumeDb(
+  db: number,
+  dac: Pick<DacDeviceProfile, 'minDb' | 'maxDb' | 'resDb' | 'maxVolumeBoostDb'>
+): number {
+  const topDb = dac.maxDb + (dac.maxVolumeBoostDb || 0);
+  const clamped = Math.min(topDb, Math.max(dac.minDb, db));
+  const step = dac.resDb > 0 ? dac.resDb : 0.5;
+  return Math.round(Math.round(clamped / step) * step * 10) / 10;
+}
+
+export function stepDacVolume100(
+  dac: DacDeviceProfile,
+  deltaSteps: number
+): { volumeStep: number; currentDb: number } {
+  const nextStep = clampVolumeStep(dac.volumeStep + deltaSteps);
+  return {
+    volumeStep: nextStep,
+    currentDb: volumeStepToDb(nextStep, dac),
+  };
+}
+
+export function dbToLinearGain(db: number): number {
+  if (db <= -60) return 0;
+  return Math.pow(10, db / 20);
+}
+
+export interface MsebBiquadBand {
+  freqHz: number;
+  gainDb: number;
+  q: number;
+  type: 'lowshelf' | 'peaking' | 'highshelf';
+}
+
+export function computeMsebFilters(mseb: MsebSettings): MsebBiquadBand[] {
+  if (!mseb.enabled) return [];
+  return [
+    { freqHz: 75, gainDb: mseb.bass * 0.8, q: 0.7, type: 'lowshelf' },
+    { freqHz: 240, gainDb: mseb.warmth * 0.65, q: 1.0, type: 'peaking' },
+    { freqHz: 1850, gainDb: mseb.vocal * 0.6, q: 1.2, type: 'peaking' },
+    { freqHz: 6800, gainDb: mseb.sibilance * 0.65, q: 2.2, type: 'peaking' },
+    { freqHz: 13000, gainDb: mseb.air * 0.75, q: 0.7, type: 'highshelf' },
+  ];
+}
+
+export function computeAutoPreampDb(dsp: DspSettings): number {
+  let maxPositiveGain = dsp.bassBoostDb;
+  if (dsp.eqEnabled) {
+    if (dsp.eqMode === 'graphic') {
+      for (const g of dsp.bandGains) {
+        if (g > maxPositiveGain) maxPositiveGain = g;
+      }
+    } else {
+      for (const band of dsp.parametricBands) {
+        if (band.enabled && band.gainDb > maxPositiveGain) {
+          maxPositiveGain = band.gainDb;
+        }
+      }
+    }
+  }
+  if (dsp.mseb.enabled) {
+    const msebMax = Math.max(
+      0,
+      dsp.mseb.bass * 0.8,
+      dsp.mseb.warmth * 0.65,
+      dsp.mseb.vocal * 0.6,
+      dsp.mseb.sibilance * 0.65,
+      dsp.mseb.air * 0.75
+    );
+    maxPositiveGain += msebMax * 0.6;
+  }
+  if (maxPositiveGain <= 0.5) return 0;
+  return Math.max(-12, -Math.round(maxPositiveGain * 10) / 10);
+}
+
+export interface EffectiveDspChain {
+  eqActive: boolean;
+  eqMode: 'graphic' | 'parametric';
+  effectiveBandGains: number[];
+  effectiveBassBoostDb: number;
+  effectiveBalance: number;
+  effectiveCrossfadeSec: number;
+  effectiveReplayGainDb: number;
+  effectivePreampDb: number;
+  effectiveCrossfeedPct: number;
+  msebFilters: MsebBiquadBand[];
+  channelSwap: boolean;
+  monoMode: boolean;
+  isBitPerfectPath: boolean;
+}
+
+export function resolveEffectiveDsp(
+  track: Track | null,
+  dsp: DspSettings,
+  dac: DacDeviceProfile
+): EffectiveDspChain {
+  const isBitPerfectPath = dac.bitPerfectEnabled && dsp.pureMode;
+  if (isBitPerfectPath) {
+    return {
+      eqActive: false,
+      eqMode: dsp.eqMode,
+      effectiveBandGains: new Array(10).fill(0),
+      effectiveBassBoostDb: 0,
+      effectiveBalance: 0,
+      effectiveCrossfadeSec: 0,
+      effectiveReplayGainDb: 0,
+      effectivePreampDb: 0,
+      effectiveCrossfeedPct: 0,
+      msebFilters: [],
+      channelSwap: false,
+      monoMode: false,
+      isBitPerfectPath: true,
+    };
+  }
+
+  let rgDb = 0;
+  if (track && dsp.replayGainMode === 'track') {
+    rgDb = track.replayGainTrackDb;
+  } else if (track && dsp.replayGainMode === 'album') {
+    rgDb = track.replayGainAlbumDb;
+  }
+
+  const gainBoostFactor = dac.gainMode === 'high' ? 3.0 : 0;
+  const effectivePreamp = dsp.autoPreamp ? computeAutoPreampDb(dsp) : dsp.preampDb;
+
+  return {
+    eqActive: dsp.eqEnabled,
+    eqMode: dsp.eqMode,
+    effectiveBandGains: dsp.eqEnabled && dsp.eqMode === 'graphic' ? dsp.bandGains : new Array(10).fill(0),
+    effectiveBassBoostDb: dsp.bassBoostDb,
+    effectiveBalance: dsp.balance,
+    effectiveCrossfadeSec: dsp.crossfadeSec,
+    effectiveReplayGainDb: rgDb + gainBoostFactor,
+    effectivePreampDb: effectivePreamp,
+    effectiveCrossfeedPct: Math.max(dsp.crossfeedPct, dsp.mseb.enabled ? dsp.mseb.soundstage : 0),
+    msebFilters: computeMsebFilters(dsp.mseb),
+    channelSwap: dsp.channelSwap,
+    monoMode: dsp.monoMode,
+    isBitPerfectPath: false,
+  };
+}
+
+export function parseLrc(lrcContent: string, offsetMs = 0): LyricLine[] {
+  if (!lrcContent.trim()) return [];
+  const lines: LyricLine[] = [];
+  const lineRegex = /\[(\d{2}):(\d{2})(?:\.(\d{2,3}))?\](.*)/;
+  const wordRegex = /<(\d{2}):(\d{2})(?:\.(\d{2,3}))?>([^<]*)/g;
+  const offsetSec = offsetMs / 1000;
+
+  for (const raw of lrcContent.split('\n')) {
+    const match = raw.trim().match(lineRegex);
+    if (!match) continue;
+    const minutes = Number(match[1]);
+    const seconds = Number(match[2]);
+    const fracStr = match[3] || '0';
+    const frac = Number(fracStr) / (fracStr.length === 3 ? 1000 : 100);
+    const body = match[4].trim();
+    if (!body) continue;
+
+    const words: LyricWordToken[] = [];
+    let wordMatch: RegExpExecArray | null;
+    while ((wordMatch = wordRegex.exec(body)) !== null) {
+      const wm = Number(wordMatch[1]);
+      const ws = Number(wordMatch[2]);
+      const wfStr = wordMatch[3] || '0';
+      const wf = Number(wfStr) / (wfStr.length === 3 ? 1000 : 100);
+      const tokenText = wordMatch[4].trim();
+      if (tokenText) {
+        words.push({ timeSec: Math.max(0, wm * 60 + ws + wf + offsetSec), text: tokenText });
+      }
+    }
+
+    const cleanText = words.length > 0 ? words.map((w) => w.text).join(' ') : body;
+    lines.push({
+      timeSec: Math.max(0, minutes * 60 + seconds + frac + offsetSec),
+      text: cleanText,
+      words: words.length > 0 ? words : undefined,
+    });
+  }
+
+  return lines.sort((a, b) => a.timeSec - b.timeSec);
+}
+
+export function getActiveLyricIndex(lines: LyricLine[], currentTimeSec: number): number {
+  if (lines.length === 0) return -1;
+  let low = 0;
+  let high = lines.length - 1;
+  let active = -1;
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    if (lines[mid].timeSec <= currentTimeSec) {
+      active = mid;
+      low = mid + 1;
+    } else {
+      high = mid - 1;
+    }
+  }
+  return active;
+}
+
+export function parseCueSheet(cueContent: string): { albumTitle: string; albumPerformer: string; chapters: CueChapter[] } {
+  const lines = cueContent.split(/\r?\n/);
+  let albumTitle = 'CUE Master Album';
+  let albumPerformer = 'Various Artists';
+  const chapters: CueChapter[] = [];
+  let currentTrack: Partial<CueChapter> | null = null;
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!currentTrack) {
+      const titleMatch = line.match(/^TITLE\s+"(.+)"/i);
+      if (titleMatch) albumTitle = titleMatch[1];
+      const perfMatch = line.match(/^PERFORMER\s+"(.+)"/i);
+      if (perfMatch) albumPerformer = perfMatch[1];
+    }
+
+    const trackMatch = line.match(/^TRACK\s+(\d+)\s+AUDIO/i);
+    if (trackMatch) {
+      currentTrack = {
+        trackNumber: Number(trackMatch[1]),
+        title: `Track ${trackMatch[1]}`,
+        performer: albumPerformer,
+        startSec: 0,
+      };
+      continue;
+    }
+
+    if (currentTrack) {
+      const tTitle = line.match(/^TITLE\s+"(.+)"/i);
+      if (tTitle) currentTrack.title = tTitle[1];
+      const tPerf = line.match(/^PERFORMER\s+"(.+)"/i);
+      if (tPerf) currentTrack.performer = tPerf[1];
+      const idxMatch = line.match(/^INDEX\s+01\s+(\d+):(\d{2}):(\d{2})/i);
+      if (idxMatch) {
+        const mins = Number(idxMatch[1]);
+        const secs = Number(idxMatch[2]);
+        const frames = Number(idxMatch[3]);
+        currentTrack.startSec = Math.round((mins * 60 + secs + frames / 75) * 10) / 10;
+        chapters.push(currentTrack as CueChapter);
+        currentTrack = null;
+      }
+    }
+  }
+
+  return { albumTitle, albumPerformer, chapters };
+}
+
+export type SmartPlaylistId = 'most-played' | 'recently-added' | 'never-played' | 'hires-flac';
+
+export function getSmartPlaylistTracks(tracks: Track[], id: SmartPlaylistId): Track[] {
+  switch (id) {
+    case 'most-played':
+      return [...tracks].filter((t) => t.playCount > 0).sort((a, b) => b.playCount - a.playCount);
+    case 'recently-added':
+      return [...tracks].sort((a, b) => b.addedAt - a.addedAt);
+    case 'never-played':
+      return tracks.filter((t) => t.playCount === 0);
+    case 'hires-flac':
+      return tracks.filter((t) => (t.codec === 'FLAC' || t.codec === 'DSD') && isHiResTrack(t));
+  }
+}
+
+export interface DuplicateGroup {
+  key: string;
+  tracks: Track[];
+}
+
+export function findDuplicateTracks(tracks: Track[]): DuplicateGroup[] {
+  const groups = new Map<string, Track[]>();
+  for (const track of tracks) {
+    const cleanTitle = track.title.replace(/\s*\([^)]*\)\s*/g, '').trim().toLowerCase();
+    const key = `${cleanTitle}::${track.artist.trim().toLowerCase()}`;
+    const list = groups.get(key) ?? [];
+    list.push(track);
+    groups.set(key, list);
+  }
+  return Array.from(groups.entries())
+    .filter(([, list]) => list.length > 1)
+    .map(([key, list]) => ({ key, tracks: list }));
+}
+
+export function exportToM3u(playlistName: string, tracks: Track[]): string {
+  const header = `#EXTM3U\n#PLAYLIST:${playlistName}`;
+  const entries = tracks.map(
+    (t) => `#EXTINF:${Math.round(t.durationSec)},${t.artist} - ${t.title}\n${t.folderPath}/${t.fileName}`
+  );
+  return `${header}\n${entries.join('\n')}\n`;
+}
+
+export function parseM3uPaths(m3uContent: string): string[] {
+  return m3uContent
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !line.startsWith('#'));
+}
+
+export function inferCodecFromFilename(fileName: string): AudioCodec {
+  const ext = fileName.split('.').pop()?.toLowerCase() ?? '';
+  if (ext === 'flac') return 'FLAC';
+  if (ext === 'wav') return 'WAV';
+  if (ext === 'alac' || ext === 'm4a') return 'ALAC';
+  if (ext === 'dsf' || ext === 'dff') return 'DSD';
+  if (ext === 'opus' || ext === 'ogg') return 'OPUS';
+  if (ext === 'aac') return 'AAC';
+  return 'MP3';
+}
+
+export function getContrastTextColor(hex: string): '#090a0f' | '#ffffff' {
+  const clean = hex.replace('#', '').trim();
+  const full =
+    clean.length === 3
+      ? clean
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : clean.padEnd(6, '0').slice(0, 6);
+  const r = parseInt(full.slice(0, 2), 16) / 255;
+  const g = parseInt(full.slice(2, 4), 16) / 255;
+  const b = parseInt(full.slice(4, 6), 16) / 255;
+  const toLinear = (v: number) => (v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
+  const luminance = 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
+  return luminance > 0.36 ? '#090a0f' : '#ffffff';
+}
+
+export interface MetadataDisplayRow {
+  group: 'Audio Stream' | 'Release & Credits' | 'Embedded Tags';
+  label: string;
+  value: string;
+  mono?: boolean;
+}
+
+export function getCompleteTrackMetadataRows(track: Track): MetadataDisplayRow[] {
+  const rows: MetadataDisplayRow[] = [];
+  const fileMb = (track.fileSizeBytes / (1024 * 1024)).toFixed(2);
+  const channelsLabel =
+    track.channels === 1 ? '1 (Mono)' : track.channels === 6 ? '5.1 Surround' : `${track.channels ?? 2} (Stereo)`;
+
+  rows.push(
+    { group: 'Audio Stream', label: 'Codec / Container', value: track.codec, mono: true },
+    { group: 'Audio Stream', label: 'Sample Rate', value: `${track.sampleRateHz.toLocaleString()} Hz`, mono: true },
+    { group: 'Audio Stream', label: 'Bit Depth', value: track.bitDepth === 1 ? '1-bit DSD' : `${track.bitDepth}-bit PCM`, mono: true },
+    { group: 'Audio Stream', label: 'Channels', value: channelsLabel, mono: true },
+    { group: 'Audio Stream', label: 'Bitrate', value: `${track.bitrateKbps.toLocaleString()} kbps`, mono: true },
+    { group: 'Audio Stream', label: 'File Size', value: `${fileMb} MB (${track.fileSizeBytes.toLocaleString()} B)`, mono: true },
+    { group: 'Audio Stream', label: 'Duration', value: formatDuration(track.durationSec), mono: true },
+    { group: 'Audio Stream', label: 'Storage Path', value: `${track.folderPath}/${track.fileName}`, mono: true }
+  );
+
+  if (track.totalSamples) {
+    rows.push({ group: 'Audio Stream', label: 'Total Samples', value: track.totalSamples.toLocaleString(), mono: true });
+  }
+  if (track.md5Signature) {
+    rows.push({ group: 'Audio Stream', label: 'FLAC Audio MD5', value: track.md5Signature, mono: true });
+  }
+  if (track.encoder) {
+    rows.push({ group: 'Audio Stream', label: 'Encoder / Vendor', value: track.encoder, mono: true });
+  }
+
+  rows.push(
+    { group: 'Release & Credits', label: 'Title', value: track.title },
+    { group: 'Release & Credits', label: 'Artist', value: track.artist },
+    { group: 'Release & Credits', label: 'Album', value: track.album },
+    { group: 'Release & Credits', label: 'Album Artist', value: track.albumArtist },
+    { group: 'Release & Credits', label: 'Genre', value: track.genre },
+    { group: 'Release & Credits', label: 'Year', value: String(track.year), mono: true },
+    {
+      group: 'Release & Credits',
+      label: 'Track / Disc',
+      value: `Track ${track.trackNumber}${track.totalTracks ? `/${track.totalTracks}` : ''} · Disc ${track.discNumber}${track.totalDiscs ? `/${track.totalDiscs}` : ''}`,
+      mono: true,
+    },
+    {
+      group: 'Release & Credits',
+      label: 'ReplayGain',
+      value: `Track ${track.replayGainTrackDb >= 0 ? '+' : ''}${track.replayGainTrackDb.toFixed(2)} dB · Album ${track.replayGainAlbumDb >= 0 ? '+' : ''}${track.replayGainAlbumDb.toFixed(2)} dB`,
+      mono: true,
+    }
+  );
+
+  if (track.replayGainTrackPeak !== undefined || track.replayGainAlbumPeak !== undefined) {
+    rows.push({
+      group: 'Release & Credits',
+      label: 'ReplayGain Peak',
+      value: `Track ${track.replayGainTrackPeak?.toFixed(6) ?? '—'} · Album ${track.replayGainAlbumPeak?.toFixed(6) ?? '—'}`,
+      mono: true,
+    });
+  }
+  if (track.composer) rows.push({ group: 'Release & Credits', label: 'Composer', value: track.composer });
+  if (track.conductor) rows.push({ group: 'Release & Credits', label: 'Conductor', value: track.conductor });
+  if (track.lyricist) rows.push({ group: 'Release & Credits', label: 'Lyricist', value: track.lyricist });
+  if (track.performer) rows.push({ group: 'Release & Credits', label: 'Performer', value: track.performer });
+  if (track.publisher) rows.push({ group: 'Release & Credits', label: 'Label / Publisher', value: track.publisher });
+  if (track.catalogNumber) rows.push({ group: 'Release & Credits', label: 'Catalog #', value: track.catalogNumber, mono: true });
+  if (track.isrc) rows.push({ group: 'Release & Credits', label: 'ISRC', value: track.isrc, mono: true });
+  if (track.bpm) rows.push({ group: 'Release & Credits', label: 'Tempo (BPM)', value: String(track.bpm), mono: true });
+  if (track.language) rows.push({ group: 'Release & Credits', label: 'Language', value: track.language });
+  if (track.mood) rows.push({ group: 'Release & Credits', label: 'Mood', value: track.mood });
+  if (track.grouping) rows.push({ group: 'Release & Credits', label: 'Grouping', value: track.grouping });
+  if (track.copyright) rows.push({ group: 'Release & Credits', label: 'Copyright', value: track.copyright });
+  if (track.comment) rows.push({ group: 'Release & Credits', label: 'Comment', value: track.comment });
+
+  if (track.rawTags) {
+    const sortedKeys = Object.keys(track.rawTags).sort();
+    for (const key of sortedKeys) {
+      const vals = track.rawTags[key];
+      if (vals && vals.length > 0) {
+        rows.push({
+          group: 'Embedded Tags',
+          label: key,
+          value: vals.join(' ; '),
+          mono: true,
+        });
+      }
+    }
+  }
+
+  return rows;
+}
+
