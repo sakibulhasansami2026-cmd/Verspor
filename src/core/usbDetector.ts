@@ -401,6 +401,18 @@ export function subscribeUsbDacChanges(onChange: () => void): () => void {
     });
   }
 
+  const win = window as unknown as {
+    __vesperOnUsbDacChanged?: () => void;
+  };
+  const prevNativeCb = win.__vesperOnUsbDacChanged;
+  win.__vesperOnUsbDacChanged = () => {
+    prevNativeCb?.();
+    onChange();
+  };
+  cleanups.push(() => {
+    win.__vesperOnUsbDacChanged = prevNativeCb;
+  });
+
   return () => {
     for (const fn of cleanups) fn();
   };

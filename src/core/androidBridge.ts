@@ -80,7 +80,36 @@ export async function requestNativeAudioPermission(): Promise<boolean> {
   const bridge = getAndroidBridge();
   if (!bridge?.requestAudioPermission) return false;
   try {
-    return Boolean(await bridge.requestAudioPermission());
+    if (bridge.hasAudioPermission?.()) return true;
+    return await new Promise<boolean>((resolve) => {
+      const win = window as unknown as {
+        __vesperOnPermissionResult?: (granted: boolean) => void;
+      };
+      const timer = window.setTimeout(() => {
+        delete win.__vesperOnPermissionResult;
+        resolve(Boolean(bridge.hasAudioPermission?.()));
+      }, 45000);
+
+      win.__vesperOnPermissionResult = (granted: boolean) => {
+        window.clearTimeout(timer);
+        delete win.__vesperOnPermissionResult;
+        resolve(Boolean(granted));
+      };
+
+      Promise.resolve(bridge.requestAudioPermission!())
+        .then((immediate) => {
+          if (immediate === true) {
+            window.clearTimeout(timer);
+            delete win.__vesperOnPermissionResult;
+            resolve(true);
+          }
+        })
+        .catch(() => {
+          window.clearTimeout(timer);
+          delete win.__vesperOnPermissionResult;
+          resolve(false);
+        });
+    });
   } catch {
     return false;
   }

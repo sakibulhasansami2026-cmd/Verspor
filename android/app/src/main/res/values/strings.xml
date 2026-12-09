@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="app_name">Vesper Hi-Fi</string>
+  <string name="playback_channel_name">Lossless Playback Controls</string>
+  <string name="playback_channel_desc">Controls for currently playing FLAC and lossless tracks</string>
+</resources>
