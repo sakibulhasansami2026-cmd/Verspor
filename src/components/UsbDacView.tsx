@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { ArrowLeft, Check, Cpu, Minus, Plus, ShieldCheck, Usb, Volume2 } from 'lucide-react';
+import { ArrowLeft, Check, Cpu, Minus, Plus, ShieldCheck, Unlock, Usb, Volume2 } from 'lucide-react';
 import { formatSampleRate, volumeStepToDb } from '../core/libraryEngine';
-import type { DetectedUsbDac } from '../core/usbDetector';
+import type { DetectedUsbDac, UsbPermissionAttemptResult } from '../core/usbDetector';
 import type {
   DacDeviceProfile,
   DacDigitalFilter,
@@ -9,18 +9,21 @@ import type {
   DspSettings,
   Track,
 } from '../core/types';
+import { vesperAudio } from '../playback/audioEngine';
 
 interface UsbDacViewProps {
   devices: DacDeviceProfile[];
   activeDac: DacDeviceProfile;
   detectedUsbDacs: DetectedUsbDac[];
+  hasRedactedAudioOutputs: boolean;
   currentTrack: Track | null;
   dsp: DspSettings;
   accentColor: string;
   accentInkColor: string;
   onSelectDac: (id: string) => void;
   onUpdateDac: (id: string, patch: Partial<DacDeviceProfile>) => void;
-  onConnectUsbDac: () => Promise<DetectedUsbDac | null>;
+  onConnectUsbDac: () => Promise<UsbPermissionAttemptResult>;
+  onUnlockAudioLabels: () => Promise<number>;
   onStepHardwareVolume: (deltaSteps: number) => void;
   onSetVolumeStep: (step: number) => void;
   onTogglePureMode: () => void;
@@ -31,6 +34,7 @@ export function UsbDacView({
   devices,
   activeDac,
   detectedUsbDacs,
+  hasRedactedAudioOutputs,
   currentTrack,
   dsp,
   accentColor,
@@ -38,16 +42,19 @@ export function UsbDacView({
   onSelectDac,
   onUpdateDac,
   onConnectUsbDac,
+  onUnlockAudioLabels,
   onStepHardwareVolume,
   onSetVolumeStep,
   onTogglePureMode,
   onBack,
 }: UsbDacViewProps) {
   const [webUsbStatus, setWebUsbStatus] = useState<string | null>(null);
+  const diag = vesperAudio.getDiagnostics();
 
   const handleProbeWebUsb = async () => {
-    const dev = await onConnectUsbDac();
-    if (dev) {
+    const res = await onConnectUsbDac();
+    if (res.device) {
+      const dev = res.device;
       const idStr =
         dev.vendorId !== undefined && dev.productId !== undefined
           ? ` (${dev.vendorId.toString(16).padStart(4, '0')}:${dev.productId.toString(16).padStart(4, '0')})`
@@ -55,9 +62,24 @@ export function UsbDacView({
       setWebUsbStatus(
         `USB Exclusive Mode activated for ${dev.modelName}${idStr} · ${dev.chipsetHint}.`
       );
+    } else if (res.reason === 'webusb-unavailable') {
+      setWebUsbStatus(
+        'WebUSB is blocked in this WebView/browser. Use "Unlock OS Output Labels" below so Android/Chrome exposes your plugged-in USB-C DAC route, or run inside the Vesper Android APK build for libusb UAC2.'
+      );
     } else {
       setWebUsbStatus(
-        'No external USB Audio Class device selected or WebUSB unavailable; keeping active DAC profile.'
+        'No external USB Audio Class device selected, or Android already routed it to OS Audio Output. Tap "Unlock OS Output Labels" to reveal connected USB-C audio sinks.'
+      );
+    }
+  };
+
+  const handleUnlockLabels = async () => {
+    const count = await onUnlockAudioLabels();
+    if (count > 0) {
+      setWebUsbStatus(`Detected ${count} connected USB / external audio output device(s).`);
+    } else {
+      setWebUsbStatus(
+        'Audio labels unlocked. No external USB DAC label was advertised by the browser — if your USB-C DAC is plugged in, Android routes audio through it automatically; select a DAC profile below to match its limits.'
       );
     }
   };
@@ -71,7 +93,7 @@ export function UsbDacView({
   return (
     <section className="space-y-6">
       <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
-        <div className="space-y-2">
+        <div className="space-y-2 min-w-0">
           <button
             type="button"
             onClick={onBack}
@@ -88,14 +110,54 @@ export function UsbDacView({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => void handleProbeWebUsb()}
-          className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-slate-200 dark:border-white/[0.1] bg-white/80 dark:bg-white/[0.05] px-4 py-2 text-xs font-semibold text-slate-800 dark:text-zinc-100 whitespace-nowrap shrink-0 hover:bg-white dark:hover:bg-white/[0.1]"
-        >
-          <Usb className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
-          <span>Probe USB-C Audio Device</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {hasRedactedAudioOutputs && (
+            <button
+              type="button"
+              onClick={() => void handleUnlockLabels()}
+              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-slate-200 dark:border-white/[0.12] bg-white/85 dark:bg-white/[0.06] px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-zinc-100 whitespace-nowrap hover:bg-white dark:hover:bg-white/[0.1]"
+            >
+              <Unlock className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
+              <span>Unlock OS Output Labels</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void handleProbeWebUsb()}
+            style={{ backgroundColor: accentColor, color: accentInkColor }}
+            className="inline-flex min-h-[42px] items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold whitespace-nowrap shrink-0 hover:opacity-90"
+          >
+            <Usb className="h-4 w-4" aria-hidden="true" />
+            <span>Probe USB-C Audio Device</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Live Output Engine Diagnostics Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+        <div className="rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.04] px-4 py-3">
+          <div className="text-[11px] text-slate-500 dark:text-zinc-400">Active Audio Engine Path</div>
+          <div className="mt-1 font-mono font-semibold text-slate-900 dark:text-zinc-100 truncate">
+            {diag.signalPath}
+          </div>
+        </div>
+        <div className="rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.04] px-4 py-3">
+          <div className="text-[11px] text-slate-500 dark:text-zinc-400">OS Output Clock / Latency</div>
+          <div className="mt-1 font-mono font-semibold text-slate-900 dark:text-zinc-100 tabular-nums">
+            {diag.contextSampleRateHz ? `${formatSampleRate(diag.contextSampleRateHz)}` : 'Native Track Rate'}
+            {diag.outputLatencyMs !== null ? ` · ${diag.outputLatencyMs}ms` : ''}
+          </div>
+        </div>
+        <div className="rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.04] px-4 py-3">
+          <div className="text-[11px] text-slate-500 dark:text-zinc-400">Direct Output Sink Routing</div>
+          <div className="mt-1 font-mono font-semibold text-slate-900 dark:text-zinc-100">
+            {detectedUsbDacs.length > 0
+              ? `Live: ${detectedUsbDacs[0].modelName}`
+              : diag.sinkIdSupported
+              ? 'Ready (Auto USB Switch)'
+              : 'OS Default Route'}
+          </div>
+        </div>
       </div>
 
       {detectedUsbDacs.length > 0 && (
@@ -103,14 +165,14 @@ export function UsbDacView({
           className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-4 py-3 text-xs"
           style={{ borderColor: `${accentColor}44`, backgroundColor: `${accentColor}12` }}
         >
-          <div className="flex items-center gap-2 font-medium text-slate-900 dark:text-zinc-100">
+          <div className="flex items-center gap-2 font-medium text-slate-900 dark:text-zinc-100 min-w-0">
             <Usb className="h-4 w-4 shrink-0" style={{ color: accentColor }} aria-hidden="true" />
-            <span>
+            <span className="truncate">
               USB DAC Connected: <strong>{detectedUsbDacs[0].modelName}</strong>
               {detectedUsbDacs[0].chipsetHint ? ` · ${detectedUsbDacs[0].chipsetHint}` : ''}
             </span>
           </div>
-          <span className="font-mono text-[11px]" style={{ color: accentColor }}>
+          <span className="font-mono text-[11px] shrink-0" style={{ color: accentColor }}>
             {activeDac.usbExclusiveMode && activeDac.bitPerfectEnabled
               ? 'USB Exclusive Bit-Perfect Active'
               : 'Ready'}
@@ -119,12 +181,12 @@ export function UsbDacView({
       )}
 
       {webUsbStatus && (
-        <div className="rounded-xl border border-slate-200 dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.04] px-4 py-3 text-xs text-slate-700 dark:text-zinc-300">
+        <div className="rounded-xl border border-slate-200 dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.04] px-4 py-3 text-xs text-slate-700 dark:text-zinc-300 leading-relaxed">
           {webUsbStatus}
         </div>
       )}
 
-      <div className="grid gap-6 lg:grid-cols-12">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Device Profiles List (5 cols) */}
         <div className="min-w-0 lg:col-span-5 rounded-3xl border border-slate-200 dark:border-white/[0.08] bg-white/85 dark:bg-white/[0.04] p-5 backdrop-blur-md space-y-3">
           <div className="flex items-center justify-between">

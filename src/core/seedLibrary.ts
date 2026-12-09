@@ -1,4 +1,127 @@
-import type { DacDeviceProfile, EqPreset, ParametricBand, Track } from './types';
+import type { DacDeviceProfile, EqPreset, MaterialPaletteId, ParametricBand, Track } from './types';
+
+export interface MaterialPalette {
+  id: MaterialPaletteId;
+  name: string;
+  accent: string;
+  onAccent: string;
+  primaryContainer: string;
+  onPrimaryContainer: string;
+  darkBg: string;
+  darkCard: string;
+  darkCardAlt: string;
+  lightBg: string;
+  lightCard: string;
+  lightCardAlt: string;
+  lightContainer: string;
+  lightOnContainer: string;
+  quad: [string, string, string, string];
+}
+
+export const MATERIAL_PALETTES: MaterialPalette[] = [
+  {
+    id: 'ocean',
+    name: 'Ocean Sky',
+    accent: '#7cc4fa',
+    onAccent: '#003250',
+    primaryContainer: '#084b6e',
+    onPrimaryContainer: '#cde9ff',
+    darkBg: '#111417',
+    darkCard: '#1a1f24',
+    darkCardAlt: '#22282f',
+    lightBg: '#f3f7fb',
+    lightCard: '#ffffff',
+    lightCardAlt: '#e9eff6',
+    lightContainer: '#cce5ff',
+    lightOnContainer: '#001d34',
+    quad: ['#1b4b6b', '#4b3b60', '#2b3e52', '#4a5568'],
+  },
+  {
+    id: 'emerald',
+    name: 'Forest Sage',
+    accent: '#8cd89d',
+    onAccent: '#003919',
+    primaryContainer: '#1b4b2a',
+    onPrimaryContainer: '#b5f3c2',
+    darkBg: '#121512',
+    darkCard: '#1b201b',
+    darkCardAlt: '#242a24',
+    lightBg: '#f3f8f4',
+    lightCard: '#ffffff',
+    lightCardAlt: '#e7efe8',
+    lightContainer: '#c4efd0',
+    lightOnContainer: '#00210e',
+    quad: ['#1d5634', '#2d5a47', '#274032', '#3c4a3e'],
+  },
+  {
+    id: 'lavender',
+    name: 'Lavender Plum',
+    accent: '#d0bcff',
+    onAccent: '#381e72',
+    primaryContainer: '#4f378b',
+    onPrimaryContainer: '#eaddff',
+    darkBg: '#141218',
+    darkCard: '#1e1b24',
+    darkCardAlt: '#27232f',
+    lightBg: '#f8f5fc',
+    lightCard: '#ffffff',
+    lightCardAlt: '#eeeaf5',
+    lightContainer: '#eaddff',
+    lightOnContainer: '#21005d',
+    quad: ['#4a3d72', '#6a465c', '#3b334f', '#594a5e'],
+  },
+  {
+    id: 'teal',
+    name: 'Deep Teal',
+    accent: '#6ed8cc',
+    onAccent: '#003731',
+    primaryContainer: '#124e47',
+    onPrimaryContainer: '#9df2e7',
+    darkBg: '#101514',
+    darkCard: '#19201f',
+    darkCardAlt: '#212a28',
+    lightBg: '#f2f8f7',
+    lightCard: '#ffffff',
+    lightCardAlt: '#e5efee',
+    lightContainer: '#b2f0e8',
+    lightOnContainer: '#00201c',
+    quad: ['#155e50', '#184b5c', '#253d38', '#334e48'],
+  },
+  {
+    id: 'terracotta',
+    name: 'Terracotta',
+    accent: '#ffb599',
+    onAccent: '#561f0a',
+    primaryContainer: '#6d311c',
+    onPrimaryContainer: '#ffdbce',
+    darkBg: '#181210',
+    darkCard: '#231b18',
+    darkCardAlt: '#2d231f',
+    lightBg: '#fbf6f4',
+    lightCard: '#ffffff',
+    lightCardAlt: '#f2e8e4',
+    lightContainer: '#ffdbce',
+    lightOnContainer: '#360f00',
+    quad: ['#7b3f23', '#66322b', '#4e3729', '#6e4e3a'],
+  },
+  {
+    id: 'rose',
+    name: 'Berry Rose',
+    accent: '#f4b3c8',
+    onAccent: '#4b172c',
+    primaryContainer: '#672c44',
+    onPrimaryContainer: '#ffd9e5',
+    darkBg: '#171114',
+    darkCard: '#221a1e',
+    darkCardAlt: '#2b2126',
+    lightBg: '#fbf5f8',
+    lightCard: '#ffffff',
+    lightCardAlt: '#f2e7ec',
+    lightContainer: '#ffd9e5',
+    lightOnContainer: '#360b1d',
+    quad: ['#78344c', '#5e2c4b', '#482e3d', '#674654'],
+  },
+];
 
 export const ALBUM_ART = {
   nocturne: '/src/assets/images/album_nocturne_glass_1796748288481.jpg',

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Disc3, Pause, Play, Usb, X } from 'lucide-react';
-import { AlbumCover } from './components/AlbumCover';
+import { Usb, Volume2, X } from 'lucide-react';
 import { EqualizerView } from './components/EqualizerView';
 import { FullLyricsModal } from './components/FullLyricsModal';
 import { GlassVolumeOverlay } from './components/GlassVolumeOverlay';
@@ -9,11 +8,20 @@ import { LibraryView } from './components/LibraryView';
 import { MiniPlayer } from './components/MiniPlayer';
 import { NowPlayingView } from './components/NowPlayingView';
 import { SearchView } from './components/SearchView';
-import { SettingsView } from './components/SettingsView';
+import { SettingsView, type SettingsSubPage } from './components/SettingsView';
 import { TagEditorModal } from './components/TagEditorModal';
 import { TopBar } from './components/TopBar';
 import { UsbDacView } from './components/UsbDacView';
 import {
+  checkNativeAudioPermission,
+  getPlatformScanMode,
+  isAndroidUserAgent,
+  notifyNativePlaybackState,
+  requestNativeAudioPermission,
+  scanAllNativeDeviceAudio,
+} from './core/androidBridge';
+import {
+  clearSavedDirectoryHandle,
   collectEntriesFromDirectoryHandle,
   ensureDirectoryPermission,
   loadSavedDirectoryHandle,
@@ -21,19 +29,33 @@ import {
   supportsDirectoryPicker,
 } from './core/folderHandles';
 import {
+  addTrackNextInQueue,
   buildNestedFolderTree,
   clampVolumeStep,
   filterActiveLibrary,
-  formatDuration,
   getContrastTextColor,
+  resolveEffectiveThemeMode,
   resolveNextPlaybackAction,
+  shouldConfirmLoudVolume,
   stepDacVolume100,
   volumeStepToDb,
 } from './core/libraryEngine';
-import { scanLocalEntries, scanLocalFileList } from './core/localScanner';
+import { clearCachedLocalTracks, loadCachedLocalTracks } from './core/localLibraryDb';
+import { mergeScannedTracks, scanLocalEntries, scanLocalFileList } from './core/localScanner';
 import { fetchOnlineLyrics, readLyricsCache } from './core/lyricsOnline';
-import { loadPersistedState, savePersistedState, type PersistedState } from './core/persistence';
-import { SEED_TRACKS } from './core/seedLibrary';
+import {
+  DEFAULT_DSP_SETTINGS,
+  DEFAULT_LIBRARY_SETTINGS,
+  loadPersistedState,
+  savePersistedState,
+  type PersistedState,
+} from './core/persistence';
+import {
+  DEFAULT_EQ_PRESETS,
+  MATERIAL_PALETTES,
+  SEED_DAC_DEVICES,
+  SEED_TRACKS,
+} from './core/seedLibrary';
 import type {
   AppSection,
   CueChapter,
@@ -49,26 +71,40 @@ import type {
 } from './core/types';
 import {
   buildProfileFromDetectedDac,
-  requestUsbDacPermission,
-  scanConnectedUsbDacs,
+  requestUsbDacPermissionDetailed,
+  scanUsbDacsDetailed,
   subscribeUsbDacChanges,
+  unlockAudioOutputLabels,
   type DetectedUsbDac,
+  type UsbPermissionAttemptResult,
 } from './core/usbDetector';
 import { vesperAudio } from './playback/audioEngine';
+import {
+  registerMediaSessionHandlers,
+  syncMediaSessionMetadata,
+  syncMediaSessionPosition,
+} from './playback/mediaSession';
 
 export default function App() {
   const initialPersisted = useMemo(() => loadPersistedState(), []);
 
   const [activeSection, setActiveSection] = useState<AppSection>('home');
-  const [libraryTab, setLibraryTab] = useState<LibraryTab>('songs');
+  const [settingsSubPage, setSettingsSubPage] = useState<SettingsSubPage>('hub');
+  const [libraryTab, setLibraryTab] = useState<LibraryTab>('hub');
   const [libraryFolderPath, setLibraryFolderPath] = useState<string>('/');
   const [localImportedTracks, setLocalImportedTracks] = useState<Track[]>([]);
   const [cueOverrides, setCueOverrides] = useState<Record<string, CueChapter[]>>({});
   const [persisted, setPersisted] = useState<PersistedState>(initialPersisted);
+  const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-color-scheme: dark)').matches
+      : true
+  );
+  const [pendingLoudStep, setPendingLoudStep] = useState<number | null>(null);
 
   const [queue, setQueue] = useState<Track[]>(() =>
     filterActiveLibrary(
-      SEED_TRACKS,
+      initialPersisted.librarySettings.showDemoLibrary ? SEED_TRACKS : [],
       initialPersisted.librarySettings.excludedFolders,
       initialPersisted.librarySettings.includedFolders
     )
@@ -76,7 +112,7 @@ export default function App() {
   const [activeTrackId, setActiveTrackId] = useState<string | null>(
     () =>
       filterActiveLibrary(
-        SEED_TRACKS,
+        initialPersisted.librarySettings.showDemoLibrary ? SEED_TRACKS : [],
         initialPersisted.librarySettings.excludedFolders,
         initialPersisted.librarySettings.includedFolders
       )[0]?.id ?? null
@@ -90,17 +126,31 @@ export default function App() {
   });
 
   const [isScanning, setIsScanning] = useState(false);
+  const [scanStatusNotice, setScanStatusNotice] = useState<string | null>(null);
   const [isFetchingOnlineLyrics, setIsFetchingOnlineLyrics] = useState(false);
   const [onlineLookupError, setOnlineLookupError] = useState<string | null>(null);
   const [detectedUsbDacs, setDetectedUsbDacs] = useState<DetectedUsbDac[]>([]);
+  const [hasRedactedAudioOutputs, setHasRedactedAudioOutputs] = useState(false);
   const [usbExclusiveBanner, setUsbExclusiveBanner] = useState<string | null>(null);
   const [fullLyricsOpen, setFullLyricsOpen] = useState(false);
   const [editingTrack, setEditingTrack] = useState<Track | null>(null);
   const [volumeOverlayVisible, setVolumeOverlayVisible] = useState(false);
+
   const volumeTimerRef = useRef<number | null>(null);
+  const loudConfirmedThisSessionRef = useRef(false);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
+  const audioFilesInputRef = useRef<HTMLInputElement | null>(null);
   const attemptedLyricsIdsRef = useRef<Set<string>>(new Set());
   const lastConnectedUsbIdRef = useRef<string | null>(null);
+  const currentTimeRef = useRef(0);
+
+  useEffect(() => {
+    currentTimeRef.current = currentTimeSec;
+  }, [currentTimeSec]);
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, [activeSection, libraryTab]);
 
   const repeatMode = persisted.repeatMode;
 
@@ -117,9 +167,13 @@ export default function App() {
     []
   );
 
-  // Merge seed + locally scanned files + persisted overrides + cached online lyrics + CUE chapters
+  // Merge user local tracks + optional built-in demo tracks + overrides + cached lyrics + CUE chapters
   const allRawTracks = useMemo(() => {
-    return [...SEED_TRACKS, ...localImportedTracks].map((t) => {
+    const baseTracks = persisted.librarySettings.showDemoLibrary
+      ? [...localImportedTracks, ...SEED_TRACKS]
+      : localImportedTracks;
+
+    return baseTracks.map((t) => {
       const ov = persisted.trackOverrides[t.id];
       const cues = cueOverrides[t.album];
       const merged: Track = {
@@ -137,7 +191,12 @@ export default function App() {
       }
       return merged;
     });
-  }, [localImportedTracks, persisted.trackOverrides, cueOverrides]);
+  }, [
+    localImportedTracks,
+    persisted.librarySettings.showDemoLibrary,
+    persisted.trackOverrides,
+    cueOverrides,
+  ]);
 
   const activeTracks = useMemo(
     () =>
@@ -176,27 +235,142 @@ export default function App() {
   );
 
   const theme = persisted.librarySettings.theme;
+  const effectiveThemeMode = resolveEffectiveThemeMode(theme.mode, systemPrefersDark);
+  const activeMaterialPalette =
+    MATERIAL_PALETTES.find((p) => p.id === theme.materialPaletteId) ?? MATERIAL_PALETTES[0];
   const effectiveAccent =
-    theme.dynamicFromArt && currentTrack ? currentTrack.dominantColor : theme.accentColor;
+    theme.dynamicFromArt && currentTrack
+      ? currentTrack.dominantColor
+      : theme.appStyle === 'material'
+      ? activeMaterialPalette.accent
+      : theme.accentColor;
   const accentInkColor = getContrastTextColor(effectiveAccent);
 
-  // Sync Tailwind dark class and theme CSS variables on <html>
+  // Follow OS dark/light preference when theme.mode === 'system'
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (e: MediaQueryListEvent) => setSystemPrefersDark(e.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  // Sync Tailwind dark class, Mornye liquid-glass & Material You tokens, animations, fonts & UI scale on <html>
   useEffect(() => {
     const root = document.documentElement;
-    root.classList.toggle('dark', theme.mode !== 'light');
+    root.classList.toggle('dark', effectiveThemeMode !== 'light');
+    root.dataset.appStyle = theme.appStyle;
+    root.dataset.noBlur = theme.alwaysUseBlur ? 'false' : 'true';
     root.style.setProperty('--vesper-accent', effectiveAccent);
-    root.style.setProperty(
-      '--vesper-glass-blur',
-      `${Math.round(6 + (theme.glassIntensityPct / 100) * 12)}px`
-    );
-  }, [theme.mode, theme.glassIntensityPct, effectiveAccent]);
 
-  // Persist changes to localStorage
+    const isLightMat = effectiveThemeMode === 'light';
+    const matBg =
+      effectiveThemeMode === 'amoled'
+        ? '#000000'
+        : isLightMat
+        ? activeMaterialPalette.lightBg
+        : activeMaterialPalette.darkBg;
+    root.style.setProperty('--mat-bg', matBg);
+    root.style.setProperty(
+      '--mat-card',
+      isLightMat ? activeMaterialPalette.lightCard : activeMaterialPalette.darkCard
+    );
+    root.style.setProperty(
+      '--mat-card-alt',
+      isLightMat ? activeMaterialPalette.lightCardAlt : activeMaterialPalette.darkCardAlt
+    );
+    root.style.setProperty(
+      '--mat-container',
+      isLightMat ? activeMaterialPalette.lightContainer : activeMaterialPalette.primaryContainer
+    );
+    root.style.setProperty(
+      '--mat-on-container',
+      isLightMat ? activeMaterialPalette.lightOnContainer : activeMaterialPalette.onPrimaryContainer
+    );
+
+    root.style.setProperty(
+      '--vesper-glass-outline-alpha',
+      theme.glassOutlines ? (effectiveThemeMode === 'light' ? '0.1' : '0.15') : '0'
+    );
+    root.style.setProperty('--vesper-ui-scale', `${theme.interfaceScalePct}%`);
+    root.style.setProperty(
+      '--vesper-anim-factor',
+      theme.heroAnimations ? String(100 / Math.max(50, theme.animationSpeedPct)) : '0.01'
+    );
+
+    const blurPx = theme.alwaysUseBlur
+      ? Math.round(10 + (theme.glassIntensityPct / 100) * 16)
+      : 0;
+    root.style.setProperty('--vesper-glass-blur', `${blurPx}px`);
+
+    const clarity = (theme.glassClarityPct ?? 82) / 100;
+    const pct = theme.glassIntensityPct / 100;
+    if (effectiveThemeMode === 'light') {
+      const top = Math.min(0.96, 0.9 - clarity * 0.24 + pct * 0.12).toFixed(3);
+      const mid = Math.min(0.92, 0.82 - clarity * 0.28 + pct * 0.14).toFixed(3);
+      root.style.setProperty('--vesper-glass-top', `rgba(255, 255, 255, ${top})`);
+      root.style.setProperty('--vesper-glass-mid', `rgba(255, 255, 255, ${mid})`);
+      root.style.setProperty('--vesper-glass-bottom', `rgba(255, 255, 255, ${mid})`);
+    } else if (effectiveThemeMode === 'amoled') {
+      const top = (0.04 + (1 - clarity) * 0.09 + pct * 0.04).toFixed(3);
+      const mid = (0.02 + (1 - clarity) * 0.06 + pct * 0.03).toFixed(3);
+      const bottomOpacity = (0.88 - clarity * 0.24).toFixed(3);
+      root.style.setProperty('--vesper-glass-top', `rgba(255, 255, 255, ${top})`);
+      root.style.setProperty('--vesper-glass-mid', `rgba(255, 255, 255, ${mid})`);
+      root.style.setProperty('--vesper-glass-bottom', `rgba(6, 7, 10, ${bottomOpacity})`);
+    } else {
+      const top = (0.05 + (1 - clarity) * 0.1 + pct * 0.05).toFixed(3);
+      const mid = (0.03 + (1 - clarity) * 0.07 + pct * 0.03).toFixed(3);
+      const bottomOpacity = (0.68 - clarity * 0.24).toFixed(3);
+      root.style.setProperty('--vesper-glass-top', `rgba(255, 255, 255, ${top})`);
+      root.style.setProperty('--vesper-glass-mid', `rgba(255, 255, 255, ${mid})`);
+      root.style.setProperty('--vesper-glass-bottom', `rgba(12, 14, 22, ${bottomOpacity})`);
+    }
+
+    const existingStyle = document.getElementById('vesper-custom-font');
+    if (theme.customFontDataUrl && theme.customFontName) {
+      const styleEl = existingStyle ?? document.createElement('style');
+      styleEl.id = 'vesper-custom-font';
+      styleEl.textContent = `@font-face { font-family: 'VesperUserFont'; src: url('${theme.customFontDataUrl}'); font-display: swap; }`;
+      if (!existingStyle) document.head.appendChild(styleEl);
+      root.style.setProperty('--font-sans', `'VesperUserFont', 'DM Sans', system-ui, sans-serif`);
+      root.style.setProperty('--font-display', `'VesperUserFont', 'Outfit', system-ui, sans-serif`);
+    } else {
+      if (existingStyle) existingStyle.remove();
+      if (theme.useSystemFont) {
+        root.style.setProperty('--font-sans', `system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif`);
+        root.style.setProperty('--font-display', `system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif`);
+      } else {
+        root.style.setProperty('--font-sans', `'DM Sans', system-ui, -apple-system, sans-serif`);
+        root.style.setProperty('--font-display', `'Outfit', system-ui, -apple-system, sans-serif`);
+      }
+    }
+  }, [
+    effectiveThemeMode,
+    theme.appStyle,
+    activeMaterialPalette,
+    theme.glassIntensityPct,
+    theme.glassClarityPct,
+    theme.glassOutlines,
+    theme.alwaysUseBlur,
+    theme.useSystemFont,
+    theme.customFontDataUrl,
+    theme.customFontName,
+    theme.heroAnimations,
+    theme.animationSpeedPct,
+    theme.interfaceScalePct,
+    effectiveAccent,
+  ]);
+
+  // Debounced persistence to localStorage so playback ticks never block the main thread
   useEffect(() => {
-    savePersistedState(persisted);
+    const timer = window.setTimeout(() => {
+      savePersistedState(persisted);
+    }, 300);
+    return () => window.clearTimeout(timer);
   }, [persisted]);
 
-  // Keep Web Audio DSP & DAC gain synced whenever settings change
+  // Sync DSP & hardware DAC gain whenever track/DSP/DAC changes
   useEffect(() => {
     vesperAudio.applyDspAndVolume(currentTrack, persisted.dsp, activeDac);
   }, [currentTrack, persisted.dsp, activeDac]);
@@ -243,15 +417,17 @@ export default function App() {
     [appendLog]
   );
 
-  // Automatic USB DAC plug-and-play detection (MediaDevices devicechange + WebUSB)
+  // Automatic USB DAC plug-and-play detection (Native Android + MediaDevices + WebUSB)
   useEffect(() => {
     let active = true;
     const syncUsbDacs = async () => {
-      const found = await scanConnectedUsbDacs();
+      const report = await scanUsbDacsDetailed();
       if (!active) return;
-      setDetectedUsbDacs(found);
-      if (found.length > 0) {
-        const primary = found[0];
+      setDetectedUsbDacs(report.devices);
+      setHasRedactedAudioOutputs(report.hasRedactedAudioOutputs);
+
+      if (report.devices.length > 0) {
+        const primary = report.devices[0];
         if (lastConnectedUsbIdRef.current !== primary.id) {
           lastConnectedUsbIdRef.current = primary.id;
           activateDetectedUsbDac(primary, true);
@@ -279,56 +455,110 @@ export default function App() {
     };
   }, [activateDetectedUsbDac, appendLog]);
 
-  const handleConnectUsbDac = useCallback(async (): Promise<DetectedUsbDac | null> => {
-    const picked = await requestUsbDacPermission();
-    if (picked) {
-      lastConnectedUsbIdRef.current = picked.id;
-      setDetectedUsbDacs((prev) => [picked, ...prev.filter((d) => d.id !== picked.id)]);
-      activateDetectedUsbDac(picked, true);
-      return picked;
+  const handleConnectUsbDac = useCallback(async (): Promise<UsbPermissionAttemptResult> => {
+    const attempt = await requestUsbDacPermissionDetailed();
+    if (attempt.device) {
+      lastConnectedUsbIdRef.current = attempt.device.id;
+      setDetectedUsbDacs((prev) => [
+        attempt.device!,
+        ...prev.filter((d) => d.id !== attempt.device!.id),
+      ]);
+      activateDetectedUsbDac(attempt.device, true);
+      return attempt;
     }
-    const scanned = await scanConnectedUsbDacs();
-    if (scanned.length > 0) {
-      lastConnectedUsbIdRef.current = scanned[0].id;
-      setDetectedUsbDacs(scanned);
-      activateDetectedUsbDac(scanned[0], true);
-      return scanned[0];
+    const report = await scanUsbDacsDetailed();
+    setHasRedactedAudioOutputs(report.hasRedactedAudioOutputs);
+    if (report.devices.length > 0) {
+      lastConnectedUsbIdRef.current = report.devices[0].id;
+      setDetectedUsbDacs(report.devices);
+      activateDetectedUsbDac(report.devices[0], true);
+      return { device: report.devices[0], reason: 'audiooutput-detected' };
     }
-    return null;
+    return attempt;
   }, [activateDetectedUsbDac]);
 
-  // Auto-scan saved File System directory handle on startup if permission already granted
-  useEffect(() => {
-    if (!persisted.librarySettings.storagePermissionGranted || !persisted.librarySettings.autoScanOnLaunch) {
-      return;
+  const handleUnlockAudioLabels = useCallback(async (): Promise<number> => {
+    const report = await unlockAudioOutputLabels();
+    setDetectedUsbDacs(report.devices);
+    setHasRedactedAudioOutputs(report.hasRedactedAudioOutputs);
+    if (report.devices.length > 0) {
+      lastConnectedUsbIdRef.current = report.devices[0].id;
+      activateDetectedUsbDac(report.devices[0], true);
     }
+    return report.devices.length;
+  }, [activateDetectedUsbDac]);
+
+  // Hydrate offline IndexedDB cached tracks + native Android MediaStore + saved DirectoryHandle on launch
+  useEffect(() => {
     let cancelled = false;
-    const runStartupScan = async () => {
-      const handle = await loadSavedDirectoryHandle();
-      if (!handle || cancelled) return;
-      const granted = await ensureDirectoryPermission(handle, false);
-      if (!granted || cancelled) return;
-      setIsScanning(true);
-      try {
-        const entries = await collectEntriesFromDirectoryHandle(handle);
-        const scanned = await scanLocalEntries(entries);
-        if (!cancelled && scanned.length > 0) {
-          setLocalImportedTracks(scanned);
-          appendLog('SCAN', `Auto-scanned ${scanned.length} local tracks from "${handle.name}" on launch.`);
+    const hydrateOnLaunch = async () => {
+      const cached = await loadCachedLocalTracks();
+      if (!cancelled && cached.length > 0) {
+        setLocalImportedTracks((prev) => mergeScannedTracks(prev, cached));
+        setQueue((prev) => (prev.every((t) => !t.isLocalFile) ? cached : prev));
+        setActiveTrackId((prevId) => {
+          const isSeed = !prevId || SEED_TRACKS.some((s) => s.id === prevId);
+          return isSeed ? cached[0].id : prevId;
+        });
+        setPersisted((prev) => ({
+          ...prev,
+          librarySettings: {
+            ...prev.librarySettings,
+            storagePermissionGranted: true,
+          },
+        }));
+      }
+
+      // Check Native Android APK permission & auto-scan MediaStore
+      const nativePerm = checkNativeAudioPermission();
+      if (nativePerm === true) {
+        setIsScanning(true);
+        try {
+          const nativeTracks = await scanAllNativeDeviceAudio();
+          if (!cancelled && nativeTracks && nativeTracks.length > 0) {
+            setLocalImportedTracks((prev) => mergeScannedTracks(prev, nativeTracks));
+            setQueue(nativeTracks);
+            setActiveTrackId(nativeTracks[0].id);
+            setPersisted((prev) => ({
+              ...prev,
+              librarySettings: {
+                ...prev.librarySettings,
+                storagePermissionGranted: true,
+                savedFolderLabel: 'Android MediaStore',
+              },
+            }));
+          }
+        } finally {
+          if (!cancelled) setIsScanning(false);
         }
-      } finally {
-        if (!cancelled) setIsScanning(false);
+      }
+
+      // Auto-rescan saved File System Access API folder on desktop if already authorized
+      if (persisted.librarySettings.autoScanOnLaunch) {
+        const handle = await loadSavedDirectoryHandle();
+        if (!handle || cancelled) return;
+        const granted = await ensureDirectoryPermission(handle, false);
+        if (!granted || cancelled) return;
+        setIsScanning(true);
+        try {
+          const entries = await collectEntriesFromDirectoryHandle(handle);
+          const scanned = await scanLocalEntries(entries);
+          if (!cancelled && scanned.length > 0) {
+            setLocalImportedTracks((prev) => mergeScannedTracks(prev, scanned));
+            setQueue((prev) => (prev.length === 0 ? scanned : prev));
+            appendLog('SCAN', `Auto-scanned ${scanned.length} local tracks from "${handle.name}" on launch.`);
+          }
+        } finally {
+          if (!cancelled) setIsScanning(false);
+        }
       }
     };
-    void runStartupScan();
+
+    void hydrateOnLaunch();
     return () => {
       cancelled = true;
     };
-  }, [
-    persisted.librarySettings.storagePermissionGranted,
-    persisted.librarySettings.autoScanOnLaunch,
-    appendLog,
-  ]);
+  }, [persisted.librarySettings.autoScanOnLaunch, appendLog]);
 
   const handleFetchOnlineLyrics = useCallback(
     async (track: Track, forceRefresh = false) => {
@@ -392,6 +622,8 @@ export default function App() {
 
       setActiveTrackId(track.id);
       setCurrentTimeSec(0);
+      currentTimeRef.current = 0;
+      vesperAudio.resetDemoClock(0);
       setAbRepeat({ aSec: null, bSec: null });
       setIsPlaying(true);
 
@@ -441,6 +673,28 @@ export default function App() {
     vesperAudio.setPlayingState(next, currentTrack, persisted.dsp, activeDac);
   }, [currentTrack, isPlaying, persisted.dsp, activeDac]);
 
+  const handleSeek = useCallback(
+    (sec: number) => {
+      const clamped = Math.max(0, sec);
+      setCurrentTimeSec(clamped);
+      currentTimeRef.current = clamped;
+      vesperAudio.seekLocalMedia(clamped);
+      if (persisted.librarySettings.enableLockScreenControls && currentTrack) {
+        syncMediaSessionPosition(
+          vesperAudio.getMediaDurationSec() ?? currentTrack.durationSec,
+          clamped,
+          persisted.dsp.playbackSpeed
+        );
+        notifyNativePlaybackState({
+          track: currentTrack,
+          isPlaying,
+          positionSec: clamped,
+        });
+      }
+    },
+    [persisted.librarySettings.enableLockScreenControls, currentTrack, isPlaying, persisted.dsp.playbackSpeed]
+  );
+
   const handleNext = useCallback(() => {
     if (!currentTrack) return;
     const resolution = resolveNextPlaybackAction({
@@ -453,6 +707,8 @@ export default function App() {
 
     if (resolution.action === 'restart') {
       setCurrentTimeSec(0);
+      currentTimeRef.current = 0;
+      vesperAudio.resetDemoClock(0);
       vesperAudio.startTrack(currentTrack, persisted.dsp, activeDac, 0);
       return;
     }
@@ -484,17 +740,64 @@ export default function App() {
 
   const handlePrev = useCallback(() => {
     if (queue.length === 0 || !currentTrack) return;
-    if (currentTimeSec > 4) {
-      setCurrentTimeSec(0);
-      vesperAudio.seekLocalMedia(0);
+    if (currentTimeRef.current > 4) {
+      handleSeek(0);
       return;
     }
     const idx = queue.findIndex((t) => t.id === currentTrack.id);
     const prevIdx = idx > 0 ? idx - 1 : queue.length - 1;
     handlePlayTrack(queue[prevIdx]);
-  }, [queue, currentTrack, currentTimeSec, handlePlayTrack]);
+  }, [queue, currentTrack, handlePlayTrack, handleSeek]);
 
-  // High-precision ~50ms playback clock anchored directly to <audio>.currentTime so synced lyrics never lag
+  // Keep latest handlers in refs for native audio callbacks & MediaSession handlers
+  const handleNextRef = useRef(handleNext);
+  const handlePrevRef = useRef(handlePrev);
+  const handleTogglePlayRef = useRef(handleTogglePlay);
+  const handleSeekRef = useRef(handleSeek);
+  const currentTrackRef = useRef(currentTrack);
+  const sleepAfterTrackRef = useRef(persisted.librarySettings.sleepAfterCurrentTrack);
+  const dspRef = useRef(persisted.dsp);
+  const activeDacRef = useRef(activeDac);
+
+  useEffect(() => {
+    handleNextRef.current = handleNext;
+    handlePrevRef.current = handlePrev;
+    handleTogglePlayRef.current = handleTogglePlay;
+    handleSeekRef.current = handleSeek;
+    currentTrackRef.current = currentTrack;
+    sleepAfterTrackRef.current = persisted.librarySettings.sleepAfterCurrentTrack;
+    dspRef.current = persisted.dsp;
+    activeDacRef.current = activeDac;
+  }, [
+    handleNext,
+    handlePrev,
+    handleTogglePlay,
+    handleSeek,
+    currentTrack,
+    persisted.librarySettings.sleepAfterCurrentTrack,
+    persisted.dsp,
+    activeDac,
+  ]);
+
+  // Subscribe once to native <audio> ended/timeupdate/error events (zero polling lag or glitch)
+  useEffect(() => {
+    vesperAudio.setCallbacks({
+      onEnded: () => {
+        if (sleepAfterTrackRef.current) {
+          setIsPlaying(false);
+          vesperAudio.setPlayingState(false, currentTrackRef.current, dspRef.current, activeDacRef.current);
+          return;
+        }
+        handleNextRef.current();
+      },
+      onAudioError: (message) => {
+        setScanStatusNotice(message);
+        appendLog('PLAYBACK', message);
+      },
+    });
+  }, [appendLog]);
+
+  // Relaxed 250ms UI progress sync (high-frequency lyric sync lives inside NowPlayingView directly)
   useEffect(() => {
     if (!isPlaying || !currentTrack) return;
     const speed = persisted.dsp.playbackSpeed;
@@ -502,30 +805,41 @@ export default function App() {
 
     const timer = window.setInterval(() => {
       const now = performance.now();
-      const elapsedSec = Math.min(0.25, Math.max(0, (now - lastTickMs) / 1000)) * speed;
+      const elapsedSec = Math.min(0.5, Math.max(0, (now - lastTickMs) / 1000)) * speed;
       lastTickMs = now;
 
       const mediaTime = vesperAudio.getCurrentMediaTimeSec();
       const effectiveDuration = vesperAudio.getMediaDurationSec() ?? currentTrack.durationSec;
+      const next = mediaTime !== null ? mediaTime : vesperAudio.advanceDemoClock(elapsedSec);
 
-      setCurrentTimeSec((prev) => {
-        const next = mediaTime !== null ? mediaTime : prev + elapsedSec;
-        if (abRepeat.aSec !== null && abRepeat.bSec !== null && next >= abRepeat.bSec) {
-          vesperAudio.seekLocalMedia(abRepeat.aSec);
-          return abRepeat.aSec;
+      if (abRepeat.aSec !== null && abRepeat.bSec !== null && next >= abRepeat.bSec) {
+        vesperAudio.seekLocalMedia(abRepeat.aSec);
+        currentTimeRef.current = abRepeat.aSec;
+        setCurrentTimeSec(abRepeat.aSec);
+        return;
+      }
+
+      if (next >= effectiveDuration) {
+        if (persisted.librarySettings.sleepAfterCurrentTrack) {
+          setIsPlaying(false);
+          vesperAudio.setPlayingState(false, currentTrack, persisted.dsp, activeDac);
+          currentTimeRef.current = 0;
+          setCurrentTimeSec(0);
+          return;
         }
-        if (next >= effectiveDuration) {
-          if (persisted.librarySettings.sleepAfterCurrentTrack) {
-            setIsPlaying(false);
-            vesperAudio.setPlayingState(false, currentTrack, persisted.dsp, activeDac);
-            return 0;
-          }
-          window.setTimeout(() => handleNext(), 0);
-          return 0;
-        }
-        return next;
-      });
-    }, 50);
+        currentTimeRef.current = 0;
+        setCurrentTimeSec(0);
+        handleNextRef.current();
+        return;
+      }
+
+      currentTimeRef.current = next;
+      setCurrentTimeSec(next);
+
+      if (persisted.librarySettings.enableLockScreenControls) {
+        syncMediaSessionPosition(effectiveDuration, next, speed);
+      }
+    }, 250);
 
     return () => window.clearInterval(timer);
   }, [
@@ -534,8 +848,73 @@ export default function App() {
     persisted.dsp,
     activeDac,
     persisted.librarySettings.sleepAfterCurrentTrack,
+    persisted.librarySettings.enableLockScreenControls,
     abRepeat,
-    handleNext,
+  ]);
+
+  // Lock Screen & Notification Shade Controls (W3C MediaSession API + Android APK 2-way callback)
+  useEffect(() => {
+    const win = window as unknown as {
+      __vesperMediaAction?: (action: string, seekSec?: number) => void;
+    };
+
+    if (!persisted.librarySettings.enableLockScreenControls) {
+      syncMediaSessionMetadata(null, false);
+      notifyNativePlaybackState({ track: null, isPlaying: false, positionSec: 0 });
+      delete win.__vesperMediaAction;
+      return;
+    }
+
+    const onPlay = () => {
+      if (currentTrackRef.current) {
+        setIsPlaying(true);
+        vesperAudio.setPlayingState(true, currentTrackRef.current, dspRef.current, activeDacRef.current);
+      }
+    };
+    const onPause = () => {
+      setIsPlaying(false);
+      vesperAudio.setPlayingState(false, currentTrackRef.current, dspRef.current, activeDacRef.current);
+    };
+
+    win.__vesperMediaAction = (action: string, seekSec?: number) => {
+      if (action === 'play') onPlay();
+      else if (action === 'pause' || action === 'stop') onPause();
+      else if (action === 'toggle') handleTogglePlayRef.current();
+      else if (action === 'next') handleNextRef.current();
+      else if (action === 'prev') handlePrevRef.current();
+      else if (action === 'seekto' && typeof seekSec === 'number') handleSeekRef.current(seekSec);
+    };
+
+    const unregister = registerMediaSessionHandlers({
+      onPlay,
+      onPause,
+      onPrev: () => handlePrevRef.current(),
+      onNext: () => handleNextRef.current(),
+      onSeekTo: (sec) => handleSeekRef.current(sec),
+      onSeekBy: (delta) => handleSeekRef.current(currentTimeRef.current + delta),
+    });
+
+    return () => {
+      unregister();
+      delete win.__vesperMediaAction;
+    };
+  }, [persisted.librarySettings.enableLockScreenControls]);
+
+  useEffect(() => {
+    if (!persisted.librarySettings.enableLockScreenControls) return;
+    syncMediaSessionMetadata(currentTrack, isPlaying);
+    if (currentTrack) {
+      syncMediaSessionPosition(
+        vesperAudio.getMediaDurationSec() ?? currentTrack.durationSec,
+        currentTimeRef.current,
+        persisted.dsp.playbackSpeed
+      );
+    }
+  }, [
+    persisted.librarySettings.enableLockScreenControls,
+    currentTrack,
+    isPlaying,
+    persisted.dsp.playbackSpeed,
   ]);
 
   // Sleep timer countdown enforcement
@@ -561,35 +940,114 @@ export default function App() {
     appendLog,
   ]);
 
-  const handleStepHardwareVolume = useCallback(
-    (deltaSteps: number) => {
+  // Music Haptics beat pulse effect (Android Vibration API)
+  useEffect(() => {
+    if (
+      !isPlaying ||
+      !currentTrack ||
+      !persisted.librarySettings.musicHapticsEnabled ||
+      typeof navigator === 'undefined' ||
+      typeof navigator.vibrate !== 'function'
+    ) {
+      return;
+    }
+    const bpm = currentTrack.synthProfile?.tempoBpm ?? currentTrack.bpm ?? 110;
+    const baseBeatMs = Math.max(240, Math.min(900, Math.round(60000 / bpm)));
+    const sensitivityFactor = 1.3 - (persisted.librarySettings.hapticsSensitivityPct / 100) * 0.6;
+    const intervalMs = Math.max(220, Math.round(baseBeatMs * sensitivityFactor));
+    const pulseMs = Math.round(8 + (persisted.librarySettings.hapticsStrengthPct / 100) * 24);
+
+    const timer = window.setInterval(() => {
+      try {
+        navigator.vibrate(pulseMs);
+      } catch {
+        // Ignore haptic rejection before user gesture
+      }
+    }, intervalMs);
+
+    return () => window.clearInterval(timer);
+  }, [
+    isPlaying,
+    currentTrack,
+    persisted.librarySettings.musicHapticsEnabled,
+    persisted.librarySettings.hapticsSensitivityPct,
+    persisted.librarySettings.hapticsStrengthPct,
+  ]);
+
+  const applyValidatedVolumeStep = useCallback(
+    (clampedStep: number) => {
       setPersisted((prev) => ({
         ...prev,
-        dacProfiles: prev.dacProfiles.map((d) => {
-          if (d.id !== prev.activeDacId) return d;
-          const stepped = stepDacVolume100(d, deltaSteps);
-          return { ...d, volumeStep: stepped.volumeStep, currentDb: stepped.currentDb };
-        }),
+        dacProfiles: prev.dacProfiles.map((d) =>
+          d.id === prev.activeDacId
+            ? { ...d, volumeStep: clampedStep, currentDb: volumeStepToDb(clampedStep, d) }
+            : d
+        ),
       }));
+      if (persisted.librarySettings.pauseWhenMuted && clampedStep === 0 && isPlaying) {
+        setIsPlaying(false);
+        vesperAudio.setPlayingState(false, currentTrack, persisted.dsp, activeDac);
+      }
       showVolumeOverlay();
     },
-    [showVolumeOverlay]
+    [
+      persisted.librarySettings.pauseWhenMuted,
+      persisted.dsp,
+      isPlaying,
+      currentTrack,
+      activeDac,
+      showVolumeOverlay,
+    ]
+  );
+
+  const handleStepHardwareVolume = useCallback(
+    (deltaSteps: number) => {
+      const stepped = stepDacVolume100(activeDac, deltaSteps);
+      if (
+        !loudConfirmedThisSessionRef.current &&
+        shouldConfirmLoudVolume({
+          currentStep: activeDac.volumeStep,
+          targetStep: stepped.volumeStep,
+          confirmEnabled: persisted.librarySettings.confirmLoudVolume,
+          thresholdPct: persisted.librarySettings.loudVolumeThresholdPct,
+        })
+      ) {
+        setPendingLoudStep(stepped.volumeStep);
+        return;
+      }
+      applyValidatedVolumeStep(stepped.volumeStep);
+    },
+    [
+      activeDac,
+      persisted.librarySettings.confirmLoudVolume,
+      persisted.librarySettings.loudVolumeThresholdPct,
+      applyValidatedVolumeStep,
+    ]
   );
 
   const handleSetVolumeStep = useCallback(
     (step: number) => {
       const clamped = clampVolumeStep(step);
-      setPersisted((prev) => ({
-        ...prev,
-        dacProfiles: prev.dacProfiles.map((d) =>
-          d.id === prev.activeDacId
-            ? { ...d, volumeStep: clamped, currentDb: volumeStepToDb(clamped, d) }
-            : d
-        ),
-      }));
-      showVolumeOverlay();
+      if (
+        !loudConfirmedThisSessionRef.current &&
+        shouldConfirmLoudVolume({
+          currentStep: activeDac.volumeStep,
+          targetStep: clamped,
+          confirmEnabled: persisted.librarySettings.confirmLoudVolume,
+          thresholdPct: persisted.librarySettings.loudVolumeThresholdPct,
+        })
+      ) {
+        setPendingLoudStep(clamped);
+        return;
+      }
+      applyValidatedVolumeStep(clamped);
     },
-    [showVolumeOverlay]
+    [
+      activeDac.volumeStep,
+      persisted.librarySettings.confirmLoudVolume,
+      persisted.librarySettings.loudVolumeThresholdPct,
+      applyValidatedVolumeStep,
+    ]
   );
 
   // Keyboard shortcuts: Space (Play/Pause), + / - (100-Step DAC Volume)
@@ -613,14 +1071,21 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [handleTogglePlay, handleStepHardwareVolume]);
 
-  const handleLocalFilesSelected = async (files: FileList | null) => {
+  const handleLocalFilesSelected = async (
+    files: FileList | null,
+    inputEl?: HTMLInputElement | null
+  ) => {
     if (!files || files.length === 0) return;
     setIsScanning(true);
+    setScanStatusNotice(null);
     try {
       const scanned = await scanLocalFileList(files);
       if (scanned.length > 0) {
-        setLocalImportedTracks(scanned);
-        setQueue(scanned);
+        setLocalImportedTracks((prev) => {
+          const merged = mergeScannedTracks(prev, scanned);
+          setQueue(merged);
+          return merged;
+        });
         setActiveTrackId(scanned[0].id);
         setPersisted((prev) => ({
           ...prev,
@@ -630,17 +1095,68 @@ export default function App() {
             savedFolderLabel: scanned[0].folderPath.split('/').slice(0, 3).join('/'),
           },
         }));
-        appendLog('SCAN', `Auto-scanned ${scanned.length} local tracks (with embedded tags/art/lyrics & .lrc sidecars).`);
+        const msg = `Added ${scanned.length} audio tracks (cached offline with embedded tags, art & lyrics).`;
+        setScanStatusNotice(msg);
+        appendLog('SCAN', msg);
         setActiveSection('library');
       } else {
-        appendLog('SCAN', 'Selected folder contained zero supported lossless/audio files.');
+        const msg = 'No supported lossless/audio files (.flac, .wav, .mp3, .m4a, .opus, .dsf) found in selection.';
+        setScanStatusNotice(msg);
+        appendLog('SCAN', msg);
       }
     } finally {
+      if (inputEl) inputEl.value = '';
       setIsScanning(false);
     }
   };
 
   const triggerFolderPermissionAndScan = async () => {
+    setScanStatusNotice(null);
+
+    // 1. Native Android APK wrapper (READ_MEDIA_AUDIO + full MediaStore auto-scan)
+    if (getPlatformScanMode() === 'native-android-apk') {
+      setIsScanning(true);
+      try {
+        const granted = await requestNativeAudioPermission();
+        if (!granted) {
+          setPersisted((prev) => ({
+            ...prev,
+            librarySettings: { ...prev.librarySettings, storagePermissionGranted: false },
+          }));
+          setScanStatusNotice('Audio storage permission was denied by Android.');
+          return;
+        }
+        const tracks = await scanAllNativeDeviceAudio();
+        if (tracks && tracks.length > 0) {
+          setLocalImportedTracks((prev) => mergeScannedTracks(prev, tracks));
+          setQueue(tracks);
+          setActiveTrackId(tracks[0].id);
+          setPersisted((prev) => ({
+            ...prev,
+            librarySettings: {
+              ...prev.librarySettings,
+              storagePermissionGranted: true,
+              savedFolderLabel: 'Android MediaStore',
+            },
+          }));
+          const msg = `Permission granted: auto-scanned ${tracks.length} tracks from device storage.`;
+          setScanStatusNotice(msg);
+          appendLog('SCAN', msg);
+          setActiveSection('library');
+        } else {
+          setPersisted((prev) => ({
+            ...prev,
+            librarySettings: { ...prev.librarySettings, storagePermissionGranted: true },
+          }));
+          setScanStatusNotice('Permission granted, but MediaStore reported 0 audio files.');
+        }
+      } finally {
+        setIsScanning(false);
+      }
+      return;
+    }
+
+    // 2. Desktop File System Access API (persistent folder handle)
     if (supportsDirectoryPicker()) {
       const handle = await pickDirectoryHandle();
       if (handle) {
@@ -648,38 +1164,65 @@ export default function App() {
         try {
           const entries = await collectEntriesFromDirectoryHandle(handle);
           const scanned = await scanLocalEntries(entries);
-          setPersisted((prev) => ({
-            ...prev,
-            librarySettings: {
-              ...prev.librarySettings,
-              storagePermissionGranted: true,
-              savedFolderLabel: handle.name,
-            },
-          }));
           if (scanned.length > 0) {
-            setLocalImportedTracks(scanned);
+            setLocalImportedTracks((prev) => mergeScannedTracks(prev, scanned));
             setQueue(scanned);
             setActiveTrackId(scanned[0].id);
-            appendLog('SCAN', `Granted permission & auto-scanned ${scanned.length} tracks in "${handle.name}".`);
+            setPersisted((prev) => ({
+              ...prev,
+              librarySettings: {
+                ...prev.librarySettings,
+                storagePermissionGranted: true,
+                savedFolderLabel: handle.name,
+              },
+            }));
+            const msg = `Scanned & cached ${scanned.length} tracks in "${handle.name}".`;
+            setScanStatusNotice(msg);
+            appendLog('SCAN', msg);
             setActiveSection('library');
           } else {
-            appendLog('SCAN', `Folder "${handle.name}" granted; no supported audio files found.`);
+            setScanStatusNotice(`Folder "${handle.name}" opened, but contained 0 audio files.`);
           }
           return;
         } finally {
           setIsScanning(false);
         }
       }
+      return;
     }
-    // Fallback for browsers without showDirectoryPicker
-    setPersisted((prev) => ({
-      ...prev,
-      librarySettings: { ...prev.librarySettings, storagePermissionGranted: true },
-    }));
-    folderInputRef.current?.click();
+
+    // 3. Mobile Browser / WebView fallback: cannot silently auto-scan OS storage without native APK wrapper
+    if (isAndroidUserAgent()) {
+      setScanStatusNotice(
+        'Mobile browsers cannot grant background full-device storage access. Select your songs below via "Select Audio Files" (cached offline after picking), or build the Android APK using android-bridge/VesperAndroidBridge.kt for one-tap full MediaStore scan.'
+      );
+      audioFilesInputRef.current?.click();
+    } else {
+      folderInputRef.current?.click();
+    }
+  };
+
+  const handlePickAudioFiles = () => {
+    setScanStatusNotice(null);
+    audioFilesInputRef.current?.click();
   };
 
   const handleRescanSavedFolder = async () => {
+    if (getPlatformScanMode() === 'native-android-apk') {
+      setIsScanning(true);
+      try {
+        const nativeTracks = await scanAllNativeDeviceAudio();
+        if (nativeTracks && nativeTracks.length > 0) {
+          setLocalImportedTracks((prev) => mergeScannedTracks(prev, nativeTracks));
+          setScanStatusNotice(`Rescanned MediaStore: ${nativeTracks.length} device tracks indexed.`);
+          appendLog('SCAN', `Rescanned Android MediaStore (${nativeTracks.length} tracks).`);
+        }
+      } finally {
+        setIsScanning(false);
+      }
+      return;
+    }
+
     const handle = await loadSavedDirectoryHandle();
     if (handle) {
       const ok = await ensureDirectoryPermission(handle, true);
@@ -689,8 +1232,9 @@ export default function App() {
           const entries = await collectEntriesFromDirectoryHandle(handle);
           const scanned = await scanLocalEntries(entries);
           if (scanned.length > 0) {
-            setLocalImportedTracks(scanned);
+            setLocalImportedTracks((prev) => mergeScannedTracks(prev, scanned));
           }
+          setScanStatusNotice(`Rescanned "${handle.name}": ${scanned.length} local tracks indexed.`);
           appendLog('SCAN', `Rescanned "${handle.name}": ${scanned.length} local tracks indexed.`);
           return;
         } finally {
@@ -698,7 +1242,69 @@ export default function App() {
         }
       }
     }
-    appendLog('SCAN', `Verified active MediaStore index (${activeTracks.length} active tracks).`);
+    setScanStatusNotice(`Library index verified (${activeTracks.length} active tracks).`);
+    appendLog('SCAN', `Verified active library index (${activeTracks.length} active tracks).`);
+  };
+
+  const handleRevokePermission = async () => {
+    await clearSavedDirectoryHandle();
+    setPersisted((prev) => ({
+      ...prev,
+      librarySettings: {
+        ...prev.librarySettings,
+        storagePermissionGranted: false,
+        savedFolderLabel: null,
+      },
+    }));
+    setScanStatusNotice('Saved folder handle permission cleared.');
+    appendLog('SCAN', 'Revoked saved storage folder handle permission.');
+  };
+
+  const handleClearLocalCache = async () => {
+    for (const t of localImportedTracks) {
+      if (t.objectUrl?.startsWith('blob:')) URL.revokeObjectURL(t.objectUrl);
+      if (t.artUrl?.startsWith('blob:')) URL.revokeObjectURL(t.artUrl);
+    }
+    await clearCachedLocalTracks();
+    await clearSavedDirectoryHandle();
+    setLocalImportedTracks([]);
+    setPersisted((prev) => ({
+      ...prev,
+      librarySettings: {
+        ...prev.librarySettings,
+        storagePermissionGranted: false,
+        savedFolderLabel: null,
+      },
+    }));
+    const demoFallback = persisted.librarySettings.showDemoLibrary ? SEED_TRACKS : [];
+    setQueue(demoFallback);
+    setActiveTrackId(demoFallback[0]?.id ?? null);
+    setScanStatusNotice('Cleared all offline cached audio files and album art.');
+    appendLog('SCAN', 'Cleared IndexedDB offline track cache.');
+  };
+
+  const handleResetAllSettings = () => {
+    setPersisted((prev) => ({
+      ...prev,
+      dsp: DEFAULT_DSP_SETTINGS,
+      eqPresets: DEFAULT_EQ_PRESETS,
+      dacProfiles: SEED_DAC_DEVICES,
+      activeDacId: SEED_DAC_DEVICES[0].id,
+      librarySettings: {
+        ...DEFAULT_LIBRARY_SETTINGS,
+        storagePermissionGranted: localImportedTracks.length > 0,
+        savedFolderLabel: prev.librarySettings.savedFolderLabel,
+      },
+      repeatMode: 'folder',
+      diagnosticLogs: [
+        {
+          timestamp: new Date().toISOString(),
+          category: 'SCAN',
+          message: 'Restored default audio, DSP, DAC & theme settings.',
+        },
+      ],
+    }));
+    setScanStatusNotice('All audio, DAC, and appearance settings reset to defaults.');
   };
 
   const handleUpdateDsp = (patch: Partial<DspSettings>) => {
@@ -834,10 +1440,10 @@ export default function App() {
       return;
     }
     if (point === 'A') {
-      setAbRepeat({ aSec: Math.floor(currentTimeSec), bSec: null });
+      setAbRepeat({ aSec: Math.floor(currentTimeRef.current), bSec: null });
     } else {
       const start = abRepeat.aSec ?? 0;
-      const end = Math.max(start + 2, Math.floor(currentTimeSec));
+      const end = Math.max(start + 2, Math.floor(currentTimeRef.current));
       setAbRepeat({ aSec: start, bSec: end });
     }
   };
@@ -887,49 +1493,92 @@ export default function App() {
     URL.revokeObjectURL(url);
   };
 
-  const rootSurfaceClass =
-    theme.mode === 'light'
-      ? 'bg-[#f4f5f8] text-slate-900'
-      : theme.mode === 'amoled'
-      ? 'bg-black text-zinc-100'
-      : 'bg-[#090A0F] text-zinc-100';
+  const handleNavigateSection = (section: AppSection) => {
+    if (section === 'library' && activeSection === 'library') {
+      setLibraryTab(theme.appStyle === 'material' ? 'songs' : 'hub');
+    }
+    if (section === 'settings') {
+      setSettingsSubPage('hub');
+    }
+    setActiveSection(section);
+  };
+
+  const handleAddToQueueNext = useCallback(
+    (t: Track) => {
+      setQueue((prev) =>
+        addTrackNextInQueue(
+          prev,
+          currentTrack?.id ?? null,
+          t,
+          persisted.librarySettings.noDuplicatesInQueue
+        )
+      );
+    },
+    [currentTrack?.id, persisted.librarySettings.noDuplicatesInQueue]
+  );
+
+  const isMaterial = theme.appStyle === 'material';
+  const rootSurfaceClass = isMaterial
+    ? effectiveThemeMode === 'light'
+      ? 'text-slate-900'
+      : 'text-zinc-100'
+    : effectiveThemeMode === 'light'
+    ? 'bg-[#f4f5f8] text-slate-900'
+    : effectiveThemeMode === 'amoled'
+    ? 'bg-black text-zinc-100'
+    : 'bg-[#090A0F] text-zinc-100';
 
   return (
-    <div className={`relative min-h-screen overflow-x-hidden transition-colors duration-200 ${rootSurfaceClass}`}>
-      {/* Luminous Seamless Ambient Backdrop for Frosted Glass Refraction */}
-      {theme.mode !== 'amoled' && (
+    <div
+      className={`relative min-h-screen overflow-x-hidden transition-colors duration-200 ${rootSurfaceClass}`}
+      style={isMaterial ? { backgroundColor: 'var(--mat-bg)' } : undefined}
+    >
+      {/* Luminous Seamless Ambient Backdrop for Frosted Glass Refraction (Mornye mode only) */}
+      {!isMaterial && effectiveThemeMode !== 'amoled' && (
         <div
           aria-hidden="true"
           className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
           style={{
             background:
-              theme.mode === 'light'
+              effectiveThemeMode === 'light'
                 ? `radial-gradient(circle 520px at 18% 16%, ${currentTrack?.dominantColor ?? effectiveAccent}30, transparent 72%), radial-gradient(circle 460px at 84% 78%, ${effectiveAccent}24, transparent 72%)`
                 : `radial-gradient(circle 620px at 16% 16%, ${currentTrack?.dominantColor ?? effectiveAccent}44, transparent 70%), radial-gradient(circle 560px at 84% 80%, ${effectiveAccent}30, transparent 70%), radial-gradient(circle 420px at 50% 45%, ${currentTrack?.dominantColor ?? effectiveAccent}1a, transparent 75%)`,
           }}
         />
       )}
 
-      {/* Hidden zero-upload local folder input */}
+      {/* Hidden zero-upload local folder input (Desktop/Browser directory scan) */}
       <input
         ref={folderInputRef}
         type="file"
         multiple
         webkitdirectory=""
-        accept="audio/*,.flac,.wav,.dsf,.dff,.opus,.alac,.lrc,.cue"
+        accept="audio/*,.flac,.wav,.dsf,.dff,.opus,.m4a,.mp3,.aac,.alac,.aiff,.lrc,.cue"
         className="sr-only"
-        onChange={(e) => void handleLocalFilesSelected(e.target.files)}
+        onChange={(e) => void handleLocalFilesSelected(e.target.files, e.currentTarget)}
+      />
+
+      {/* Hidden zero-upload multi-audio file picker (works reliably on Android & mobile browsers) */}
+      <input
+        ref={audioFilesInputRef}
+        type="file"
+        multiple
+        accept="audio/*,.flac,.wav,.dsf,.dff,.m4a,.opus,.ogg,.mp3,.aac,.alac,.aiff,.lrc,.cue"
+        className="sr-only"
+        onChange={(e) => void handleLocalFilesSelected(e.target.files, e.currentTarget)}
       />
 
       <div className="relative z-10 flex min-h-screen min-w-0 flex-col">
         <TopBar
           activeSection={activeSection}
+          appStyle={theme.appStyle}
           accentColor={effectiveAccent}
           accentInkColor={accentInkColor}
-          onNavigate={setActiveSection}
+          language={persisted.librarySettings.language}
+          onNavigate={handleNavigateSection}
         />
 
-        <main className="mx-auto w-full min-w-0 max-w-7xl flex-1 px-4 md:px-8 pt-6 pb-28 md:pb-32">
+        <main className="mx-auto w-full min-w-0 max-w-7xl flex-1 px-4 md:px-8 pt-6 pb-40 md:pb-32">
           {/* Auto USB Exclusive Detection Banner */}
           {usbExclusiveBanner && (
             <div className="mb-4 flex items-center justify-between gap-3 rounded-2xl border border-slate-200 dark:border-white/[0.12] bg-white/90 dark:bg-white/[0.06] px-4 py-2.5 text-xs backdrop-blur-md">
@@ -950,77 +1599,52 @@ export default function App() {
             </div>
           )}
 
-          {/* Mobile non-sticky current track strip */}
-          {currentTrack && activeSection !== 'playing' && activeSection !== 'home' && (
-            <div className="mb-5 flex items-center justify-between gap-3 rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-white/85 dark:bg-white/[0.04] p-3 backdrop-blur-md md:hidden">
-              <button
-                type="button"
-                onClick={() => setActiveSection('playing')}
-                className="flex min-w-0 flex-1 items-center gap-3 text-left"
-              >
-                <AlbumCover
-                  artUrl={currentTrack.artUrl}
-                  title={currentTrack.album}
-                  dominantColor={currentTrack.dominantColor}
-                  size="sm"
-                  className="h-10 w-10 shrink-0 rounded-lg"
-                />
-                <div className="min-w-0">
-                  <div className="truncate text-xs font-semibold text-slate-900 dark:text-zinc-100">
-                    {currentTrack.title}
-                  </div>
-                  <div className="truncate font-mono text-[11px] text-slate-500 dark:text-zinc-400">
-                    {currentTrack.codec} · {formatDuration(currentTimeSec)} / {formatDuration(currentTrack.durationSec)}
-                  </div>
-                </div>
-              </button>
-              <div className="flex items-center gap-1 shrink-0">
-                <button
-                  type="button"
-                  onClick={handleTogglePlay}
-                  aria-label={isPlaying ? 'Pause' : 'Play'}
-                  style={{ backgroundColor: effectiveAccent, color: accentInkColor }}
-                  className="flex h-10 w-10 items-center justify-center rounded-xl"
-                >
-                  {isPlaying ? (
-                    <Pause className="h-4 w-4 fill-current" aria-hidden="true" />
-                  ) : (
-                    <Play className="h-4 w-4 fill-current ml-0.5" aria-hidden="true" />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveSection('playing')}
-                  aria-label="Open Now Playing screen"
-                  className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 dark:border-white/[0.08] text-slate-700 dark:text-zinc-200"
-                >
-                  <Disc3 className="h-4 w-4" aria-hidden="true" />
-                </button>
-              </div>
-            </div>
-          )}
-
           {activeSection === 'home' && (
             <HomeView
               tracks={activeTracks}
+              recentTracks={recentTracks}
               currentTrack={currentTrack}
               isPlaying={isPlaying}
               isScanning={isScanning}
               storagePermissionGranted={persisted.librarySettings.storagePermissionGranted}
               savedFolderLabel={persisted.librarySettings.savedFolderLabel}
+              localTrackCount={localImportedTracks.length}
               currentTimeSec={currentTimeSec}
+              settings={persisted.librarySettings}
               accentColor={effectiveAccent}
               accentInkColor={accentInkColor}
-              glassOpacityPct={theme.glassIntensityPct}
               onOpenSearch={() => setActiveSection('search')}
+              onOpenSettings={() => {
+                setSettingsSubPage('hub');
+                setActiveSection('settings');
+              }}
+              onOpenLibrarySection={(tab) => {
+                setLibraryTab(tab);
+                setActiveSection('library');
+              }}
               onGrantAndAutoScan={() => void triggerFolderPermissionAndScan()}
+              onPickAudioFiles={handlePickAudioFiles}
               onTogglePlay={handleTogglePlay}
               onOpenNowPlaying={() => setActiveSection('playing')}
+              onPlayTrack={handlePlayTrack}
               onPlayAlbum={(albumTracks) => {
                 if (albumTracks.length > 0) {
                   handlePlayTrack(albumTracks[0], albumTracks);
                   setActiveSection('playing');
                 }
+              }}
+              onShuffleLibrary={() => {
+                if (activeTracks.length > 0) {
+                  const shuffled = [...activeTracks].sort(() => Math.random() - 0.5);
+                  setShuffle(true);
+                  handlePlayTrack(shuffled[0], shuffled);
+                }
+              }}
+              onOpenEqualizer={() => setActiveSection('equalizer')}
+              onOpenDac={() => setActiveSection('dac')}
+              onOpenStats={() => {
+                setSettingsSubPage('stats');
+                setActiveSection('settings');
               }}
             />
           )}
@@ -1028,12 +1652,15 @@ export default function App() {
           {activeSection === 'library' && (
             <LibraryView
               tracks={activeTracks}
+              appStyle={theme.appStyle}
               allRawTrackCount={allRawTracks.length}
+              localTrackCount={localImportedTracks.length}
               excludedCount={allRawTracks.length - activeTracks.length}
               activeTrackId={currentTrack?.id ?? null}
               isPlaying={isPlaying}
               isScanning={isScanning}
               storagePermissionGranted={persisted.librarySettings.storagePermissionGranted}
+              scanStatusNotice={scanStatusNotice}
               accentColor={effectiveAccent}
               accentInkColor={accentInkColor}
               activeTab={libraryTab}
@@ -1042,19 +1669,12 @@ export default function App() {
               onChangeFolderPath={setLibraryFolderPath}
               onPlayTrack={handlePlayTrack}
               onPlayFolder={handlePlayFolder}
-              onAddToQueueNext={(t) => {
-                setQueue((prev) => {
-                  const filtered = prev.filter((item) => item.id !== t.id);
-                  const curIdx = filtered.findIndex((item) => item.id === currentTrack?.id);
-                  if (curIdx === -1) return [t, ...filtered];
-                  const copy = [...filtered];
-                  copy.splice(curIdx + 1, 0, t);
-                  return copy;
-                });
-              }}
+              onAddToQueueNext={handleAddToQueueNext}
               onEditTags={(t) => setEditingTrack(t)}
               onGrantAndAutoScan={() => void triggerFolderPermissionAndScan()}
               onScanLocalFolder={() => void triggerFolderPermissionAndScan()}
+              onPickAudioFiles={handlePickAudioFiles}
+              onUseDemoCatalogOnly={() => handleUpdateLibrarySettings({ showDemoLibrary: true })}
               onRescanLibrary={() => void handleRescanSavedFolder()}
               onImportM3u={(name, trackIds) => {
                 setPersisted((prev) => ({
@@ -1069,7 +1689,11 @@ export default function App() {
                 setCueOverrides((prev) => ({ ...prev, [albumTitle]: chapters }));
                 appendLog('SCAN', `Loaded ${chapters.length} CUE chapters for "${albumTitle}".`);
               }}
-              onNavigateSettings={() => setActiveSection('settings')}
+              onNavigateSettings={() => {
+                setSettingsSubPage('hub');
+                setActiveSection('settings');
+              }}
+              onNavigateSearch={() => setActiveSection('search')}
               customPlaylists={persisted.savedCustomPlaylists}
             />
           )}
@@ -1080,16 +1704,7 @@ export default function App() {
               activeTrackId={currentTrack?.id ?? null}
               accentColor={effectiveAccent}
               onPlayTrack={handlePlayTrack}
-              onAddToQueueNext={(t) => {
-                setQueue((prev) => {
-                  const filtered = prev.filter((item) => item.id !== t.id);
-                  const curIdx = filtered.findIndex((item) => item.id === currentTrack?.id);
-                  if (curIdx === -1) return [t, ...filtered];
-                  const copy = [...filtered];
-                  copy.splice(curIdx + 1, 0, t);
-                  return copy;
-                });
-              }}
+              onAddToQueueNext={handleAddToQueueNext}
             />
           )}
 
@@ -1114,10 +1729,7 @@ export default function App() {
               onTogglePlay={handleTogglePlay}
               onPrev={handlePrev}
               onNext={handleNext}
-              onSeek={(sec) => {
-                setCurrentTimeSec(sec);
-                vesperAudio.seekLocalMedia(sec);
-              }}
+              onSeek={handleSeek}
               onToggleShuffle={() => setShuffle((s) => !s)}
               onSelectRepeatMode={(mode: RepeatMode) =>
                 setPersisted((prev) => ({ ...prev, repeatMode: mode }))
@@ -1130,6 +1742,7 @@ export default function App() {
               onSetAbPoint={handleSetAbPoint}
               onSelectTrack={(t) => handlePlayTrack(t)}
               onMoveQueueItem={(idx, dir) => {
+                if (persisted.librarySettings.lockQueue) return;
                 setQueue((prev) => {
                   const target = idx + dir;
                   if (target < 0 || target >= prev.length) return prev;
@@ -1140,6 +1753,7 @@ export default function App() {
                 });
               }}
               onRemoveQueueItem={(idx) => {
+                if (persisted.librarySettings.lockQueue) return;
                 setQueue((prev) => prev.filter((_, i) => i !== idx));
               }}
               onEditTags={(t) => setEditingTrack(t)}
@@ -1151,6 +1765,9 @@ export default function App() {
               onAdjustLyricsOffset={handleAdjustLyricsOffset}
               onFetchOnlineLyrics={(t, force) => void handleFetchOnlineLyrics(t, force)}
               onRateTrack={handleRateTrack}
+              onToggleLockQueue={() =>
+                handleUpdateLibrarySettings({ lockQueue: !persisted.librarySettings.lockQueue })
+              }
             />
           )}
 
@@ -1173,6 +1790,7 @@ export default function App() {
               devices={persisted.dacProfiles}
               activeDac={activeDac}
               detectedUsbDacs={detectedUsbDacs}
+              hasRedactedAudioOutputs={hasRedactedAudioOutputs}
               currentTrack={currentTrack}
               dsp={persisted.dsp}
               accentColor={effectiveAccent}
@@ -1183,6 +1801,7 @@ export default function App() {
               }}
               onUpdateDac={handleUpdateDac}
               onConnectUsbDac={handleConnectUsbDac}
+              onUnlockAudioLabels={handleUnlockAudioLabels}
               onStepHardwareVolume={handleStepHardwareVolume}
               onSetVolumeStep={handleSetVolumeStep}
               onTogglePureMode={() => handleUpdateDsp({ pureMode: !persisted.dsp.pureMode })}
@@ -1193,19 +1812,31 @@ export default function App() {
           {activeSection === 'settings' && (
             <SettingsView
               settings={persisted.librarySettings}
+              dsp={persisted.dsp}
+              activeDac={activeDac}
               allRawTracks={allRawTracks}
               activeTracks={activeTracks}
+              localTrackCount={localImportedTracks.length}
               diagnosticLogs={persisted.diagnosticLogs}
+              scanStatusNotice={scanStatusNotice}
               accentColor={effectiveAccent}
               accentInkColor={accentInkColor}
+              activeSubPage={settingsSubPage}
+              onChangeSubPage={setSettingsSubPage}
               onUpdateSettings={handleUpdateLibrarySettings}
+              onUpdateDsp={handleUpdateDsp}
               onUpdateTheme={handleUpdateTheme}
-              onAddLocalFolderClick={() => void triggerFolderPermissionAndScan()}
+              onGrantAndAutoScan={() => void triggerFolderPermissionAndScan()}
+              onPickAudioFiles={handlePickAudioFiles}
+              onRevokePermission={() => void handleRevokePermission()}
+              onClearLocalCache={() => void handleClearLocalCache()}
+              onResetAllSettings={handleResetAllSettings}
               onExportBackup={handleExportBackup}
               onImportBackup={(file) => void handleImportBackup(file)}
               onExportDiagnostics={handleExportDiagnostics}
               onOpenEqualizer={() => setActiveSection('equalizer')}
               onOpenDac={() => setActiveSection('dac')}
+              onPlayTrack={handlePlayTrack}
             />
           )}
         </main>
@@ -1213,6 +1844,7 @@ export default function App() {
         {activeSection !== 'playing' && (
           <MiniPlayer
             track={currentTrack}
+            appStyle={theme.appStyle}
             isPlaying={isPlaying}
             currentTimeSec={currentTimeSec}
             dac={activeDac}
@@ -1234,10 +1866,7 @@ export default function App() {
           isFetchingOnline={isFetchingOnlineLyrics}
           onlineLookupError={onlineLookupError}
           onClose={() => setFullLyricsOpen(false)}
-          onSeek={(sec) => {
-            setCurrentTimeSec(sec);
-            vesperAudio.seekLocalMedia(sec);
-          }}
+          onSeek={handleSeek}
           onTogglePlay={handleTogglePlay}
           onAdjustOffsetMs={handleAdjustLyricsOffset}
           onImportLrc={handleImportLrc}
@@ -1249,6 +1878,61 @@ export default function App() {
           dac={activeDac}
           accentColor={effectiveAccent}
         />
+
+        {/* Confirm Loud Volume Guard Modal */}
+        {pendingLoudStep !== null && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="loud-volume-title"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 px-4 backdrop-blur-md"
+          >
+            <div className="vesper-glass w-full max-w-sm rounded-3xl p-6 space-y-4">
+              <div className="flex items-center gap-3">
+                <div
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl"
+                  style={{ backgroundColor: `${effectiveAccent}24`, color: effectiveAccent }}
+                >
+                  <Volume2 className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <div>
+                  <h2
+                    id="loud-volume-title"
+                    className="font-display text-lg font-semibold text-slate-900 dark:text-zinc-50"
+                  >
+                    High Volume Warning
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-zinc-400">
+                    Raise DAC output above {persisted.librarySettings.loudVolumeThresholdPct}% to{' '}
+                    {pendingLoudStep}%?
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setPendingLoudStep(null)}
+                  className="min-h-[40px] rounded-full px-4 text-xs font-semibold bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-zinc-200"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = pendingLoudStep;
+                    loudConfirmedThisSessionRef.current = true;
+                    setPendingLoudStep(null);
+                    applyValidatedVolumeStep(target);
+                  }}
+                  style={{ backgroundColor: effectiveAccent, color: accentInkColor }}
+                  className="min-h-[40px] rounded-full px-5 text-xs font-semibold hover:opacity-90"
+                >
+                  Allow Louder Output
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         <TagEditorModal
           key={editingTrack?.id ?? 'closed'}

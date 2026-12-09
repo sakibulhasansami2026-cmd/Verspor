@@ -1,22 +1,35 @@
 import { useMemo, useState } from 'react';
 import {
+  ArrowDownUp,
   ArrowLeft,
   ChevronRight,
+  Disc3,
   Download,
   FileAudio,
   Folder,
   FolderSearch,
   FolderSync,
+  Guitar,
+  LayoutGrid,
+  List,
+  ListMusic,
   ListPlus,
+  Mic2,
   MoreVertical,
+  Music,
   Pencil,
   Play,
   RefreshCw,
+  Search,
   ShieldAlert,
+  Shuffle,
+  SlidersHorizontal,
   Sparkles,
   Upload,
+  X,
 } from 'lucide-react';
 import {
+  buildGenreGroups,
   buildNestedFolderTree,
   collectSubtreeTracks,
   exportToM3u,
@@ -32,17 +45,21 @@ import {
   searchTracks,
   type SmartPlaylistId,
 } from '../core/libraryEngine';
-import type { CodecFilter, CueChapter, LibraryTab, SortField, Track } from '../core/types';
+import type { AppStyle, CodecFilter, CueChapter, LibraryTab, SortField, Track } from '../core/types';
 import { AlbumCover } from './AlbumCover';
+import { ListeningStatsView } from './ListeningStatsView';
 
 interface LibraryViewProps {
   tracks: Track[];
+  appStyle: AppStyle;
   allRawTrackCount: number;
+  localTrackCount: number;
   excludedCount: number;
   activeTrackId: string | null;
   isPlaying: boolean;
   isScanning: boolean;
   storagePermissionGranted: boolean;
+  scanStatusNotice: string | null;
   accentColor: string;
   accentInkColor: string;
   activeTab: LibraryTab;
@@ -55,18 +72,31 @@ interface LibraryViewProps {
   onEditTags: (track: Track) => void;
   onGrantAndAutoScan: () => void;
   onScanLocalFolder: () => void;
+  onPickAudioFiles: () => void;
+  onUseDemoCatalogOnly: () => void;
   onRescanLibrary: () => void;
   onImportM3u: (name: string, trackIds: string[]) => void;
   onImportCueChapters: (albumTitle: string, chapters: CueChapter[]) => void;
   onNavigateSettings: () => void;
+  onNavigateSearch: () => void;
   customPlaylists: { id: string; name: string; trackIds: string[] }[];
 }
 
-const LIBRARY_TABS: { id: LibraryTab; label: string }[] = [
-  { id: 'songs', label: 'All Songs' },
-  { id: 'folders', label: 'Folders' },
+const HUB_MENU_ITEMS: { id: Exclude<LibraryTab, 'hub'>; label: string; icon: typeof ListMusic }[] = [
+  { id: 'playlists', label: 'Playlists', icon: ListMusic },
+  { id: 'artists', label: 'Artists', icon: Mic2 },
+  { id: 'albums', label: 'Albums', icon: Disc3 },
+  { id: 'songs', label: 'Songs', icon: Music },
+  { id: 'genres', label: 'Genres', icon: Guitar },
+  { id: 'folders', label: 'Folders', icon: Folder },
+];
+
+const MATERIAL_TAB_ORDER: { id: Exclude<LibraryTab, 'hub'>; label: string }[] = [
+  { id: 'songs', label: 'Songs' },
   { id: 'albums', label: 'Albums' },
   { id: 'artists', label: 'Artists' },
+  { id: 'genres', label: 'Genres' },
+  { id: 'folders', label: 'Folders' },
   { id: 'playlists', label: 'Playlists' },
 ];
 
@@ -77,6 +107,13 @@ const CODEC_FILTERS: { id: CodecFilter; label: string }[] = [
   { id: 'dsd', label: 'DSD' },
 ];
 
+const SORT_LABELS: Record<SortField, string> = {
+  addedAt: 'Latest',
+  title: 'Title',
+  artist: 'Artist',
+  sampleRate: 'Sample Rate',
+};
+
 const SMART_PLAYLIST_DEFS: { id: SmartPlaylistId; title: string; subtitle: string }[] = [
   { id: 'hires-flac', title: 'Hi-Res 24-bit & DSD Masters', subtitle: 'Bit-perfect studio sources' },
   { id: 'most-played', title: 'Most Played', subtitle: 'Your highest rotation FLAC tracks' },
@@ -86,12 +123,15 @@ const SMART_PLAYLIST_DEFS: { id: SmartPlaylistId; title: string; subtitle: strin
 
 export function LibraryView({
   tracks,
+  appStyle,
   allRawTrackCount,
+  localTrackCount,
   excludedCount,
   activeTrackId,
   isPlaying,
   isScanning,
   storagePermissionGranted,
+  scanStatusNotice,
   accentColor,
   accentInkColor,
   activeTab,
@@ -104,23 +144,33 @@ export function LibraryView({
   onEditTags,
   onGrantAndAutoScan,
   onScanLocalFolder,
+  onPickAudioFiles,
+  onUseDemoCatalogOnly,
   onRescanLibrary,
   onImportM3u,
   onImportCueChapters,
   onNavigateSettings,
+  onNavigateSearch,
   customPlaylists,
 }: LibraryViewProps) {
+  const isMaterial = appStyle === 'material';
+  const effectiveTab: LibraryTab = isMaterial && activeTab === 'hub' ? 'songs' : activeTab;
+
   const [codecFilter, setCodecFilter] = useState<CodecFilter>('all');
-  const [sortBy, setSortBy] = useState<SortField>('title');
+  const [sortBy, setSortBy] = useState<SortField>('addedAt');
+  const [inlineQuery, setInlineQuery] = useState('');
+  const [materialSongLayout, setMaterialSongLayout] = useState<'grid' | 'list'>('grid');
   const [menuOpen, setMenuOpen] = useState(false);
+  const [showRewindView, setShowRewindView] = useState(false);
   const [selectedAlbum, setSelectedAlbum] = useState<string | null>(null);
   const [selectedArtist, setSelectedArtist] = useState<string | null>(null);
+  const [selectedGenre, setSelectedGenre] = useState<string | null>(null);
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string>('hires-flac');
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   const filteredSongs = useMemo(
-    () => searchTracks(tracks, '', codecFilter, sortBy),
-    [tracks, codecFilter, sortBy]
+    () => searchTracks(tracks, isMaterial ? inlineQuery : '', codecFilter, sortBy),
+    [tracks, isMaterial, inlineQuery, codecFilter, sortBy]
   );
 
   const nestedFolderRoot = useMemo(() => buildNestedFolderTree(tracks), [tracks]);
@@ -140,17 +190,19 @@ export function LibraryView({
   const albums = useMemo(() => {
     const map = new Map<
       string,
-      { album: string; artist: string; year: number; artUrl: string | null; dominantColor: string; tracks: Track[] }
+      { album: string; artist: string; year: number; addedAt: number; artUrl: string | null; dominantColor: string; tracks: Track[] }
     >();
     for (const t of tracks) {
       const entry = map.get(t.album);
       if (entry) {
         entry.tracks.push(t);
+        entry.addedAt = Math.max(entry.addedAt, t.addedAt);
       } else {
         map.set(t.album, {
           album: t.album,
           artist: t.albumArtist,
           year: t.year,
+          addedAt: t.addedAt,
           artUrl: t.artUrl,
           dominantColor: t.dominantColor,
           tracks: [t],
@@ -159,6 +211,11 @@ export function LibraryView({
     }
     return Array.from(map.values()).sort((a, b) => a.album.localeCompare(b.album));
   }, [tracks]);
+
+  const recentAlbums = useMemo(
+    () => [...albums].sort((a, b) => b.addedAt - a.addedAt),
+    [albums]
+  );
 
   const artists = useMemo(() => {
     const map = new Map<string, { artist: string; tracks: Track[]; albums: Set<string> }>();
@@ -174,6 +231,7 @@ export function LibraryView({
     return Array.from(map.values()).sort((a, b) => a.artist.localeCompare(b.artist));
   }, [tracks]);
 
+  const genreGroups = useMemo(() => buildGenreGroups(tracks), [tracks]);
   const duplicates = useMemo(() => findDuplicateTracks(tracks), [tracks]);
 
   const activePlaylistTracks = useMemo(() => {
@@ -233,25 +291,56 @@ export function LibraryView({
     setMenuOpen(false);
   };
 
-  if (!storagePermissionGranted) {
+  if (showRewindView) {
     return (
-      <section className="mx-auto max-w-2xl py-12 px-4 text-center">
-        <div className="rounded-3xl border border-slate-200 dark:border-white/[0.08] bg-white/85 dark:bg-white/[0.04] p-8 backdrop-blur-md space-y-5">
+      <ListeningStatsView
+        tracks={tracks}
+        accentColor={accentColor}
+        accentInkColor={accentInkColor}
+        onPlayTrack={onPlayTrack}
+        onBack={() => setShowRewindView(false)}
+      />
+    );
+  }
+
+  if (!storagePermissionGranted && localTrackCount === 0 && tracks.length === 0) {
+    return (
+      <section className="mx-auto max-w-2xl py-10 px-4 text-center">
+        <div className="vesper-glass rounded-3xl p-7 sm:p-8 space-y-5">
           <ShieldAlert className="mx-auto h-12 w-12" style={{ color: accentColor }} aria-hidden="true" />
           <h1 className="font-display text-2xl font-semibold text-slate-900 dark:text-zinc-50">
             Storage Permission & Auto-Scan
           </h1>
           <p className="text-sm leading-relaxed text-slate-600 dark:text-zinc-300">
-            Allow audio storage permission (<span className="font-mono">READ_MEDIA_AUDIO</span>) so Vesper automatically scans your music folders, extracts embedded tags/lyrics/art, and loads songs directly on your device.
+            Grant audio access once so Vesper scans your device music, keeps it cached offline, and loads nested folders, album art, and synced lyrics automatically.
           </p>
+          {scanStatusNotice && (
+            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-slate-700 dark:text-amber-200 text-left">
+              {scanStatusNotice}
+            </div>
+          )}
           <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
             <button
               type="button"
               onClick={onGrantAndAutoScan}
               style={{ backgroundColor: accentColor, color: accentInkColor }}
-              className="min-h-[44px] rounded-xl px-6 py-2.5 text-sm font-semibold transition-opacity hover:opacity-90"
+              className="min-h-[44px] rounded-full px-5 py-2.5 text-sm font-semibold transition-opacity hover:opacity-90"
             >
-              Allow Access & Scan Music Folder
+              Allow & Scan Music Folder
+            </button>
+            <button
+              type="button"
+              onClick={onPickAudioFiles}
+              className="min-h-[44px] rounded-full border border-slate-200 dark:border-white/[0.12] bg-white/80 dark:bg-white/[0.06] px-5 py-2.5 text-sm font-semibold text-slate-800 dark:text-zinc-100 hover:bg-white dark:hover:bg-white/[0.1]"
+            >
+              Select All Songs (Android Picker)
+            </button>
+            <button
+              type="button"
+              onClick={onUseDemoCatalogOnly}
+              className="min-h-[40px] rounded-full px-4 text-xs font-medium text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
+            >
+              Browse Sample Hi-Fi Catalog
             </button>
           </div>
         </div>
@@ -259,77 +348,248 @@ export function LibraryView({
     );
   }
 
+  const activeCategoryLabel = HUB_MENU_ITEMS.find((m) => m.id === effectiveTab)?.label ?? 'Library';
+
+  const cycleSortField = () => {
+    const order: SortField[] = ['addedAt', 'title', 'artist', 'sampleRate'];
+    const next = order[(order.indexOf(sortBy) + 1) % order.length];
+    setSortBy(next);
+  };
+
+  const cycleCodecFilter = () => {
+    const order: CodecFilter[] = ['all', 'flac', 'hires', 'dsd'];
+    const next = order[(order.indexOf(codecFilter) + 1) % order.length];
+    setCodecFilter(next);
+  };
+
+  const playlistTotalCount = SMART_PLAYLIST_DEFS.length + customPlaylists.length;
+
   return (
     <section className="space-y-5">
-      {/* Clean Library Header with Quick Scan + Overflow ⋮ Tools Menu */}
-      <div className="relative flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="font-display text-2xl md:text-3xl font-semibold tracking-tight text-slate-900 dark:text-zinc-50">
-            Library
-          </h1>
-          <p className="mt-0.5 text-xs text-slate-500 dark:text-zinc-400">
-            <span className="font-mono tabular-nums">{tracks.length}</span> of {allRawTrackCount} tracks
-            {excludedCount > 0 && (
-              <>
-                <span aria-hidden="true" className="mx-1.5">·</span>
+      {/* Header & Tabs: Material You vs Vesper Glass Hub */}
+      {isMaterial ? (
+        <div className="space-y-4">
+          {/* Material Library Header */}
+          <div className="flex items-center justify-between gap-3 pt-1">
+            <h1 className="font-display text-3xl md:text-4xl font-bold tracking-tight text-slate-900 dark:text-zinc-50">
+              Library
+            </h1>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                disabled={isScanning}
+                onClick={onScanLocalFolder}
+                aria-label="Scan local music folder"
+                title="Scan Music Folder"
+                className="flex h-10 w-10 items-center justify-center rounded-full text-slate-700 dark:text-zinc-200 hover:bg-slate-200/70 dark:hover:bg-white/[0.08]"
+              >
+                {isScanning ? (
+                  <RefreshCw className="h-5 w-5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Folder className="h-5 w-5" aria-hidden="true" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                disabled={isScanning}
+                onClick={onPickAudioFiles}
+                aria-label="Add audio files"
+                title="Select Audio Files"
+                className="flex h-10 w-10 items-center justify-center rounded-full text-slate-700 dark:text-zinc-200 hover:bg-slate-200/70 dark:hover:bg-white/[0.08]"
+              >
+                <FileAudio className="h-5 w-5" aria-hidden="true" />
+              </button>
+
+              <div className="relative">
                 <button
                   type="button"
-                  onClick={onNavigateSettings}
-                  className="underline decoration-slate-400/50 underline-offset-4 hover:text-slate-900 dark:hover:text-zinc-100"
+                  onClick={() => setMenuOpen((o) => !o)}
+                  aria-expanded={menuOpen}
+                  aria-label="More library tools"
+                  className="flex h-10 w-10 items-center justify-center rounded-full text-slate-600 dark:text-zinc-300 hover:bg-slate-200/70 dark:hover:bg-white/[0.08]"
                 >
-                  {excludedCount} filtered out
+                  <MoreVertical className="h-5 w-5" aria-hidden="true" />
                 </button>
-              </>
-            )}
-          </p>
-        </div>
+                {menuOpen && (
+                  <div
+                    role="menu"
+                    aria-label="Library overflow tools"
+                    className="vesper-glass absolute right-0 top-12 z-40 w-64 rounded-2xl p-3 space-y-1.5 shadow-xl"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onRescanLibrary();
+                        setStatusMessage('MediaStore folder rescan triggered.');
+                      }}
+                      className="flex w-full min-h-[40px] items-center gap-2.5 rounded-xl px-3 text-left text-xs font-medium text-slate-800 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.08]"
+                    >
+                      <RefreshCw className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
+                      <span>Rescan Saved Folder</span>
+                    </button>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            disabled={isScanning}
-            onClick={onScanLocalFolder}
-            style={{ backgroundColor: accentColor, color: accentInkColor }}
-            className="inline-flex min-h-[42px] items-center gap-2 rounded-2xl px-3.5 text-xs font-semibold hover:opacity-90 disabled:opacity-60"
-          >
-            {isScanning ? (
-              <RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />
-            ) : (
-              <FolderSearch className="h-4 w-4" aria-hidden="true" />
-            )}
-            <span>{isScanning ? 'Scanning...' : 'Scan Folder'}</span>
-          </button>
+                    <label className="flex w-full min-h-[40px] cursor-pointer items-center gap-2.5 rounded-xl px-3 text-left text-xs font-medium text-slate-800 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.08]">
+                      <FileAudio className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
+                      <span>Import .CUE Sheet Chapters</span>
+                      <input
+                        type="file"
+                        accept=".cue,.txt"
+                        className="sr-only"
+                        onChange={(e) => void handleCueUpload(e.target.files?.[0])}
+                      />
+                    </label>
 
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onNavigateSettings();
+                      }}
+                      className="flex w-full min-h-[40px] items-center gap-2.5 rounded-xl px-3 text-left text-xs font-medium text-slate-800 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.08]"
+                    >
+                      <Folder className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
+                      <span>Folder Visibility & Filters</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Inline Pill Search Bar */}
           <div className="relative">
+            <Search
+              className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-zinc-400"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              aria-label="Search your library"
+              value={inlineQuery}
+              onChange={(e) => {
+                setInlineQuery(e.target.value);
+                if (effectiveTab !== 'songs') onChangeTab('songs');
+              }}
+              placeholder="Search your library"
+              className="h-12 w-full rounded-full pl-11 pr-11 text-sm text-slate-900 dark:text-zinc-100 placeholder:text-slate-500 dark:placeholder:text-zinc-400 border border-slate-200/70 dark:border-white/[0.06] focus:outline-2"
+              style={{ backgroundColor: 'var(--mat-card)' }}
+            />
+            {inlineQuery && (
+              <button
+                type="button"
+                aria-label="Clear library search"
+                onClick={() => setInlineQuery('')}
+                className="absolute right-3 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-slate-400 hover:text-slate-700 dark:hover:text-white"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+
+          {/* Horizontal Underline Category Tabs */}
+          <nav
+            aria-label="Library categories"
+            className="flex items-center gap-5 overflow-x-auto no-scrollbar border-b border-slate-200/70 dark:border-white/[0.08]"
+          >
+            {MATERIAL_TAB_ORDER.map((tab) => {
+              const active = effectiveTab === tab.id;
+              const badgeCount =
+                tab.id === 'songs'
+                  ? tracks.length
+                  : tab.id === 'albums'
+                  ? albums.length
+                  : tab.id === 'playlists'
+                  ? playlistTotalCount
+                  : null;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => onChangeTab(tab.id)}
+                  style={active ? { color: accentColor } : undefined}
+                  className={`relative pb-3 text-sm font-medium whitespace-nowrap shrink-0 transition-colors ${
+                    active
+                      ? 'font-semibold'
+                      : 'text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100'
+                  }`}
+                >
+                  <span>
+                    {tab.label}
+                    {badgeCount !== null ? ` ${badgeCount}` : ''}
+                  </span>
+                  {active && (
+                    <span
+                      aria-hidden="true"
+                      style={{ backgroundColor: accentColor }}
+                      className="absolute inset-x-0 bottom-0 h-[3px] rounded-t-full"
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+      ) : effectiveTab === 'hub' ? (
+        <div className="space-y-3">
+          <div className="flex items-center justify-end gap-1.5">
             <button
               type="button"
-              onClick={() => setMenuOpen((o) => !o)}
-              aria-expanded={menuOpen}
-              aria-label="More library tools"
-              className="flex h-11 w-11 items-center justify-center rounded-2xl border border-slate-200 dark:border-white/[0.1] bg-white/80 dark:bg-white/[0.05] text-slate-700 dark:text-zinc-200 hover:bg-white dark:hover:bg-white/[0.1]"
+              disabled={isScanning}
+              onClick={onScanLocalFolder}
+              aria-label="Scan local music folder"
+              title="Scan Music Folder"
+              className="flex h-10 w-10 items-center justify-center rounded-full hover:bg-slate-100 dark:hover:bg-white/[0.08] transition-colors"
+              style={{ color: accentColor }}
             >
-              <MoreVertical className="h-5 w-5" aria-hidden="true" />
+              {isScanning ? (
+                <RefreshCw className="h-5 w-5 animate-spin" aria-hidden="true" />
+              ) : (
+                <FolderSearch className="h-5 w-5" aria-hidden="true" />
+              )}
             </button>
 
-            {menuOpen && (
-              <div
-                role="menu"
-                aria-label="Library overflow tools"
-                className="absolute right-0 top-13 z-40 w-72 rounded-2xl border border-slate-200 dark:border-white/[0.12] bg-white/95 dark:bg-[#141722]/95 p-4 backdrop-blur-md shadow-2xl space-y-4"
-              >
-                <div className="space-y-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onScanLocalFolder();
-                    }}
-                    className="flex w-full min-h-[40px] items-center gap-2.5 rounded-xl px-3 text-left text-xs font-medium text-slate-800 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.08]"
-                  >
-                    <FolderSearch className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
-                    <span>Scan Local Folder (Zero Upload)</span>
-                  </button>
+            <button
+              type="button"
+              onClick={onNavigateSearch}
+              aria-label="Search library"
+              title="Search Library"
+              className="flex h-10 w-10 items-center justify-center rounded-full hover:bg-slate-100 dark:hover:bg-white/[0.08] transition-colors"
+              style={{ color: accentColor }}
+            >
+              <Search className="h-5 w-5" aria-hidden="true" />
+            </button>
 
+            <button
+              type="button"
+              disabled={isScanning}
+              onClick={onPickAudioFiles}
+              aria-label="Add audio files"
+              title="Select Audio Files"
+              className="flex h-10 w-10 items-center justify-center rounded-full hover:bg-slate-100 dark:hover:bg-white/[0.08] transition-colors"
+              style={{ color: accentColor }}
+            >
+              <FileAudio className="h-5 w-5" aria-hidden="true" />
+            </button>
+
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setMenuOpen((o) => !o)}
+                aria-expanded={menuOpen}
+                aria-label="More library tools"
+                className="flex h-10 w-10 items-center justify-center rounded-full text-slate-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-white/[0.08]"
+              >
+                <MoreVertical className="h-5 w-5" aria-hidden="true" />
+              </button>
+
+              {menuOpen && (
+                <div
+                  role="menu"
+                  aria-label="Library overflow tools"
+                  className="vesper-glass absolute right-0 top-12 z-40 w-64 rounded-2xl p-3 space-y-1.5"
+                >
                   <button
                     type="button"
                     onClick={() => {
@@ -353,112 +613,440 @@ export function LibraryView({
                       onChange={(e) => void handleCueUpload(e.target.files?.[0])}
                     />
                   </label>
-                </div>
 
-                <div className="border-t border-slate-200 dark:border-white/[0.08] pt-3 space-y-2">
-                  <div className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">
-                    Format Filter
-                  </div>
-                  <div className="flex flex-wrap gap-1">
-                    {CODEC_FILTERS.map((f) => (
-                      <button
-                        key={f.id}
-                        type="button"
-                        onClick={() => setCodecFilter(f.id)}
-                        style={
-                          codecFilter === f.id
-                            ? { backgroundColor: accentColor, color: accentInkColor }
-                            : undefined
-                        }
-                        className={`min-h-[32px] rounded-lg px-2.5 text-xs font-medium transition-colors ${
-                          codecFilter === f.id
-                            ? ''
-                            : 'bg-slate-100 dark:bg-white/[0.06] text-slate-600 dark:text-zinc-300'
-                        }`}
-                      >
-                        {f.label}
-                      </button>
-                    ))}
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onNavigateSettings();
+                    }}
+                    className="flex w-full min-h-[40px] items-center gap-2.5 rounded-xl px-3 text-left text-xs font-medium text-slate-800 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.08]"
+                  >
+                    <Folder className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
+                    <span>Folder Visibility & Filters</span>
+                  </button>
                 </div>
+              )}
+            </div>
+          </div>
 
-                <div className="border-t border-slate-200 dark:border-white/[0.08] pt-3 space-y-1.5">
-                  <label
-                    htmlFor="overflow-sort-select"
-                    className="block text-[11px] font-medium text-slate-500 dark:text-zinc-400"
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h1 className="font-display text-3xl md:text-4xl font-bold tracking-tight text-slate-900 dark:text-zinc-50">
+              Library
+            </h1>
+            <p className="text-xs text-slate-500 dark:text-zinc-400">
+              <span className="font-mono tabular-nums">{tracks.length}</span> of {allRawTrackCount} tracks
+              {excludedCount > 0 && (
+                <>
+                  <span aria-hidden="true" className="mx-1.5">·</span>
+                  <button
+                    type="button"
+                    onClick={onNavigateSettings}
+                    className="underline decoration-slate-400/50 underline-offset-4 hover:text-slate-900 dark:hover:text-zinc-100"
                   >
-                    Sort Tracks
-                  </label>
-                  <select
-                    id="overflow-sort-select"
-                    value={sortBy}
-                    onChange={(e) => setSortBy(e.target.value as SortField)}
-                    className="h-9 w-full rounded-xl border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-zinc-900 px-2.5 text-xs text-slate-900 dark:text-zinc-100"
-                  >
-                    <option value="title">Title</option>
-                    <option value="artist">Artist</option>
-                    <option value="sampleRate">Highest Sample Rate</option>
-                    <option value="addedAt">Recently Added</option>
-                  </select>
-                </div>
-              </div>
-            )}
+                    {excludedCount} hidden
+                  </button>
+                </>
+              )}
+            </p>
           </div>
         </div>
-      </div>
+      ) : (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <button
+                type="button"
+                onClick={() => onChangeTab('hub')}
+                aria-label="Back to Library hub"
+                style={{ color: accentColor }}
+                className="inline-flex min-h-[40px] items-center gap-1 rounded-full pr-3 pl-1 text-sm font-medium hover:bg-slate-100 dark:hover:bg-white/[0.08]"
+              >
+                <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                <span>Library</span>
+              </button>
+              <h1 className="font-display text-2xl md:text-3xl font-bold tracking-tight text-slate-900 dark:text-zinc-50 truncate">
+                {activeCategoryLabel}
+              </h1>
+            </div>
 
-      {statusMessage && (
-        <div className="rounded-xl border border-slate-200 dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.04] px-4 py-2.5 text-xs text-slate-700 dark:text-zinc-300">
-          {statusMessage}
+            <div className="flex flex-nowrap overflow-x-auto no-scrollbar items-center gap-1 rounded-full border border-slate-200/80 dark:border-white/[0.08] bg-white/75 dark:bg-white/[0.04] p-1 max-w-full">
+              {HUB_MENU_ITEMS.map((item) => {
+                const active = effectiveTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => onChangeTab(item.id)}
+                    style={active ? { backgroundColor: accentColor, color: accentInkColor } : undefined}
+                    className={`min-h-[34px] rounded-full px-3 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                      active ? '' : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
       )}
 
-      {/* Primary Library Sub-Tabs */}
-      <div
-        role="tablist"
-        aria-label="Library view mode"
-        className="flex flex-nowrap overflow-x-auto no-scrollbar items-center gap-1 rounded-xl border border-slate-200/80 dark:border-white/[0.06] bg-white/70 dark:bg-white/[0.03] p-1 w-fit max-w-full"
-      >
-        {LIBRARY_TABS.map((tab) => {
-          const active = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => onChangeTab(tab.id)}
-              className={`min-h-[38px] rounded-lg px-3.5 py-1.5 text-xs md:text-sm font-medium whitespace-nowrap shrink-0 transition-colors ${
-                active
-                  ? 'bg-slate-900 text-white dark:bg-zinc-100 dark:text-zinc-950'
-                  : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100'
-              }`}
-            >
-              {tab.label}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* TAB 1: ALL SONGS */}
-      {activeTab === 'songs' && (
-        <TrackListTable
-          tracks={filteredSongs}
-          activeTrackId={activeTrackId}
-          isPlaying={isPlaying}
-          accentColor={accentColor}
-          onPlayTrack={(t) => onPlayTrack(t, filteredSongs)}
-          onAddToQueueNext={onAddToQueueNext}
-          onEditTags={onEditTags}
-          emptyMessage="No tracks match your current filter."
-        />
+      {(statusMessage || scanStatusNotice) && (
+        <div className="rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.04] px-4 py-2.5 text-xs text-slate-700 dark:text-zinc-300">
+          {statusMessage || scanStatusNotice}
+        </div>
       )}
 
-      {/* TAB 2: TRUE HIERARCHICAL NESTED FOLDERS */}
-      {activeTab === 'folders' && (
+      {/* MORNYE HUB VIEW */}
+      {!isMaterial && effectiveTab === 'hub' && (
+        <div className="space-y-7">
+          <div className="divide-y divide-slate-200/70 dark:divide-white/[0.08] border-y border-slate-200/70 dark:border-white/[0.08]">
+            {HUB_MENU_ITEMS.map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onChangeTab(item.id)}
+                  className="flex w-full min-h-[54px] items-center justify-between gap-3 px-2 py-3 text-left hover:bg-slate-50 dark:hover:bg-white/[0.04] transition-colors"
+                >
+                  <div className="flex items-center gap-4 min-w-0">
+                    <Icon className="h-5 w-5 shrink-0" style={{ color: accentColor }} aria-hidden="true" />
+                    <span className="font-display text-lg font-medium text-slate-900 dark:text-zinc-100">
+                      {item.label}
+                    </span>
+                  </div>
+                  <ChevronRight className="h-4 w-4 text-slate-400 dark:text-zinc-500 shrink-0" aria-hidden="true" />
+                </button>
+              );
+            })}
+          </div>
+
+          <div
+            className="relative overflow-hidden rounded-3xl p-5 sm:p-6 text-slate-950 shadow-lg"
+            style={{
+              background: 'linear-gradient(135deg, #2b82f6 0%, #8ebeff 52%, #ded0f8 100%)',
+            }}
+          >
+            <div className="flex items-center justify-between gap-4">
+              <button
+                type="button"
+                onClick={() => setShowRewindView(true)}
+                className="min-w-0 flex-1 text-left space-y-1.5"
+              >
+                <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-950/85">
+                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Year-end Rewind</span>
+                </div>
+                <div className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-950">
+                  Your 2026 in Music
+                </div>
+                <div className="text-xs sm:text-sm text-slate-900/75 max-w-md">
+                  Your top artists, lossless masters and moments of the year
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const topMix = [...tracks].sort((a, b) => b.playCount - a.playCount);
+                  if (topMix.length > 0) {
+                    onPlayTrack(topMix[0], topMix);
+                  } else {
+                    setShowRewindView(true);
+                  }
+                }}
+                aria-label="Play Your 2026 in Music mix"
+                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-black text-white shadow-lg transition-transform hover:scale-105"
+              >
+                <Play className="h-5 w-5 fill-current ml-0.5" style={{ color: accentColor }} aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-3.5">
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-xl font-bold text-slate-900 dark:text-zinc-50">
+                Recently Added
+              </h2>
+              <button
+                type="button"
+                onClick={() => onChangeTab('albums')}
+                className="text-xs font-medium"
+                style={{ color: accentColor }}
+              >
+                View all
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-5">
+              {recentAlbums.slice(0, 6).map((alb) => (
+                <button
+                  key={alb.album}
+                  type="button"
+                  onClick={() => onPlayTrack(alb.tracks[0], alb.tracks)}
+                  className="group text-left rounded-2xl border border-slate-200/80 dark:border-white/[0.08] bg-white/80 dark:bg-[#14151a] p-2.5 transition-colors hover:bg-white dark:hover:bg-white/[0.08]"
+                >
+                  <AlbumCover
+                    artUrl={alb.artUrl}
+                    title={alb.album}
+                    dominantColor={alb.dominantColor}
+                    className="aspect-square w-full rounded-xl"
+                  />
+                  <div className="mt-2.5 truncate font-display text-sm font-semibold text-slate-900 dark:text-zinc-100">
+                    {alb.album}
+                  </div>
+                  <div className="mt-0.5 truncate text-xs text-slate-500 dark:text-zinc-400">
+                    {alb.artist}
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SUB-VIEW 1: SONGS */}
+      {effectiveTab === 'songs' && (
+        isMaterial ? (
+          <div className="space-y-4">
+            {/* Material Rewind Banner */}
+            {!inlineQuery && (
+              <div
+                className="relative overflow-hidden rounded-3xl p-5 flex items-center justify-between gap-4 shadow-sm"
+                style={{
+                  background: `linear-gradient(125deg, ${accentColor} 0%, #c7d2fe 100%)`,
+                  color: '#0f172a',
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => setShowRewindView(true)}
+                  className="min-w-0 flex-1 text-left space-y-1"
+                >
+                  <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-900/80">
+                    <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Year-end Rewind</span>
+                  </div>
+                  <div className="font-display text-xl sm:text-2xl font-bold tracking-tight text-slate-950">
+                    Your 2026 in Music
+                  </div>
+                  <div className="text-xs text-slate-800/85">
+                    Top artists, tracks & lossless stats
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const topMix = [...tracks].sort((a, b) => b.playCount - a.playCount);
+                    if (topMix.length > 0) onPlayTrack(topMix[0], topMix);
+                  }}
+                  aria-label="Play Your 2026 in Music mix"
+                  className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-slate-950 text-white shadow-md hover:scale-105 transition-transform"
+                >
+                  <Play className="h-5 w-5 fill-current ml-0.5" style={{ color: accentColor }} aria-hidden="true" />
+                </button>
+              </div>
+            )}
+
+            {/* Material Songs Toolbar */}
+            <div className="flex flex-wrap items-center justify-between gap-2 py-1">
+              <div className="text-sm font-medium text-slate-600 dark:text-zinc-300 tabular-nums">
+                {filteredSongs.length} {filteredSongs.length === 1 ? 'track' : 'tracks'}
+              </div>
+              <div className="flex items-center gap-2 sm:gap-3">
+                <button
+                  type="button"
+                  aria-label="Shuffle all songs"
+                  onClick={() => {
+                    if (filteredSongs.length > 0) {
+                      const shuffled = [...filteredSongs].sort(() => Math.random() - 0.5);
+                      onPlayTrack(shuffled[0], shuffled);
+                    }
+                  }}
+                  className="flex h-9 w-9 items-center justify-center rounded-full text-slate-600 dark:text-zinc-300 hover:bg-slate-200/70 dark:hover:bg-white/[0.08]"
+                >
+                  <Shuffle className="h-4 w-4" aria-hidden="true" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={cycleSortField}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-slate-700 dark:text-zinc-200 hover:bg-slate-200/70 dark:hover:bg-white/[0.08]"
+                >
+                  <ArrowDownUp className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{SORT_LABELS[sortBy]}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={cycleCodecFilter}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-slate-700 dark:text-zinc-200 hover:bg-slate-200/70 dark:hover:bg-white/[0.08]"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{CODEC_FILTERS.find((c) => c.id === codecFilter)?.label ?? 'Filters'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setMaterialSongLayout((l) => (l === 'grid' ? 'list' : 'grid'))}
+                  aria-label={materialSongLayout === 'grid' ? 'Switch to list view' : 'Switch to grid view'}
+                  className="flex h-9 w-9 items-center justify-center rounded-full text-slate-700 dark:text-zinc-200 hover:bg-slate-200/70 dark:hover:bg-white/[0.08]"
+                >
+                  {materialSongLayout === 'grid' ? (
+                    <List className="h-4 w-4" aria-hidden="true" />
+                  ) : (
+                    <LayoutGrid className="h-4 w-4" aria-hidden="true" />
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {materialSongLayout === 'grid' ? (
+              filteredSongs.length === 0 ? (
+                <div className="vesper-glass rounded-2xl p-10 text-center text-sm text-slate-500 dark:text-zinc-400">
+                  No tracks match your current filter.
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5">
+                  {filteredSongs.map((track) => {
+                    const isCurrent = track.id === activeTrackId;
+                    const bitLabel =
+                      track.codec === 'DSD' || track.bitDepth === 1 ? 'DSD' : `${track.bitDepth}-bit`;
+                    return (
+                      <div key={track.id} className="group space-y-2 min-w-0">
+                        <div className="relative aspect-square overflow-hidden rounded-2xl shadow-sm">
+                          <button
+                            type="button"
+                            onClick={() => onPlayTrack(track, filteredSongs)}
+                            aria-label={`Play ${track.title} by ${track.artist}`}
+                            className="h-full w-full block text-left"
+                          >
+                            <AlbumCover
+                              artUrl={track.artUrl}
+                              title={track.album}
+                              dominantColor={track.dominantColor}
+                              size="md"
+                              className="h-full w-full rounded-none"
+                            />
+                          </button>
+
+                          <span
+                            className="pointer-events-none absolute left-2 top-2 rounded-md px-2 py-0.5 font-mono text-[10px] font-semibold"
+                            style={{ backgroundColor: accentColor, color: accentInkColor }}
+                          >
+                            {bitLabel}
+                          </span>
+
+                          <button
+                            type="button"
+                            onClick={() => onAddToQueueNext(track)}
+                            aria-label={`Queue ${track.title} next`}
+                            className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-full bg-black/55 text-white hover:bg-black/80"
+                          >
+                            <ListPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => onPlayTrack(track, filteredSongs)}
+                            aria-label={`Play ${track.title}`}
+                            style={{ backgroundColor: accentColor, color: accentInkColor }}
+                            className="absolute bottom-2 right-2 flex h-9 w-9 items-center justify-center rounded-full shadow-lg transition-transform hover:scale-105 active:scale-95"
+                          >
+                            <Play className="h-4 w-4 fill-current ml-0.5" aria-hidden="true" />
+                          </button>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => onPlayTrack(track, filteredSongs)}
+                          className="block w-full text-left min-w-0"
+                        >
+                          <div
+                            className="truncate text-sm font-semibold text-slate-900 dark:text-zinc-100"
+                            style={isCurrent ? { color: accentColor } : undefined}
+                          >
+                            {track.title}
+                          </div>
+                          <div className="truncate text-xs text-slate-500 dark:text-zinc-400">
+                            {track.artist}
+                          </div>
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )
+            ) : (
+              <TrackListTable
+                tracks={filteredSongs}
+                activeTrackId={activeTrackId}
+                isPlaying={isPlaying}
+                accentColor={accentColor}
+                onPlayTrack={(t) => onPlayTrack(t, filteredSongs)}
+                onAddToQueueNext={onAddToQueueNext}
+                onEditTags={onEditTags}
+                emptyMessage="No tracks match your current filter."
+              />
+            )}
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap gap-1.5">
+                {CODEC_FILTERS.map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setCodecFilter(f.id)}
+                    style={
+                      codecFilter === f.id
+                        ? { backgroundColor: accentColor, color: accentInkColor }
+                        : undefined
+                    }
+                    className={`min-h-[34px] rounded-full px-3 text-xs font-medium transition-colors ${
+                      codecFilter === f.id
+                        ? ''
+                        : 'border border-slate-200 dark:border-white/[0.08] bg-white/70 dark:bg-white/[0.05] text-slate-600 dark:text-zinc-300'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+
+              <select
+                aria-label="Sort songs"
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as SortField)}
+                className="h-9 rounded-full border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-zinc-900 px-3 text-xs text-slate-900 dark:text-zinc-100"
+              >
+                <option value="title">Sort: Title</option>
+                <option value="artist">Sort: Artist</option>
+                <option value="sampleRate">Sort: Highest Sample Rate</option>
+                <option value="addedAt">Sort: Recently Added</option>
+              </select>
+            </div>
+
+            <TrackListTable
+              tracks={filteredSongs}
+              activeTrackId={activeTrackId}
+              isPlaying={isPlaying}
+              accentColor={accentColor}
+              onPlayTrack={(t) => onPlayTrack(t, filteredSongs)}
+              onAddToQueueNext={onAddToQueueNext}
+              onEditTags={onEditTags}
+              emptyMessage="No tracks match your current filter."
+            />
+          </div>
+        )
+      )}
+
+      {/* SUB-VIEW 2: TRUE HIERARCHICAL NESTED FOLDERS */}
+      {effectiveTab === 'folders' && (
         <div className="space-y-4">
-          {/* Breadcrumb & Active Folder Controls */}
-          <div className="rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-white/85 dark:bg-[#11131b]/90 p-4 space-y-3">
+          <div className="vesper-glass rounded-2xl p-4 space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
               <div className="flex min-w-0 flex-1 items-center gap-2">
                 {activeFolderNode.parentPath !== null && (
@@ -466,7 +1054,7 @@ export function LibraryView({
                     type="button"
                     onClick={() => onChangeFolderPath(activeFolderNode.parentPath ?? '/')}
                     aria-label="Go up one folder"
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-white/[0.06] text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-white/[0.1]"
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-white/[0.06] text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-white/[0.1]"
                   >
                     <ArrowLeft className="h-4 w-4" aria-hidden="true" />
                   </button>
@@ -484,7 +1072,7 @@ export function LibraryView({
                           type="button"
                           onClick={() => onChangeFolderPath(crumb.path)}
                           style={isLast ? { color: accentColor } : undefined}
-                          className={`min-h-[32px] rounded-lg px-2 py-1 truncate max-w-[160px] ${
+                          className={`min-h-[32px] rounded-full px-2.5 py-1 truncate max-w-[160px] ${
                             isLast
                               ? 'font-semibold bg-slate-100 dark:bg-white/[0.08]'
                               : 'text-slate-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-white/[0.06]'
@@ -498,14 +1086,13 @@ export function LibraryView({
                 </nav>
               </div>
 
-              {/* Play Folder Buttons */}
               <div className="flex flex-wrap items-center gap-2 shrink-0">
                 {activeFolderNode.directTracks.length > 0 && (
                   <button
                     type="button"
                     onClick={() => onPlayFolder(activeFolderNode.directTracks, true)}
                     style={{ backgroundColor: accentColor, color: accentInkColor }}
-                    className="inline-flex min-h-[40px] items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold whitespace-nowrap hover:opacity-90"
+                    className="inline-flex min-h-[40px] items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold whitespace-nowrap hover:opacity-90"
                   >
                     <FolderSync className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Play Folder (Auto-Next)</span>
@@ -517,7 +1104,7 @@ export function LibraryView({
                     type="button"
                     onClick={() => onPlayFolder(subtreeTracks, true)}
                     style={{ backgroundColor: accentColor, color: accentInkColor }}
-                    className="inline-flex min-h-[40px] items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold whitespace-nowrap hover:opacity-90"
+                    className="inline-flex min-h-[40px] items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold whitespace-nowrap hover:opacity-90"
                   >
                     <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
                     <span>Play All Inside ({subtreeTracks.length})</span>
@@ -532,9 +1119,8 @@ export function LibraryView({
             </div>
           </div>
 
-          {/* Subfolders List */}
           {activeFolderNode.subfolders.length > 0 && (
-            <div className="rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-white/85 dark:bg-[#11131b]/90 divide-y divide-slate-200/70 dark:divide-white/[0.06]">
+            <div className="vesper-glass overflow-hidden rounded-2xl divide-y divide-slate-200/70 dark:divide-white/[0.06]">
               {activeFolderNode.subfolders.map((sub) => {
                 const subTracks = collectSubtreeTracks(sub);
                 return (
@@ -567,8 +1153,7 @@ export function LibraryView({
                             onPlayFolder(sub.directTracks.length > 0 ? sub.directTracks : subTracks, true)
                           }
                           aria-label={`Play folder ${sub.name}`}
-                          title="Play folder & auto-next"
-                          className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 dark:border-white/[0.08] bg-slate-100 dark:bg-white/[0.05] text-slate-700 dark:text-zinc-200 hover:bg-slate-200 dark:hover:bg-white/[0.12]"
+                          className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 dark:border-white/[0.08] bg-slate-100 dark:bg-white/[0.05] text-slate-700 dark:text-zinc-200 hover:bg-slate-200 dark:hover:bg-white/[0.12]"
                         >
                           <Play className="h-4 w-4 fill-current" aria-hidden="true" />
                         </button>
@@ -577,7 +1162,7 @@ export function LibraryView({
                         type="button"
                         onClick={() => onChangeFolderPath(sub.path)}
                         aria-label={`Open folder ${sub.name}`}
-                        className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-400 dark:text-zinc-400"
+                        className="flex h-10 w-10 items-center justify-center rounded-full text-slate-400 dark:text-zinc-400"
                       >
                         <ChevronRight className="h-5 w-5" aria-hidden="true" />
                       </button>
@@ -588,7 +1173,6 @@ export function LibraryView({
             </div>
           )}
 
-          {/* Direct Tracks Inside Active Folder */}
           {activeFolderNode.directTracks.length > 0 ? (
             <TrackListTable
               tracks={activeFolderNode.directTracks}
@@ -605,7 +1189,7 @@ export function LibraryView({
             />
           ) : (
             activeFolderNode.subfolders.length === 0 && (
-              <div className="rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-white/80 dark:bg-[#11131b]/90 p-10 text-center text-sm text-slate-500 dark:text-zinc-400">
+              <div className="vesper-glass rounded-2xl p-10 text-center text-sm text-slate-500 dark:text-zinc-400">
                 This folder has no audio files matching your include/exclude rules.
               </div>
             )
@@ -613,20 +1197,68 @@ export function LibraryView({
         </div>
       )}
 
-      {/* TAB 3: ALBUMS */}
-      {activeTab === 'albums' && (
+      {/* SUB-VIEW 3: GENRES */}
+      {effectiveTab === 'genres' && (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          <div className="vesper-glass min-w-0 lg:col-span-4 rounded-2xl p-3 divide-y divide-slate-200/70 dark:divide-white/[0.06]">
+            {genreGroups.map((g) => {
+              const active = (selectedGenre ?? genreGroups[0]?.genre) === g.genre;
+              return (
+                <button
+                  key={g.genre}
+                  type="button"
+                  onClick={() => setSelectedGenre(g.genre)}
+                  className={`flex w-full min-h-[52px] items-center justify-between px-3 py-2.5 text-left rounded-xl transition-colors ${
+                    active
+                      ? 'bg-slate-100 dark:bg-white/[0.09] text-slate-900 dark:text-zinc-50'
+                      : 'text-slate-600 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-white/[0.04]'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="truncate text-sm font-medium">{g.genre}</div>
+                    <div className="text-xs text-slate-400 dark:text-zinc-500 tabular-nums">
+                      {g.tracks.length} {g.tracks.length === 1 ? 'track' : 'tracks'}
+                      {g.hiResCount > 0 ? ` · ${g.hiResCount} Hi-Res` : ''}
+                    </div>
+                  </div>
+                  <ChevronRight className="h-4 w-4 text-slate-400 shrink-0" aria-hidden="true" />
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="min-w-0 lg:col-span-8">
+            <TrackListTable
+              tracks={genreGroups.find((g) => g.genre === (selectedGenre ?? genreGroups[0]?.genre))?.tracks ?? []}
+              activeTrackId={activeTrackId}
+              isPlaying={isPlaying}
+              accentColor={accentColor}
+              onPlayTrack={(t) =>
+                onPlayTrack(
+                  t,
+                  genreGroups.find((g) => g.genre === (selectedGenre ?? genreGroups[0]?.genre))?.tracks ?? []
+                )
+              }
+              onAddToQueueNext={onAddToQueueNext}
+              onEditTags={onEditTags}
+              emptyMessage="Select a genre to browse its tracks."
+            />
+          </div>
+        </div>
+      )}
+
+      {/* SUB-VIEW 4: ALBUMS */}
+      {effectiveTab === 'albums' && (
         <div className="space-y-6">
-          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {albums.map((alb) => {
               const first = alb.tracks[0];
               const isOpen = selectedAlbum === alb.album;
               return (
                 <div
                   key={alb.album}
-                  className={`rounded-2xl border transition-colors p-4 ${
-                    isOpen
-                      ? 'border-slate-400 dark:border-white/30 bg-white dark:bg-white/[0.08]'
-                      : 'border-slate-200 dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.04] hover:bg-white dark:hover:bg-white/[0.06]'
+                  className={`vesper-glass rounded-2xl transition-colors p-4 ${
+                    isOpen ? 'ring-2 ring-white/25' : ''
                   }`}
                 >
                   <button
@@ -656,8 +1288,9 @@ export function LibraryView({
                     <button
                       type="button"
                       onClick={() => onPlayTrack(alb.tracks[0], alb.tracks)}
+                      style={{ backgroundColor: accentColor, color: accentInkColor }}
                       aria-label={`Play album ${alb.album}`}
-                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-slate-900 text-white dark:bg-white/[0.08] dark:text-zinc-100 px-3 py-1.5 text-xs font-medium hover:opacity-90"
+                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold hover:opacity-90"
                     >
                       <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
                       <span>Play Album</span>
@@ -699,10 +1332,10 @@ export function LibraryView({
         </div>
       )}
 
-      {/* TAB 4: ARTISTS */}
-      {activeTab === 'artists' && (
-        <div className="grid gap-6 lg:grid-cols-12">
-          <div className="min-w-0 lg:col-span-4 rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-white/80 dark:bg-[#11131b]/90 p-4 divide-y divide-slate-200/70 dark:divide-white/[0.06]">
+      {/* SUB-VIEW 5: ARTISTS */}
+      {effectiveTab === 'artists' && (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          <div className="vesper-glass min-w-0 lg:col-span-4 rounded-2xl p-3 divide-y divide-slate-200/70 dark:divide-white/[0.06]">
             {artists.map((ar) => {
               const active = (selectedArtist ?? artists[0]?.artist) === ar.artist;
               return (
@@ -748,11 +1381,11 @@ export function LibraryView({
         </div>
       )}
 
-      {/* TAB 5: PLAYLISTS, M3U & DUPLICATE FINDER */}
-      {activeTab === 'playlists' && (
-        <div className="grid gap-6 lg:grid-cols-12">
+      {/* SUB-VIEW 6: PLAYLISTS, M3U & DUPLICATE FINDER */}
+      {effectiveTab === 'playlists' && (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           <div className="min-w-0 lg:col-span-4 space-y-4">
-            <div className="rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-white/80 dark:bg-[#11131b]/90 p-4 space-y-2">
+            <div className="vesper-glass rounded-2xl p-4 space-y-2">
               <div className="px-2 pb-1 text-xs font-medium text-slate-500 dark:text-zinc-400">
                 Smart & Saved Playlists
               </div>
@@ -796,19 +1429,19 @@ export function LibraryView({
               ))}
             </div>
 
-            <div className="rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-white/80 dark:bg-[#11131b]/90 p-4 space-y-3">
+            <div className="vesper-glass rounded-2xl p-4 space-y-3">
               <div className="text-xs font-medium text-slate-500 dark:text-zinc-400">M3U Playlist Tools</div>
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
                   onClick={handleExportM3u}
-                  className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-white/[0.05] px-3.5 py-2 text-xs font-medium text-slate-800 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.1]"
+                  className="inline-flex min-h-[40px] items-center gap-2 rounded-full border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-white/[0.05] px-3.5 py-2 text-xs font-medium text-slate-800 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.1]"
                 >
                   <Download className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Export M3U</span>
                 </button>
 
-                <label className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-xl border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-white/[0.05] px-3.5 py-2 text-xs font-medium text-slate-800 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.1]">
+                <label className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-full border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-white/[0.05] px-3.5 py-2 text-xs font-medium text-slate-800 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.1]">
                   <Upload className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Import M3U</span>
                   <input
@@ -822,7 +1455,7 @@ export function LibraryView({
             </div>
 
             {duplicates.length > 0 && (
-              <div className="rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-white/80 dark:bg-[#11131b]/90 p-4 space-y-2">
+              <div className="vesper-glass rounded-2xl p-4 space-y-2">
                 <div className="text-xs font-medium text-slate-700 dark:text-zinc-300">
                   Duplicate Finder ({duplicates.length} group)
                 </div>
@@ -883,14 +1516,14 @@ function TrackListTable({
 }: TrackListTableProps) {
   if (tracks.length === 0) {
     return (
-      <div className="rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-white/80 dark:bg-[#11131b]/90 p-10 text-center text-sm text-slate-500 dark:text-zinc-400">
+      <div className="vesper-glass rounded-2xl p-10 text-center text-sm text-slate-500 dark:text-zinc-400">
         {emptyMessage}
       </div>
     );
   }
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-white/85 dark:bg-[#11131b]/90 divide-y divide-slate-200/70 dark:divide-white/[0.06]">
+    <div className="vesper-glass overflow-hidden rounded-2xl divide-y divide-slate-200/70 dark:divide-white/[0.06]">
       {tracks.map((track) => {
         const isCurrent = track.id === activeTrackId;
         return (

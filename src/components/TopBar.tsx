@@ -1,37 +1,77 @@
 import { Disc3, Home, Library, Search, Settings } from 'lucide-react';
-import type { AppSection } from '../core/types';
+import type { AppLanguage, AppSection, AppStyle } from '../core/types';
 
 interface TopBarProps {
   activeSection: AppSection;
+  appStyle: AppStyle;
   accentColor: string;
   accentInkColor: string;
+  language: AppLanguage;
   onNavigate: (section: AppSection) => void;
 }
 
-const PRIMARY_TABS: { id: AppSection; label: string; icon: typeof Home }[] = [
-  { id: 'home', label: 'Home', icon: Home },
-  { id: 'library', label: 'Library', icon: Library },
-  { id: 'search', label: 'Search', icon: Search },
-  { id: 'settings', label: 'Settings', icon: Settings },
-];
+const LABELS: Record<AppLanguage, Record<'home' | 'library' | 'search' | 'settings' | 'playing', string>> = {
+  system: {
+    home: 'Home',
+    library: 'Library',
+    search: 'Search',
+    settings: 'Settings',
+    playing: 'Now Playing',
+  },
+  en: {
+    home: 'Home',
+    library: 'Library',
+    search: 'Search',
+    settings: 'Settings',
+    playing: 'Now Playing',
+  },
+  bn: {
+    home: 'হোম',
+    library: 'লাইব্রেরি',
+    search: 'খুঁজুন',
+    settings: 'সেটিংস',
+    playing: 'এখন চলছে',
+  },
+};
 
-export function TopBar({ activeSection, accentColor, accentInkColor, onNavigate }: TopBarProps) {
+export function TopBar({
+  activeSection,
+  appStyle,
+  accentColor,
+  accentInkColor,
+  language,
+  onNavigate,
+}: TopBarProps) {
+  const t = LABELS[language] ?? LABELS.en;
+  const PRIMARY_TABS: { id: AppSection; label: string; icon: typeof Home }[] = [
+    { id: 'home', label: t.home, icon: Home },
+    { id: 'library', label: t.library, icon: Library },
+    { id: 'search', label: t.search, icon: Search },
+    { id: 'settings', label: t.settings, icon: Settings },
+  ];
+
+  const isMaterial = appStyle === 'material';
+
   return (
     <>
-      {/* Strict 3-Zone Top Navigation Bar */}
-      <header className="sticky top-0 z-30 h-13 md:h-16 border-b border-slate-200/70 dark:border-white/[0.1] bg-white/70 dark:bg-[#0b0d14]/65 backdrop-blur-2xl backdrop-saturate-150 shadow-[inset_0_-1px_0_rgba(255,255,255,0.06)]">
-        <div className="mx-auto flex h-full max-w-7xl items-center justify-between gap-8 px-4 md:px-8">
-          {/* Zone 1: Single text wordmark */}
+      {/* Desktop 3-Zone Top Navigation Bar */}
+      <header
+        className={`hidden md:block sticky top-0 z-30 h-16 border-b border-slate-200/70 dark:border-white/[0.08] ${
+          isMaterial
+            ? 'bg-[var(--mat-card)]'
+            : 'bg-white/75 dark:bg-black/70 backdrop-blur-2xl backdrop-saturate-150'
+        }`}
+      >
+        <div className="mx-auto flex h-full max-w-7xl items-center justify-between gap-8 px-8">
           <button
             type="button"
             onClick={() => onNavigate('home')}
-            className="font-display text-lg md:text-xl font-semibold tracking-tight text-slate-900 dark:text-zinc-50 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-amber-400"
+            className="font-display text-xl font-semibold tracking-tight text-slate-900 dark:text-zinc-50 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4"
           >
             Vesper
           </button>
 
-          {/* Zone 2: 4 clean single-line navigation links */}
-          <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-7">
+          <nav aria-label="Primary navigation" className="flex items-center gap-7">
             {PRIMARY_TABS.map((item) => {
               const active = activeSection === item.id;
               return (
@@ -60,46 +100,87 @@ export function TopBar({ activeSection, accentColor, accentInkColor, onNavigate 
             })}
           </nav>
 
-          {/* Zone 3: 1 Primary Action */}
           <div className="flex items-center shrink-0">
             <button
               type="button"
               onClick={() => onNavigate('playing')}
               style={{ backgroundColor: accentColor, color: accentInkColor }}
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-xl px-4 py-2 text-xs md:text-sm font-semibold whitespace-nowrap shrink-0 shadow-md transition-opacity duration-150 hover:opacity-90 active:scale-[0.98]"
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold whitespace-nowrap shrink-0 shadow-md transition-opacity duration-150 hover:opacity-90 active:scale-[0.98]"
             >
               <Disc3 className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>Now Playing</span>
+              <span>{t.playing}</span>
             </button>
           </div>
         </div>
       </header>
 
-      {/* Mobile 4-Tab Bottom Navigation Bar (56px fixed) */}
-      <nav
-        aria-label="Mobile navigation"
-        className="fixed bottom-0 left-0 right-0 z-40 grid h-14 grid-cols-4 border-t border-slate-200/70 dark:border-white/[0.12] bg-white/75 dark:bg-[#0b0d14]/75 backdrop-blur-2xl backdrop-saturate-150 md:hidden"
-      >
-        {PRIMARY_TABS.map((item) => {
-          const Icon = item.icon;
-          const active = activeSection === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => onNavigate(item.id)}
-              aria-current={active ? 'page' : undefined}
-              style={active ? { color: accentColor } : undefined}
-              className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 text-[11px] font-medium whitespace-nowrap transition-colors ${
-                active ? '' : 'text-slate-500 dark:text-zinc-400'
-              }`}
-            >
-              <Icon className="h-5 w-5" aria-hidden="true" />
-              <span>{item.label}</span>
-            </button>
-          );
-        })}
-      </nav>
+      {/* Mobile Navigation: Docked Material 3 NavigationBar vs Floating Mornye Liquid-Glass Capsule */}
+      {isMaterial ? (
+        <nav
+          aria-label="Mobile navigation"
+          className="fixed bottom-0 left-0 right-0 z-40 grid h-[68px] grid-cols-4 items-center border-t border-slate-200/80 dark:border-white/[0.08] bg-[var(--mat-card)] px-2 md:hidden"
+        >
+          {PRIMARY_TABS.map((item) => {
+            const Icon = item.icon;
+            const active = activeSection === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onNavigate(item.id)}
+                aria-current={active ? 'page' : undefined}
+                className="flex h-full flex-col items-center justify-center gap-1 text-[11px] font-medium whitespace-nowrap"
+              >
+                <span
+                  style={
+                    active
+                      ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
+                      : undefined
+                  }
+                  className={`flex h-8 w-16 items-center justify-center rounded-full transition-colors ${
+                    active ? '' : 'text-slate-600 dark:text-zinc-400'
+                  }`}
+                >
+                  <Icon className="h-[19px] w-[19px]" aria-hidden="true" />
+                </span>
+                <span
+                  style={active ? { color: accentColor } : undefined}
+                  className={active ? 'font-semibold' : 'text-slate-600 dark:text-zinc-400'}
+                >
+                  {item.label}
+                </span>
+              </button>
+            );
+          })}
+        </nav>
+      ) : (
+        <nav
+          aria-label="Mobile navigation"
+          className="vesper-glass fixed bottom-2.5 left-3 right-3 z-40 grid h-[60px] grid-cols-4 items-center gap-1 rounded-full px-1.5 py-1 md:hidden"
+        >
+          {PRIMARY_TABS.map((item) => {
+            const Icon = item.icon;
+            const active = activeSection === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onNavigate(item.id)}
+                aria-current={active ? 'page' : undefined}
+                style={active ? { color: accentColor } : undefined}
+                className={`flex h-full min-h-[46px] flex-col items-center justify-center gap-0.5 rounded-full text-[11px] font-medium whitespace-nowrap transition-all ${
+                  active
+                    ? 'bg-slate-900/[0.08] dark:bg-white/[0.12] shadow-sm'
+                    : 'text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <Icon className="h-[19px] w-[19px]" aria-hidden="true" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+      )}
     </>
   );
 }

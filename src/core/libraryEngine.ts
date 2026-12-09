@@ -776,3 +776,141 @@ export function getCompleteTrackMetadataRows(track: Track): MetadataDisplayRow[]
   return rows;
 }
 
+export interface GenreGroup {
+  genre: string;
+  tracks: Track[];
+  hiResCount: number;
+  totalDurationSec: number;
+}
+
+export function buildGenreGroups(tracks: Track[]): GenreGroup[] {
+  const map = new Map<string, Track[]>();
+  for (const t of tracks) {
+    const key = t.genre?.trim() || 'Unknown Genre';
+    const list = map.get(key) ?? [];
+    list.push(t);
+    map.set(key, list);
+  }
+  return Array.from(map.entries())
+    .map(([genre, list]) => ({
+      genre,
+      tracks: list.sort((a, b) => a.title.localeCompare(b.title)),
+      hiResCount: list.filter((t) => isHiResTrack(t)).length,
+      totalDurationSec: list.reduce((sum, t) => sum + t.durationSec, 0),
+    }))
+    .sort((a, b) => b.tracks.length - a.tracks.length || a.genre.localeCompare(b.genre));
+}
+
+export function addTrackNextInQueue(
+  queue: Track[],
+  currentTrackId: string | null,
+  trackToAdd: Track,
+  noDuplicates: boolean
+): Track[] {
+  if (noDuplicates && currentTrackId === trackToAdd.id) {
+    return queue;
+  }
+  const base = noDuplicates ? queue.filter((item) => item.id !== trackToAdd.id) : [...queue];
+  const curIdx = base.findIndex((item) => item.id === currentTrackId);
+  if (curIdx === -1) {
+    return [trackToAdd, ...base];
+  }
+  const copy = [...base];
+  copy.splice(curIdx + 1, 0, trackToAdd);
+  return copy;
+}
+
+export function shouldConfirmLoudVolume(params: {
+  currentStep: number;
+  targetStep: number;
+  confirmEnabled: boolean;
+  thresholdPct: number;
+}): boolean {
+  const { currentStep, targetStep, confirmEnabled, thresholdPct } = params;
+  if (!confirmEnabled) return false;
+  return targetStep > thresholdPct && currentStep <= thresholdPct;
+}
+
+export function resolveEffectiveThemeMode(
+  mode: 'system' | 'dark' | 'amoled' | 'light',
+  systemPrefersDark: boolean
+): 'dark' | 'amoled' | 'light' {
+  if (mode === 'system') {
+    return systemPrefersDark ? 'amoled' : 'light';
+  }
+  return mode;
+}
+
+export interface ListeningStatsSummary {
+  totalMinutes: number;
+  totalPlays: number;
+  flacRatioPct: number;
+  hiResCount: number;
+  topTrack: Track | null;
+  topArtist: { name: string; plays: number; tracksCount: number } | null;
+  topGenre: string | null;
+}
+
+export function computeListeningStats(tracks: Track[]): ListeningStatsSummary {
+  if (tracks.length === 0) {
+    return {
+      totalMinutes: 0,
+      totalPlays: 0,
+      flacRatioPct: 0,
+      hiResCount: 0,
+      topTrack: null,
+      topArtist: null,
+      topGenre: null,
+    };
+  }
+  let totalMinutes = 0;
+  let totalPlays = 0;
+  let flacCount = 0;
+  let hiResCount = 0;
+  let topTrack: Track | null = null;
+  const artistPlays = new Map<string, { plays: number; tracksCount: number }>();
+  const genrePlays = new Map<string, number>();
+
+  for (const t of tracks) {
+    totalPlays += t.playCount;
+    totalMinutes += t.playCount * (t.durationSec / 60);
+    if (t.codec === 'FLAC' || t.codec === 'ALAC' || t.codec === 'WAV') flacCount += 1;
+    if (isHiResTrack(t)) hiResCount += 1;
+    if (!topTrack || t.playCount > topTrack.playCount) topTrack = t;
+
+    const ar = artistPlays.get(t.artist) ?? { plays: 0, tracksCount: 0 };
+    ar.plays += t.playCount;
+    ar.tracksCount += 1;
+    artistPlays.set(t.artist, ar);
+
+    const gKey = t.genre?.trim() || 'Lossless';
+    genrePlays.set(gKey, (genrePlays.get(gKey) ?? 0) + Math.max(1, t.playCount));
+  }
+
+  let topArtist: { name: string; plays: number; tracksCount: number } | null = null;
+  for (const [name, info] of artistPlays.entries()) {
+    if (!topArtist || info.plays > topArtist.plays) {
+      topArtist = { name, plays: info.plays, tracksCount: info.tracksCount };
+    }
+  }
+
+  let topGenre: string | null = null;
+  let topGenreScore = -1;
+  for (const [g, score] of genrePlays.entries()) {
+    if (score > topGenreScore) {
+      topGenre = g;
+      topGenreScore = score;
+    }
+  }
+
+  return {
+    totalMinutes: Math.round(totalMinutes),
+    totalPlays,
+    flacRatioPct: Math.round((flacCount / tracks.length) * 100),
+    hiResCount,
+    topTrack,
+    topArtist,
+    topGenre,
+  };
+}
+

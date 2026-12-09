@@ -6,13 +6,29 @@
     --font-display: 'Outfit', system-ui, -apple-system, sans-serif;
     --font-sans: 'DM Sans', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
-    --vesper-accent: #f59e0b;
-    --vesper-glass-blur: 24px;
-    --vesper-glass-alpha: 0.72;
+    --vesper-accent: #3b82f6;
+    --vesper-glass-blur: 18px;
+    --vesper-glass-top: rgba(255, 255, 255, 0.88);
+    --vesper-glass-mid: rgba(255, 255, 255, 0.74);
+    --vesper-glass-bottom: rgba(255, 255, 255, 0.68);
+    --vesper-glass-outline-alpha: 0.14;
+    --vesper-anim-factor: 1;
+    --vesper-ui-scale: 100%;
+    --mat-bg: #111417;
+    --mat-card: #1a1f24;
+    --mat-card-alt: #22282f;
+    --mat-container: #084b6e;
+    --mat-on-container: #cde9ff;
   }
 
   .dark {
-    --vesper-glass-alpha: 0.06;
+    --vesper-glass-top: rgba(34, 36, 44, 0.72);
+    --vesper-glass-mid: rgba(20, 21, 27, 0.68);
+    --vesper-glass-bottom: rgba(12, 13, 18, 0.76);
+  }
+
+  html {
+    font-size: var(--vesper-ui-scale, 100%);
   }
 
   html, body {
@@ -35,53 +51,84 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Effective frosted liquid glass surfaces */
+/* Effective frosted liquid glass surfaces (isolated static ::before layer avoids Chromium partial-damage blur seams) */
 .vesper-glass {
-  background: linear-gradient(
-    145deg,
-    rgba(255, 255, 255, 0.78) 0%,
-    rgba(255, 255, 255, 0.56) 100%
-  );
-  border: 1px solid rgba(15, 23, 42, 0.08);
-  backdrop-filter: blur(var(--vesper-glass-blur, 14px));
-  -webkit-backdrop-filter: blur(var(--vesper-glass-blur, 14px));
+  isolation: isolate;
+  border: 1px solid rgba(15, 23, 42, var(--vesper-glass-outline-alpha, 0.08));
   box-shadow:
     inset 0 1px 0 0 rgba(255, 255, 255, 0.85),
     0 18px 42px -18px rgba(15, 23, 42, 0.14);
 }
 
-.dark .vesper-glass {
+.vesper-glass:not(.fixed) {
+  position: relative;
+}
+
+.vesper-glass::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  transform: translateZ(0);
   background: linear-gradient(
     145deg,
-    rgba(255, 255, 255, 0.085) 0%,
-    rgba(255, 255, 255, 0.03) 55%,
-    rgba(10, 12, 20, 0.34) 100%
+    var(--vesper-glass-top) 0%,
+    var(--vesper-glass-mid) 55%,
+    var(--vesper-glass-bottom) 100%
   );
-  border: 1px solid rgba(255, 255, 255, 0.13);
+  backdrop-filter: blur(var(--vesper-glass-blur, 18px)) saturate(145%);
+  -webkit-backdrop-filter: blur(var(--vesper-glass-blur, 18px)) saturate(145%);
+}
+
+.dark .vesper-glass {
+  border: 1px solid rgba(255, 255, 255, var(--vesper-glass-outline-alpha, 0.14));
   box-shadow:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.16),
-    inset 0 -1px 0 0 rgba(255, 255, 255, 0.03),
-    0 24px 54px -18px rgba(0, 0, 0, 0.65);
+    inset 0 1px 0 0 rgba(255, 255, 255, calc(var(--vesper-glass-outline-alpha, 0.14) * 1.15)),
+    0 24px 54px -18px rgba(0, 0, 0, 0.72);
+}
+
+/* Material You Solid Tonal App Style Override */
+[data-app-style="material"] .vesper-glass {
+  background: var(--mat-card);
+  border-color: rgba(15, 23, 42, 0.08);
+  box-shadow: 0 2px 10px -2px rgba(15, 23, 42, 0.07);
+}
+
+.dark[data-app-style="material"] .vesper-glass {
+  background: var(--mat-card);
+  border-color: rgba(255, 255, 255, 0.06);
+  box-shadow: none;
+}
+
+[data-app-style="material"] .vesper-glass::before {
+  display: none;
 }
 
 .vesper-glass-subtle {
-  background: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.72) 0%,
-    rgba(255, 255, 255, 0.54) 100%
-  );
-  border: 1px solid rgba(15, 23, 42, 0.08);
-  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.75);
+  background: rgba(255, 255, 255, 0.74);
+  border: 1px solid rgba(15, 23, 42, var(--vesper-glass-outline-alpha, 0.08));
 }
 
 .dark .vesper-glass-subtle {
-  background: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.075) 0%,
-    rgba(255, 255, 255, 0.035) 100%
-  );
-  border: 1px solid rgba(255, 255, 255, 0.11);
-  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.12);
+  background: rgba(24, 25, 32, 0.84);
+  border: 1px solid rgba(255, 255, 255, var(--vesper-glass-outline-alpha, 0.09));
+}
+
+[data-app-style="material"] .vesper-glass-subtle {
+  background: var(--mat-card-alt);
+  border-color: rgba(15, 23, 42, 0.07);
+}
+
+.dark[data-app-style="material"] .vesper-glass-subtle {
+  background: var(--mat-card-alt);
+  border-color: rgba(255, 255, 255, 0.05);
+}
+
+[data-no-blur="true"] .vesper-glass::before {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
 
 /* Smooth top & bottom lyrics viewport fade like Spotify */
@@ -129,40 +176,36 @@
   background: rgba(148, 163, 184, 0.42);
 }
 
-/* Range input clean styling */
+/* Range input clean styling with tactile thumb */
 input[type="range"].vesper-slider {
   -webkit-appearance: none;
   appearance: none;
   background: transparent;
   cursor: pointer;
+  transform: translateZ(0);
 }
 
 input[type="range"].vesper-slider::-webkit-slider-runnable-track {
-  height: 4px;
+  height: 5px;
   border-radius: 9999px;
-  background: rgba(148, 163, 184, 0.28);
+  background: rgba(148, 163, 184, 0.26);
 }
 
 input[type="range"].vesper-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 14px;
-  height: 14px;
+  width: 18px;
+  height: 18px;
   border-radius: 9999px;
-  background: var(--vesper-accent, #f59e0b);
-  margin-top: -5px;
-  border: 2px solid #ffffff;
-  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.25);
-  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.dark input[type="range"].vesper-slider::-webkit-slider-thumb {
-  border-color: #090a0f;
-  box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.35);
+  background: #ffffff;
+  margin-top: -6.5px;
+  border: 2px solid var(--vesper-accent, #3b82f6);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  transition: transform calc(150ms * var(--vesper-anim-factor, 1)) cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 input[type="range"].vesper-slider:hover::-webkit-slider-thumb {
-  transform: scale(1.15);
+  transform: scale(1.12);
 }
 
 @media (prefers-reduced-motion: reduce) {

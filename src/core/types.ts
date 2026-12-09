@@ -171,27 +171,83 @@ export interface DspSettings {
   playbackSpeed: number; // 0.5..2.0
 }
 
-export type ThemeMode = 'dark' | 'amoled' | 'light';
+export type ThemeMode = 'system' | 'dark' | 'amoled' | 'light';
+export type AppStyle = 'mornye' | 'material';
+export type MaterialPaletteId = 'ocean' | 'emerald' | 'lavender' | 'teal' | 'terracotta' | 'rose';
+export type HistoryViewMode = 'list' | 'grid';
+export type HomeSectionId = 'continue' | 'topPicks' | 'recent' | 'recommended';
+export type CoverArtStyle = 'card' | 'fullscreen';
+export type LyricsPreviewLength = 'short' | 'medium' | 'long';
+export type HeadphoneAutoPlayMode = 'off' | 'reconnect' | 'always';
+export type AppLanguage = 'system' | 'en' | 'bn';
 
 export interface ThemeSettings {
   mode: ThemeMode;
+  appStyle: AppStyle;
+  materialPaletteId: MaterialPaletteId;
   accentColor: string;
   dynamicFromArt: boolean;
   glassIntensityPct: number; // 20..100
+  glassClarityPct: number; // 0 (tinted) .. 100 (clear)
+  glassOutlines: boolean;
+  alwaysUseBlur: boolean;
+  useSystemFont: boolean;
+  customFontName: string | null;
+  customFontDataUrl: string | null;
+  heroAnimations: boolean;
+  animationSpeedPct: number; // 50..150
+  interfaceScalePct: number; // 85..110
 }
 
 export interface LibrarySettings {
   storagePermissionGranted: boolean;
+  showDemoLibrary: boolean;
   excludedFolders: string[];
   includedFolders: string[]; // empty = all folders (except excluded)
   autoDetectContentObserver: boolean;
   autoScanOnLaunch: boolean;
   autoFetchOnlineLyrics: boolean;
+  enableLockScreenControls: boolean;
   visualizerMode: VisualizerMode;
   savedFolderLabel: string | null;
   theme: ThemeSettings;
+  language: AppLanguage;
+  historyViewMode: HistoryViewMode;
+  showContinueListening: boolean;
+  showTopPicks: boolean;
+  showRecentlyPlayed: boolean;
+  showRecommended: boolean;
+  homeSectionOrder: HomeSectionId[];
+  coverArtStyle: CoverArtStyle;
+  coverFadePct: number; // 20..90
+  wholeCoverInFullscreen: boolean;
+  albumArtBesideLyrics: boolean;
+  lyricsPreviewLength: LyricsPreviewLength;
+  autoFullscreenLyrics: boolean;
+  compactPlayerWithLyrics: boolean;
+  animatedArtwork: boolean;
+  noDuplicatesInQueue: boolean;
+  lockQueue: boolean;
+  pauseWhenMuted: boolean;
+  headphoneAutoPlay: HeadphoneAutoPlayMode;
+  confirmLoudVolume: boolean;
+  loudVolumeThresholdPct: 60 | 70 | 80 | 90;
+  musicHapticsEnabled: boolean;
+  hapticsSensitivityPct: number; // 10..100
+  hapticsStrengthPct: number; // 10..100
+  skipSilence: boolean;
+  spatialAudio: boolean;
+  turnQuietSongsUp: boolean;
+  autoMixEnabled: boolean;
+  transitionEffect: 'none' | 'crossfade' | 'echo' | 'wash';
+  autoplayLibrary: boolean;
+  autoplayRandomnessPct: number; // 0..100
+  personalizedAutoplay: boolean;
+  songAnalysis: boolean;
   scrobbleLastFm: boolean;
+  scrobbleLibreFm: boolean;
   scrobbleListenBrainz: boolean;
+  scrobbleListenBrainzToken?: string;
   sleepTimerMinutes: number | null;
   sleepAfterCurrentTrack: boolean;
 }
@@ -227,7 +283,7 @@ export interface LyricLine {
 }
 
 export type AppSection = 'home' | 'library' | 'search' | 'settings' | 'playing' | 'equalizer' | 'dac';
-export type LibraryTab = 'songs' | 'folders' | 'albums' | 'artists' | 'playlists';
+export type LibraryTab = 'hub' | 'songs' | 'folders' | 'albums' | 'artists' | 'genres' | 'playlists';
 export type CodecFilter = 'all' | 'flac' | 'hires' | 'dsd';
 export type SortField = 'title' | 'artist' | 'sampleRate' | 'addedAt';
 export type RepeatMode = 'folder' | 'all' | 'one' | 'once' | 'off';

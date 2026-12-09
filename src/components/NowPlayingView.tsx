@@ -12,6 +12,7 @@ import {
   Globe,
   History,
   ListMusic,
+  Lock,
   Maximize2,
   Mic2,
   Minus,
@@ -29,6 +30,7 @@ import {
   Star,
   StopCircle,
   Trash2,
+  Unlock,
   Usb,
   X,
 } from 'lucide-react';
@@ -50,6 +52,7 @@ import type {
 } from '../core/types';
 import { AlbumCover } from './AlbumCover';
 import { SpectrumCanvas } from './SpectrumCanvas';
+import { vesperAudio } from '../playback/audioEngine';
 
 interface NowPlayingViewProps {
   track: Track | null;
@@ -90,6 +93,7 @@ interface NowPlayingViewProps {
   onAdjustLyricsOffset: (trackId: string, deltaMs: number) => void;
   onFetchOnlineLyrics: (track: Track, forceRefresh?: boolean) => void;
   onRateTrack: (trackId: string, rating: number) => void;
+  onToggleLockQueue?: () => void;
 }
 
 type SideTab = 'lyrics' | 'queue' | 'recent' | 'tags';
@@ -163,10 +167,12 @@ export function NowPlayingView({
   onAdjustLyricsOffset,
   onFetchOnlineLyrics,
   onRateTrack,
+  onToggleLockQueue,
 }: NowPlayingViewProps) {
   const [sideTab, setSideTab] = useState<SideTab>('lyrics');
   const [activeDrawer, setActiveDrawer] = useState<DockDrawer>(null);
   const [showArtworkLyrics, setShowArtworkLyrics] = useState(false);
+  const [isIdleLyricsFocus, setIsIdleLyricsFocus] = useState(false);
 
   const artworkScrollRef = useRef<HTMLDivElement | null>(null);
   const artworkActiveLineRef = useRef<HTMLButtonElement | null>(null);
@@ -176,11 +182,28 @@ export function NowPlayingView({
   const artworkUserPauseRef = useRef(0);
   const sideUserPauseRef = useRef(0);
 
+  const [liveTimeSec, setLiveTimeSec] = useState(currentTimeSec);
+
+  useEffect(() => {
+    setLiveTimeSec(currentTimeSec);
+  }, [currentTimeSec, track?.id]);
+
+  useEffect(() => {
+    if (!isPlaying) return;
+    const timer = window.setInterval(() => {
+      const t = vesperAudio.getLiveTimeSec();
+      if (t !== null) setLiveTimeSec(t);
+    }, 80);
+    return () => window.clearInterval(timer);
+  }, [isPlaying, track?.id]);
+
+  const effectiveTimeSec = isPlaying ? Math.max(currentTimeSec, liveTimeSec) : currentTimeSec;
+
   const offsetMs = track?.lyricsOffsetMs ?? 0;
   const lyrics = useMemo(() => (track ? parseLrc(track.lrcLyrics, offsetMs) : []), [track, offsetMs]);
   const activeLyricIdx = useMemo(
-    () => getActiveLyricIndex(lyrics, currentTimeSec),
-    [lyrics, currentTimeSec]
+    () => getActiveLyricIndex(lyrics, effectiveTimeSec),
+    [lyrics, effectiveTimeSec]
   );
   const metadataRows = useMemo(
     () => (track ? getCompleteTrackMetadataRows(track) : []),
@@ -204,6 +227,18 @@ export function NowPlayingView({
     if (Date.now() < sideUserPauseRef.current) return;
     scrollContainerToElement(sideScrollRef.current, sideActiveLineRef.current);
   }, [sideTab, activeLyricIdx]);
+
+  // Automatic fullscreen / compact lyrics idle focus timer
+  useEffect(() => {
+    if (!librarySettings.autoFullscreenLyrics || !isPlaying || (!showArtworkLyrics && sideTab !== 'lyrics')) {
+      setIsIdleLyricsFocus(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setIsIdleLyricsFocus(true);
+    }, 5000);
+    return () => window.clearTimeout(timer);
+  }, [librarySettings.autoFullscreenLyrics, isPlaying, showArtworkLyrics, sideTab, track?.id]);
 
   if (!track) {
     return (
@@ -261,13 +296,22 @@ export function NowPlayingView({
     ? `${librarySettings.sleepTimerMinutes}m`
     : 'Off';
 
+  const isFullScreenCover = librarySettings.coverArtStyle === 'fullscreen';
+  const coverFadeStopPct = Math.max(15, Math.min(90, librarySettings.coverFadePct));
+  const isCompactDockHidden =
+    librarySettings.compactPlayerWithLyrics && (showArtworkLyrics || isIdleLyricsFocus);
+
   return (
-    <section className="grid gap-6 lg:grid-cols-12 items-start">
+    <section
+      onPointerDown={() => {
+        if (isIdleLyricsFocus) setIsIdleLyricsFocus(false);
+      }}
+      className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start"
+    >
       {/* Minimalistic Frosted Glass Hero Stage (Left 7 cols) */}
-      <div className="vesper-glass min-w-0 lg:col-span-7 rounded-3xl p-4 sm:p-6 md:p-8 space-y-4 sm:space-y-6">
-        <div className="flex flex-col sm:flex-row gap-4 sm:gap-6 items-center sm:items-end">
-          {/* Interactive Album Art Stage — Tap to Toggle Synced Lyrics Overlay */}
-          <div className="relative h-52 w-52 sm:h-64 sm:w-64 shrink-0 rounded-2xl overflow-hidden shadow-2xl shadow-black/35 dark:shadow-black/65 ring-1 ring-white/15 bg-zinc-950">
+      <div className="vesper-glass relative overflow-hidden min-w-0 lg:col-span-7 rounded-3xl p-4 sm:p-6 md:p-8 space-y-4 sm:space-y-6">
+        {isFullScreenCover ? (
+          <div className="relative -mx-4 -mt-4 sm:-mx-6 sm:-mt-6 md:-mx-8 md:-mt-8 h-72 sm:h-80 overflow-hidden bg-zinc-950">
             <button
               type="button"
               onClick={() => setShowArtworkLyrics((v) => !v)}
@@ -277,54 +321,72 @@ export function NowPlayingView({
                   ? 'Show album artwork'
                   : 'Tap album art to view synced lyrics'
               }
-              className="group relative block h-full w-full text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+              className="group relative block h-full w-full text-left focus:outline-none"
             >
               <AlbumCover
                 artUrl={track.artUrl}
                 title={track.album}
                 dominantColor={track.dominantColor}
                 size="lg"
-                className={`h-full w-full rounded-none shadow-none transition-all duration-500 ${
-                  showArtworkLyrics ? 'scale-110 blur-xl brightness-50' : 'group-hover:scale-[1.02]'
+                className={`h-full w-full rounded-none shadow-none transition-all duration-700 ${
+                  showArtworkLyrics
+                    ? 'scale-105 opacity-25'
+                    : librarySettings.animatedArtwork && isPlaying
+                    ? 'scale-[1.04]'
+                    : 'group-hover:scale-[1.02]'
                 }`}
               />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0"
+                style={{
+                  background: `linear-gradient(to bottom, rgba(0,0,0,0.08) 0%, rgba(0,0,0,0.18) ${Math.max(
+                    18,
+                    100 - coverFadeStopPct
+                  )}%, rgba(10,11,16,0.92) 100%)`,
+                }}
+              />
               {!showArtworkLyrics && (
-                <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/80 via-black/35 to-transparent px-3 py-2.5 text-[11px] font-medium text-white/90">
-                  <span className="inline-flex items-center gap-1.5">
-                    <Mic2 className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
-                    <span>Tap for Lyrics</span>
-                  </span>
-                  {lyrics.length > 0 && (
-                    <span className="font-mono text-[10px] opacity-80">Lyrics</span>
-                  )}
+                <div className="pointer-events-none absolute bottom-3 right-4 inline-flex items-center gap-1.5 rounded-full bg-black/55 backdrop-blur-md border border-white/15 px-3 py-1.5 text-[11px] font-medium text-white/95">
+                  <Mic2 className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
+                  <span>Tap for Lyrics</span>
                 </div>
               )}
             </button>
 
-            {/* Spotify-Styled Synced Lyrics Overlay inside Album Art Frame */}
             {showArtworkLyrics && (
               <div
                 onClick={(e) => e.stopPropagation()}
-                className="absolute inset-0 flex flex-col text-white p-3.5"
+                className="absolute inset-0 flex flex-col text-white p-4 sm:p-6"
                 style={{
-                  background: `linear-gradient(165deg, rgba(12,14,22,0.58) 0%, ${track.dominantColor}36 50%, rgba(10,12,18,0.78) 100%)`,
+                  background: `linear-gradient(165deg, rgba(12,14,22,0.58) 0%, ${track.dominantColor}36 50%, rgba(10,12,18,0.88) 100%)`,
                 }}
                 data-testid="artwork-lyrics-overlay"
               >
                 <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/12 shrink-0">
                   <span className="text-[11px] font-medium tracking-wide text-white/75 truncate">
-                    {lyrics.length > 0 ? `Lyrics · ${lyricsSourceBadge}` : `Lyrics · ${lyricsSourceBadge}`}
+                    Lyrics · {lyricsSourceBadge}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => setShowArtworkLyrics(false)}
-                    aria-label="Close lyrics overlay and show album cover"
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 text-white hover:bg-white/20 shrink-0"
-                  >
-                    <X className="h-4 w-4" aria-hidden="true" />
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={onOpenFullLyrics}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold hover:underline"
+                      style={{ color: accentColor }}
+                    >
+                      <Maximize2 className="h-3 w-3" aria-hidden="true" />
+                      <span>Fullscreen</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowArtworkLyrics(false)}
+                      aria-label="Close lyrics overlay and show album cover"
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 text-white hover:bg-white/20 shrink-0"
+                    >
+                      <X className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  </div>
                 </div>
-
                 <div
                   ref={artworkScrollRef}
                   onWheel={() => {
@@ -333,7 +395,7 @@ export function NowPlayingView({
                   onTouchMove={() => {
                     artworkUserPauseRef.current = Date.now() + 3000;
                   }}
-                  className="spotify-lyrics-mask min-h-0 flex-1 overflow-y-auto py-4 pr-1 space-y-2.5"
+                  className="spotify-lyrics-mask min-h-0 flex-1 overflow-y-auto py-4 pr-1 space-y-3"
                 >
                   {lyrics.length > 0 ? (
                     lyrics.map((line, idx) => {
@@ -347,32 +409,18 @@ export function NowPlayingView({
                           onClick={() => onSeek(line.timeSec)}
                           className={`block w-full text-left rounded-lg px-1.5 py-0.5 font-display transition-all duration-200 ${
                             isActive
-                              ? 'text-sm font-bold text-white leading-snug'
+                              ? 'text-lg font-bold text-white leading-snug'
                               : isPast
-                              ? 'text-xs font-medium text-white/38 hover:text-white/80'
-                              : 'text-xs font-medium text-white/65 hover:text-white/95'
+                              ? 'text-sm font-medium text-white/38 hover:text-white/80'
+                              : 'text-sm font-medium text-white/65 hover:text-white/95'
                           }`}
                         >
-                          {line.words && isActive ? (
-                            <span className="inline-flex flex-wrap gap-x-1">
-                              {line.words.map((w, wi) => (
-                                <span
-                                  key={`${w.timeSec}-${wi}`}
-                                  style={currentTimeSec >= w.timeSec ? { color: accentColor } : undefined}
-                                  className={currentTimeSec >= w.timeSec ? '' : 'text-white/50'}
-                                >
-                                  {w.text}
-                                </span>
-                              ))}
-                            </span>
-                          ) : (
-                            <span>{line.text}</span>
-                          )}
+                          <span>{line.text}</span>
                         </button>
                       );
                     })
                   ) : plainLyricsText ? (
-                    <div className="whitespace-pre-line text-xs leading-relaxed text-white/85 px-1">
+                    <div className="whitespace-pre-line text-sm leading-relaxed text-white/85 px-1">
                       {plainLyricsText}
                     </div>
                   ) : (
@@ -393,32 +441,175 @@ export function NowPlayingView({
                     </div>
                   )}
                 </div>
-
-                <div className="pt-2 border-t border-white/12 flex items-center justify-between gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setShowArtworkLyrics(false)}
-                    className="inline-flex items-center gap-1 text-[11px] font-medium text-white/75 hover:text-white"
-                  >
-                    <Disc3 className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Show Cover</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onOpenFullLyrics}
-                    className="inline-flex items-center gap-1 text-[11px] font-semibold hover:underline"
-                    style={{ color: accentColor }}
-                  >
-                    <Maximize2 className="h-3 w-3" aria-hidden="true" />
-                    <span>Fullscreen</span>
-                  </button>
-                </div>
               </div>
             )}
           </div>
+        ) : null}
+
+        <div className="flex flex-col sm:flex-row gap-4 sm:gap-6 items-center sm:items-end">
+          {/* Interactive Album Art Stage — Tap to Toggle Synced Lyrics Overlay */}
+          {!isFullScreenCover && (
+            <div className="relative h-52 w-52 sm:h-64 sm:w-64 shrink-0 rounded-2xl overflow-hidden shadow-2xl shadow-black/35 dark:shadow-black/65 ring-1 ring-white/15 bg-zinc-950">
+              <button
+                type="button"
+                onClick={() => setShowArtworkLyrics((v) => !v)}
+                aria-pressed={showArtworkLyrics}
+                aria-label={
+                  showArtworkLyrics
+                    ? 'Show album artwork'
+                    : 'Tap album art to view synced lyrics'
+                }
+                className="group relative block h-full w-full text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+              >
+                <AlbumCover
+                  artUrl={track.artUrl}
+                  title={track.album}
+                  dominantColor={track.dominantColor}
+                  size="lg"
+                  className={`h-full w-full rounded-none shadow-none transition-all duration-700 ${
+                    showArtworkLyrics
+                      ? 'scale-105 opacity-25'
+                      : librarySettings.animatedArtwork && isPlaying
+                      ? 'scale-[1.03]'
+                      : 'group-hover:scale-[1.02]'
+                  }`}
+                />
+                {!showArtworkLyrics && (
+                  <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/80 via-black/35 to-transparent px-3 py-2.5 text-[11px] font-medium text-white/90">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Mic2 className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
+                      <span>Tap for Lyrics</span>
+                    </span>
+                    {lyrics.length > 0 && (
+                      <span className="font-mono text-[10px] opacity-80">Lyrics</span>
+                    )}
+                  </div>
+                )}
+              </button>
+
+              {/* Spotify-Styled Synced Lyrics Overlay inside Album Art Frame */}
+              {showArtworkLyrics && (
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="absolute inset-0 flex flex-col text-white p-3.5"
+                  style={{
+                    background: `linear-gradient(165deg, rgba(12,14,22,0.58) 0%, ${track.dominantColor}36 50%, rgba(10,12,18,0.78) 100%)`,
+                  }}
+                  data-testid="artwork-lyrics-overlay"
+                >
+                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/12 shrink-0">
+                    <span className="text-[11px] font-medium tracking-wide text-white/75 truncate">
+                      Lyrics · {lyricsSourceBadge}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowArtworkLyrics(false)}
+                      aria-label="Close lyrics overlay and show album cover"
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 text-white hover:bg-white/20 shrink-0"
+                    >
+                      <X className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  </div>
+
+                  <div
+                    ref={artworkScrollRef}
+                    onWheel={() => {
+                      artworkUserPauseRef.current = Date.now() + 3000;
+                    }}
+                    onTouchMove={() => {
+                      artworkUserPauseRef.current = Date.now() + 3000;
+                    }}
+                    className="spotify-lyrics-mask min-h-0 flex-1 overflow-y-auto py-4 pr-1 space-y-2.5"
+                  >
+                    {lyrics.length > 0 ? (
+                      lyrics.map((line, idx) => {
+                        const isActive = idx === activeLyricIdx;
+                        const isPast = activeLyricIdx >= 0 && idx < activeLyricIdx;
+                        return (
+                          <button
+                            key={`${line.timeSec}-${idx}`}
+                            ref={isActive ? artworkActiveLineRef : null}
+                            type="button"
+                            onClick={() => onSeek(line.timeSec)}
+                            className={`block w-full text-left rounded-lg px-1.5 py-0.5 font-display transition-all duration-200 ${
+                              isActive
+                                ? 'text-sm font-bold text-white leading-snug'
+                                : isPast
+                                ? 'text-xs font-medium text-white/38 hover:text-white/80'
+                                : 'text-xs font-medium text-white/65 hover:text-white/95'
+                            }`}
+                          >
+                            {line.words && isActive ? (
+                              <span className="inline-flex flex-wrap gap-x-1">
+                                {line.words.map((w, wi) => (
+                                  <span
+                                    key={`${w.timeSec}-${wi}`}
+                                    style={effectiveTimeSec >= w.timeSec ? { color: accentColor } : undefined}
+                                    className={effectiveTimeSec >= w.timeSec ? '' : 'text-white/50'}
+                                  >
+                                    {w.text}
+                                  </span>
+                                ))}
+                              </span>
+                            ) : (
+                              <span>{line.text}</span>
+                            )}
+                          </button>
+                        );
+                      })
+                    ) : plainLyricsText ? (
+                      <div className="whitespace-pre-line text-xs leading-relaxed text-white/85 px-1">
+                        {plainLyricsText}
+                      </div>
+                    ) : (
+                      <div className="flex h-full flex-col items-center justify-center text-center gap-2.5 px-2">
+                        <p className="text-xs text-white/75">
+                          {onlineLookupError || 'No lyrics embedded or saved for this track.'}
+                        </p>
+                        <button
+                          type="button"
+                          disabled={isFetchingOnlineLyrics}
+                          onClick={() => onFetchOnlineLyrics(track, true)}
+                          style={{ backgroundColor: accentColor, color: accentInkColor }}
+                          className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl px-3 text-xs font-semibold hover:opacity-90 disabled:opacity-50"
+                        >
+                          <Globe className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>{isFetchingOnlineLyrics ? 'Searching...' : 'Fetch Online'}</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="pt-2 border-t border-white/12 flex items-center justify-between gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setShowArtworkLyrics(false)}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-white/75 hover:text-white"
+                    >
+                      <Disc3 className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Show Cover</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onOpenFullLyrics}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold hover:underline"
+                      style={{ color: accentColor }}
+                    >
+                      <Maximize2 className="h-3 w-3" aria-hidden="true" />
+                      <span>Fullscreen</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Calm Minimalistic Metadata & Route Summary */}
-          <div className="min-w-0 w-full flex-1 text-center sm:text-left space-y-2">
+          <div
+            className={`min-w-0 w-full flex-1 text-center ${
+              isFullScreenCover ? 'sm:text-left' : 'sm:text-left'
+            } space-y-2`}
+          >
             <div className="font-mono text-xs font-medium" style={{ color: accentColor }}>
               {isBitPerfectActive
                 ? dac.usbExclusiveMode
@@ -497,7 +688,7 @@ export function NowPlayingView({
                     ? { backgroundColor: `${accentColor}28`, borderColor: `${accentColor}77`, color: accentColor }
                     : undefined
                 }
-                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium whitespace-nowrap backdrop-blur-md transition-colors ${
+                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
                   dsp.pureMode
                     ? ''
                     : 'vesper-glass-subtle text-slate-700 dark:text-zinc-300'
@@ -529,13 +720,17 @@ export function NowPlayingView({
             min={0}
             max={track.durationSec}
             step={0.1}
-            value={Math.min(currentTimeSec, track.durationSec)}
-            onChange={(e) => onSeek(Number(e.target.value))}
+            value={Math.min(effectiveTimeSec, track.durationSec)}
+            onChange={(e) => {
+              const val = Number(e.target.value);
+              setLiveTimeSec(val);
+              onSeek(val);
+            }}
             className="vesper-slider w-full"
           />
           <div className="flex items-center justify-between font-mono text-xs tabular-nums text-slate-500 dark:text-zinc-400">
-            <span>{formatDuration(currentTimeSec)}</span>
-            <span>-{formatDuration(Math.max(0, track.durationSec - currentTimeSec))}</span>
+            <span>{formatDuration(effectiveTimeSec)}</span>
+            <span>-{formatDuration(Math.max(0, track.durationSec - effectiveTimeSec))}</span>
           </div>
         </div>
 
@@ -603,6 +798,7 @@ export function NowPlayingView({
         </div>
 
         {/* Frosted Compact Icon Dock for Mode, Speed, Sleep, Visualizer, A-B */}
+        {!isCompactDockHidden && (
         <div className="space-y-3">
           <div className="vesper-glass-subtle grid grid-cols-5 gap-1.5 rounded-2xl p-1.5">
             <button
@@ -847,7 +1043,7 @@ export function NowPlayingView({
           {activeDrawer === 'visualizer' && (
             <SpectrumCanvas
               isPlaying={isPlaying}
-              currentTimeSec={currentTimeSec}
+              currentTimeSec={effectiveTimeSec}
               accentColor={accentColor}
               accentInkColor={accentInkColor}
               isBitPerfect={isBitPerfectActive}
@@ -914,7 +1110,7 @@ export function NowPlayingView({
               </span>
               {chapters.map((ch, idx) => {
                 const nextStart = chapters[idx + 1]?.startSec ?? track.durationSec;
-                const active = currentTimeSec >= ch.startSec && currentTimeSec < nextStart;
+                const active = effectiveTimeSec >= ch.startSec && effectiveTimeSec < nextStart;
                 return (
                   <button
                     key={`${ch.trackNumber}-${ch.startSec}`}
@@ -935,10 +1131,11 @@ export function NowPlayingView({
             </div>
           )}
         </div>
+        )}
       </div>
 
       {/* Right Column (5 cols): Spotify-Style Lyrics / Queue / Recent / File Info */}
-      <div className="vesper-glass min-w-0 lg:col-span-5 rounded-3xl p-4 sm:p-6">
+      <div className="vesper-glass relative overflow-hidden min-w-0 lg:col-span-5 rounded-3xl p-4 sm:p-6">
         <div
           role="tablist"
           aria-label="Now playing details"
@@ -1063,7 +1260,7 @@ export function NowPlayingView({
             </div>
 
             <div
-              className="relative rounded-2xl overflow-hidden border border-slate-200/70 dark:border-white/[0.1] backdrop-blur-xl"
+              className="relative rounded-2xl overflow-hidden border border-slate-200/70 dark:border-white/[0.1]"
               style={{
                 background: `linear-gradient(165deg, ${track.dominantColor}2e 0%, ${track.dominantColor}12 52%, rgba(15, 18, 28, 0.22) 100%)`,
               }}
@@ -1100,7 +1297,7 @@ export function NowPlayingView({
                         {line.words && isActive ? (
                           <span className="inline-flex flex-wrap gap-x-1.5">
                             {line.words.map((w, wi) => {
-                              const reached = currentTimeSec >= w.timeSec;
+                              const reached = effectiveTimeSec >= w.timeSec;
                               return (
                                 <span
                                   key={`${w.timeSec}-${wi}`}
@@ -1148,9 +1345,31 @@ export function NowPlayingView({
         {/* Reorderable Queue View */}
         {sideTab === 'queue' && (
           <div className="space-y-2">
-            <div className="flex items-center justify-between text-xs text-slate-500 dark:text-zinc-400 px-1">
+            <div className="flex items-center justify-between text-xs text-slate-500 dark:text-zinc-400 px-1 gap-2">
               <span>Active Queue ({queue.length})</span>
-              <span className="font-mono">{activeModeObj.label}</span>
+              <div className="flex items-center gap-2">
+                {onToggleLockQueue && (
+                  <button
+                    type="button"
+                    onClick={onToggleLockQueue}
+                    aria-pressed={librarySettings.lockQueue}
+                    style={
+                      librarySettings.lockQueue
+                        ? { backgroundColor: `${accentColor}22`, color: accentColor }
+                        : undefined
+                    }
+                    className="inline-flex min-h-[28px] items-center gap-1 rounded-full px-2.5 text-[11px] font-medium bg-slate-100 dark:bg-white/[0.06] text-slate-600 dark:text-zinc-300"
+                  >
+                    {librarySettings.lockQueue ? (
+                      <Lock className="h-3 w-3" aria-hidden="true" />
+                    ) : (
+                      <Unlock className="h-3 w-3" aria-hidden="true" />
+                    )}
+                    <span>{librarySettings.lockQueue ? 'Locked' : 'Lock'}</span>
+                  </button>
+                )}
+                <span className="font-mono">{activeModeObj.label}</span>
+              </div>
             </div>
             <div className="max-h-[410px] overflow-y-auto pr-1 divide-y divide-slate-200/70 dark:divide-white/[0.06]">
               {queue.map((item, idx) => {
@@ -1177,10 +1396,14 @@ export function NowPlayingView({
                         {item.artist} · {item.codec}
                       </div>
                     </button>
-                    <div className="flex items-center gap-0.5 shrink-0">
+                    <div
+                      className={`flex items-center gap-0.5 shrink-0 ${
+                        librarySettings.lockQueue ? 'opacity-30 pointer-events-none' : ''
+                      }`}
+                    >
                       <button
                         type="button"
-                        disabled={idx === 0}
+                        disabled={librarySettings.lockQueue || idx === 0}
                         onClick={() => onMoveQueueItem(idx, -1)}
                         aria-label={`Move ${item.title} up in queue`}
                         className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 dark:text-zinc-400 hover:bg-white/40 dark:hover:bg-white/[0.08] disabled:opacity-25"
@@ -1189,7 +1412,7 @@ export function NowPlayingView({
                       </button>
                       <button
                         type="button"
-                        disabled={idx === queue.length - 1}
+                        disabled={librarySettings.lockQueue || idx === queue.length - 1}
                         onClick={() => onMoveQueueItem(idx, 1)}
                         aria-label={`Move ${item.title} down in queue`}
                         className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 dark:text-zinc-400 hover:bg-white/40 dark:hover:bg-white/[0.08] disabled:opacity-25"
@@ -1198,9 +1421,10 @@ export function NowPlayingView({
                       </button>
                       <button
                         type="button"
+                        disabled={librarySettings.lockQueue}
                         onClick={() => onRemoveQueueItem(idx)}
                         aria-label={`Remove ${item.title} from queue`}
-                        className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 dark:text-zinc-400 hover:bg-red-500/15 hover:text-red-500 dark:hover:text-red-300"
+                        className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 dark:text-zinc-400 hover:bg-red-500/15 hover:text-red-500 dark:hover:text-red-300 disabled:opacity-25"
                       >
                         <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                       </button>

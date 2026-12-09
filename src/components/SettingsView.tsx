@@ -1,69 +1,211 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
+  ArrowLeft,
   BarChart3,
-  Clock,
+  ChevronRight,
+  Disc3,
   Download,
+  FileAudio,
   FileText,
   FolderCheck,
   FolderMinus,
   FolderPlus,
   HardDrive,
   Palette,
-  Radio,
+  RotateCcw,
+  Search,
   Sliders,
+  Trash2,
   Upload,
   Usb,
+  X,
 } from 'lucide-react';
-import { ACCENT_PRESETS } from '../core/seedLibrary';
+import { getPlatformScanMode } from '../core/androidBridge';
 import type {
+  DacDeviceProfile,
   DiagnosticLogEntry,
+  DspSettings,
   LibrarySettings,
-  ThemeMode,
   ThemeSettings,
   Track,
 } from '../core/types';
+import { ListeningStatsView } from './ListeningStatsView';
+import { AppearanceSettingsPage } from './settings/AppearanceSettingsPage';
+import { PlaybackSettingsPage } from './settings/PlaybackSettingsPage';
+
+export type SettingsSubPage = 'hub' | 'appearance' | 'playback' | 'storage' | 'stats' | 'backup';
 
 interface SettingsViewProps {
   settings: LibrarySettings;
+  dsp: DspSettings;
+  activeDac: DacDeviceProfile;
   allRawTracks: Track[];
   activeTracks: Track[];
+  localTrackCount: number;
   diagnosticLogs: DiagnosticLogEntry[];
+  scanStatusNotice: string | null;
   accentColor: string;
   accentInkColor: string;
+  activeSubPage?: SettingsSubPage;
+  onChangeSubPage?: (page: SettingsSubPage) => void;
   onUpdateSettings: (patch: Partial<LibrarySettings>) => void;
+  onUpdateDsp: (patch: Partial<DspSettings>) => void;
   onUpdateTheme: (patch: Partial<ThemeSettings>) => void;
-  onAddLocalFolderClick: () => void;
+  onGrantAndAutoScan: () => void;
+  onPickAudioFiles: () => void;
+  onRevokePermission: () => void;
+  onClearLocalCache: () => void;
+  onResetAllSettings: () => void;
   onExportBackup: () => void;
   onImportBackup: (file: File) => void;
   onExportDiagnostics: () => void;
   onOpenEqualizer: () => void;
   onOpenDac: () => void;
+  onPlayTrack: (track: Track, queue?: Track[]) => void;
 }
 
 export function SettingsView({
   settings,
+  dsp,
+  activeDac,
   allRawTracks,
   activeTracks,
+  localTrackCount,
   diagnosticLogs,
+  scanStatusNotice,
   accentColor,
   accentInkColor,
+  activeSubPage,
+  onChangeSubPage,
   onUpdateSettings,
+  onUpdateDsp,
   onUpdateTheme,
-  onAddLocalFolderClick,
+  onGrantAndAutoScan,
+  onPickAudioFiles,
+  onRevokePermission,
+  onClearLocalCache,
+  onResetAllSettings,
   onExportBackup,
   onImportBackup,
   onExportDiagnostics,
   onOpenEqualizer,
   onOpenDac,
+  onPlayTrack,
 }: SettingsViewProps) {
-  const [newFolderInput, setNewFolderInput] = useState('');
-  const [folderTab, setFolderTab] = useState<'exclude' | 'include'>('include');
+  const [internalSubPage, setInternalSubPage] = useState<SettingsSubPage>('hub');
+  const subPage = activeSubPage ?? internalSubPage;
+  const setSubPage = (next: SettingsSubPage) => {
+    setInternalSubPage(next);
+    onChangeSubPage?.(next);
+  };
 
-  const allDistinctFolders = Array.from(new Set(allRawTracks.map((t) => t.folderPath))).sort();
-  const flacCount = activeTracks.filter((t) => t.codec === 'FLAC').length;
-  const topTrack = [...activeTracks].sort((a, b) => b.playCount - a.playCount)[0];
-  const totalMinutesListened = Math.round(
-    activeTracks.reduce((acc, t) => acc + t.playCount * (t.durationSec / 60), 0)
+  const [settingsQuery, setSettingsQuery] = useState('');
+  const [newFolderInput, setNewFolderInput] = useState('');
+  const [folderTab, setFolderTab] = useState<'include' | 'exclude'>('include');
+  const [confirmClearCache, setConfirmClearCache] = useState(false);
+  const [confirmResetAll, setConfirmResetAll] = useState(false);
+
+  const isMaterial = settings.theme.appStyle === 'material';
+  const platformMode = getPlatformScanMode();
+
+  const folderSummaries = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const t of allRawTracks) {
+      counts.set(t.folderPath, (counts.get(t.folderPath) ?? 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .map(([path, count]) => ({ path, count }))
+      .sort((a, b) => a.path.localeCompare(b.path));
+  }, [allRawTracks]);
+
+  const hubRows = useMemo(
+    () => [
+      {
+        id: 'appearance',
+        group: 1,
+        title: 'Appearance',
+        subtitle: isMaterial
+          ? 'Material You palettes, dynamic color & layout'
+          : `Vesper Glass · Clarity ${settings.theme.glassClarityPct}% · Layout & Edit Home`,
+        icon: Palette,
+        onClick: () => setSubPage('appearance'),
+      },
+      {
+        id: 'playback',
+        group: 1,
+        title: 'Playback',
+        subtitle: 'Bit-perfect audio, queue lock, cover fade, loud volume guard, haptics & scrobbling',
+        icon: Disc3,
+        onClick: () => setSubPage('playback'),
+      },
+      {
+        id: 'eq',
+        group: 2,
+        title: 'Equalizer, MSEB & Parametric EQ',
+        subtitle: dsp.pureMode
+          ? 'Bypassed (Pure Bit-Perfect Mode)'
+          : '10-band GEQ, 12-band PEQ & MSEB active',
+        icon: Sliders,
+        onClick: onOpenEqualizer,
+      },
+      {
+        id: 'dac',
+        group: 2,
+        title: 'USB DAC & Hardware Volume',
+        subtitle: `${activeDac.name} · Step ${activeDac.volumeStep}/100 (${activeDac.currentDb} dB)`,
+        icon: Usb,
+        onClick: onOpenDac,
+      },
+      {
+        id: 'storage',
+        group: 3,
+        title: 'Local Library & Folders',
+        subtitle: `${localTrackCount} offline tracks · ${settings.excludedFolders.length} hidden folders`,
+        icon: HardDrive,
+        onClick: () => setSubPage('storage'),
+      },
+      {
+        id: 'stats',
+        group: 3,
+        title: 'Listening Statistics',
+        subtitle: 'Your 2026 in Music · Lossless play ratio & top masters',
+        icon: BarChart3,
+        onClick: () => setSubPage('stats'),
+      },
+      {
+        id: 'backup',
+        group: 3,
+        title: 'Backup, Diagnostics & Reset',
+        subtitle: 'Export JSON settings, inspect audio logs & reset defaults',
+        icon: FileText,
+        onClick: () => setSubPage('backup'),
+      },
+    ],
+    [
+      isMaterial,
+      settings.theme.glassClarityPct,
+      settings.excludedFolders.length,
+      dsp.pureMode,
+      activeDac.name,
+      activeDac.volumeStep,
+      activeDac.currentDb,
+      localTrackCount,
+      onOpenEqualizer,
+      onOpenDac,
+    ]
+  );
+
+  const normalizedQuery = settingsQuery.trim().toLowerCase();
+  const visibleRows = useMemo(
+    () =>
+      normalizedQuery
+        ? hubRows.filter(
+            (r) =>
+              r.title.toLowerCase().includes(normalizedQuery) ||
+              r.subtitle.toLowerCase().includes(normalizedQuery)
+          )
+        : hubRows,
+    [hubRows, normalizedQuery]
   );
 
   const toggleExcludedFolder = (folderPath: string) => {
@@ -90,657 +232,519 @@ export function SettingsView({
     setNewFolderInput('');
   };
 
+  if (subPage === 'appearance') {
+    return (
+      <AppearanceSettingsPage
+        settings={settings}
+        accentColor={accentColor}
+        onUpdateSettings={onUpdateSettings}
+        onUpdateTheme={onUpdateTheme}
+        onBack={() => setSubPage('hub')}
+      />
+    );
+  }
+
+  if (subPage === 'playback') {
+    return (
+      <PlaybackSettingsPage
+        settings={settings}
+        dsp={dsp}
+        activeDac={activeDac}
+        accentColor={accentColor}
+        onUpdateSettings={onUpdateSettings}
+        onUpdateDsp={onUpdateDsp}
+        onOpenEqualizer={onOpenEqualizer}
+        onOpenDac={onOpenDac}
+        onOpenStats={() => setSubPage('stats')}
+        onBack={() => setSubPage('hub')}
+      />
+    );
+  }
+
+  if (subPage === 'stats') {
+    return (
+      <ListeningStatsView
+        tracks={activeTracks}
+        accentColor={accentColor}
+        accentInkColor={accentInkColor}
+        onPlayTrack={onPlayTrack}
+        onBack={() => setSubPage('hub')}
+      />
+    );
+  }
+
+  if (subPage === 'storage') {
+    return (
+      <section className="mx-auto max-w-3xl space-y-6 min-w-0">
+        <div className="space-y-2">
+          <button
+            type="button"
+            onClick={() => setSubPage('hub')}
+            className="inline-flex min-h-[40px] items-center gap-1 rounded-full pr-3 text-sm font-medium hover:opacity-80"
+            style={{ color: accentColor }}
+          >
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+            <span>Settings</span>
+          </button>
+          <h1 className="font-display text-3xl font-bold tracking-tight text-slate-900 dark:text-zinc-50">
+            Storage & Folders
+          </h1>
+        </div>
+
+        <div className="vesper-glass min-w-0 overflow-hidden rounded-3xl p-5 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="min-w-0">
+              <div className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
+                Indexed Device Audio: <span className="font-mono">{localTrackCount} offline tracks</span>
+              </div>
+              {settings.savedFolderLabel && (
+                <div className="text-xs text-slate-500 dark:text-zinc-400">
+                  Source: {settings.savedFolderLabel}
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={onPickAudioFiles}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-slate-200 dark:border-white/[0.12] bg-white/70 dark:bg-white/[0.06] px-3.5 text-xs font-semibold text-slate-800 dark:text-zinc-100"
+              >
+                <FileAudio className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Add Audio Files</span>
+              </button>
+              <button
+                type="button"
+                onClick={onGrantAndAutoScan}
+                style={{ backgroundColor: accentColor, color: accentInkColor }}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full px-4 text-xs font-semibold hover:opacity-90 shrink-0"
+              >
+                <FolderPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{platformMode === 'native-android-apk' ? 'Scan All Storage' : 'Scan Folder'}</span>
+              </button>
+            </div>
+          </div>
+
+          {scanStatusNotice && (
+            <div className="rounded-2xl border border-slate-200 dark:border-white/[0.1] bg-slate-50/80 dark:bg-black/30 px-3.5 py-2.5 text-xs text-slate-700 dark:text-zinc-300">
+              {scanStatusNotice}
+            </div>
+          )}
+
+          {localTrackCount > 0 && (
+            <div className="flex items-center justify-end">
+              {!confirmClearCache ? (
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearCache(true)}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-red-500 hover:underline"
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Clear Offline Cache</span>
+                </button>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmClearCache(false);
+                      onClearLocalCache();
+                    }}
+                    className="rounded-full bg-red-600 px-3 py-1 text-xs font-semibold text-white"
+                  >
+                    Confirm Clear
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearCache(false)}
+                    className="text-xs text-slate-500 hover:underline"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="divide-y divide-slate-200/70 dark:divide-white/[0.06]">
+            <div className="flex items-center justify-between py-3.5 gap-3">
+              <div className="min-w-0">
+                <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                  Read Audio Storage Permission
+                </div>
+                <div className="text-xs text-slate-500 dark:text-zinc-400">
+                  {settings.storagePermissionGranted
+                    ? 'Active — revoke handle or scan additional folders above.'
+                    : 'Not granted — tap Allow & Scan to choose your music folder.'}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => (settings.storagePermissionGranted ? onRevokePermission() : onGrantAndAutoScan())}
+                style={
+                  settings.storagePermissionGranted
+                    ? { backgroundColor: accentColor, color: accentInkColor }
+                    : undefined
+                }
+                className="min-h-[38px] min-w-[82px] shrink-0 rounded-full px-3.5 text-xs font-semibold bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-zinc-300"
+              >
+                {settings.storagePermissionGranted ? 'Granted' : 'Allow'}
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between py-3.5 gap-3">
+              <div className="min-w-0">
+                <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                  Show Built-in Reference Tracks
+                </div>
+                <div className="text-xs text-slate-500 dark:text-zinc-400">
+                  Turn off to display only your own device FLAC/audio tracks
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => onUpdateSettings({ showDemoLibrary: !settings.showDemoLibrary })}
+                style={
+                  settings.showDemoLibrary
+                    ? { backgroundColor: accentColor, color: accentInkColor }
+                    : undefined
+                }
+                className="min-h-[38px] min-w-[82px] shrink-0 rounded-full px-3.5 text-xs font-semibold bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-zinc-300"
+              >
+                {settings.showDemoLibrary ? 'Shown' : 'Hidden'}
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between py-3.5 gap-3">
+              <div className="min-w-0">
+                <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                  Auto-Fetch Missing Lyrics Online
+                </div>
+                <div className="text-xs text-slate-500 dark:text-zinc-400">
+                  Lookup synced/plain lyrics when embedded tags & .lrc files are absent
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => onUpdateSettings({ autoFetchOnlineLyrics: !settings.autoFetchOnlineLyrics })}
+                style={
+                  settings.autoFetchOnlineLyrics
+                    ? { backgroundColor: accentColor, color: accentInkColor }
+                    : undefined
+                }
+                className="min-h-[38px] min-w-[82px] shrink-0 rounded-full px-3.5 text-xs font-semibold bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-zinc-300"
+              >
+                {settings.autoFetchOnlineLyrics ? 'Active' : 'Off'}
+              </button>
+            </div>
+          </div>
+
+          {/* Whitelist vs Hidden Folders */}
+          <div className="space-y-3 border-t border-slate-200 dark:border-white/[0.06] pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm font-medium text-slate-900 dark:text-zinc-100">
+                {folderTab === 'include' ? (
+                  <FolderCheck className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
+                ) : (
+                  <FolderMinus className="h-4 w-4 text-slate-400" aria-hidden="true" />
+                )}
+                <span>Folder Selection & Hiding</span>
+              </div>
+
+              <div className="flex items-center gap-1 rounded-full bg-slate-100 dark:bg-black/35 p-1">
+                <button
+                  type="button"
+                  onClick={() => setFolderTab('include')}
+                  style={folderTab === 'include' ? { backgroundColor: accentColor, color: accentInkColor } : undefined}
+                  className="min-h-[32px] rounded-full px-3 text-xs font-semibold text-slate-600 dark:text-zinc-300"
+                >
+                  Whitelist ({settings.includedFolders.length || 'All'})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFolderTab('exclude')}
+                  style={folderTab === 'exclude' ? { backgroundColor: accentColor, color: accentInkColor } : undefined}
+                  className="min-h-[32px] rounded-full px-3 text-xs font-semibold text-slate-600 dark:text-zinc-300"
+                >
+                  Hidden ({settings.excludedFolders.length})
+                </button>
+              </div>
+            </div>
+
+            {folderTab === 'include' ? (
+              <div className="max-h-60 overflow-y-auto divide-y divide-slate-200/70 dark:divide-white/[0.05] rounded-2xl border border-slate-200 dark:border-white/[0.06] bg-slate-50 dark:bg-black/30 px-3">
+                {folderSummaries.map(({ path, count }) => {
+                  const selected = settings.includedFolders.includes(path);
+                  return (
+                    <label
+                      key={path}
+                      className="flex min-h-[44px] cursor-pointer items-center justify-between gap-2 py-2 text-xs"
+                    >
+                      <span className="min-w-0 flex-1 truncate font-mono text-slate-800 dark:text-zinc-200">
+                        {path}
+                      </span>
+                      <span className="flex items-center gap-2 shrink-0">
+                        <span className="font-mono text-[11px] text-slate-400">({count})</span>
+                        <input
+                          type="checkbox"
+                          checked={selected}
+                          onChange={() => toggleIncludedFolder(path)}
+                          className="h-4 w-4"
+                          style={{ accentColor }}
+                        />
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="max-h-60 overflow-y-auto divide-y divide-slate-200/70 dark:divide-white/[0.05] rounded-2xl border border-slate-200 dark:border-white/[0.06] bg-slate-50 dark:bg-black/30 px-3">
+                  {folderSummaries.map(({ path, count }) => {
+                    const excluded = settings.excludedFolders.includes(path);
+                    return (
+                      <label
+                        key={path}
+                        className="flex min-h-[44px] cursor-pointer items-center justify-between gap-2 py-2 text-xs"
+                      >
+                        <span
+                          className={`min-w-0 flex-1 truncate font-mono ${
+                            excluded ? 'text-slate-400 line-through' : 'text-slate-800 dark:text-zinc-200'
+                          }`}
+                        >
+                          {path}
+                        </span>
+                        <span className="flex items-center gap-2 shrink-0">
+                          <span className="font-mono text-[11px] text-slate-400">
+                            {excluded ? 'Hidden' : `${count}`}
+                          </span>
+                          <input
+                            type="checkbox"
+                            checked={excluded}
+                            onChange={() => toggleExcludedFolder(path)}
+                            className="h-4 w-4"
+                            style={{ accentColor }}
+                          />
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+
+                <form onSubmit={handleAddExcluded} className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={newFolderInput}
+                    onChange={(e) => setNewFolderInput(e.target.value)}
+                    placeholder="/Internal Storage/Notifications"
+                    className="h-10 min-w-0 flex-1 rounded-full border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-black/35 px-4 font-mono text-xs text-slate-900 dark:text-zinc-100"
+                  />
+                  <button
+                    type="submit"
+                    className="min-h-[40px] rounded-full border border-slate-200 dark:border-white/[0.1] bg-slate-100 dark:bg-white/[0.08] px-4 text-xs font-medium text-slate-900 dark:text-zinc-100"
+                  >
+                    Hide Folder
+                  </button>
+                </form>
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  if (subPage === 'backup') {
+    return (
+      <section className="mx-auto max-w-3xl space-y-6 min-w-0">
+        <div className="space-y-2">
+          <button
+            type="button"
+            onClick={() => setSubPage('hub')}
+            className="inline-flex min-h-[40px] items-center gap-1 rounded-full pr-3 text-sm font-medium hover:opacity-80"
+            style={{ color: accentColor }}
+          >
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+            <span>Settings</span>
+          </button>
+          <h1 className="font-display text-3xl font-bold tracking-tight text-slate-900 dark:text-zinc-50">
+            Backup & Diagnostics
+          </h1>
+        </div>
+
+        <div className="vesper-glass rounded-3xl p-5 space-y-4">
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={onExportBackup}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-slate-200 dark:border-white/[0.1] bg-slate-100 dark:bg-white/[0.06] px-4 text-xs font-medium text-slate-800 dark:text-zinc-100"
+            >
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Export Settings Backup</span>
+            </button>
+
+            <label className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-full border border-slate-200 dark:border-white/[0.1] bg-slate-100 dark:bg-white/[0.06] px-4 text-xs font-medium text-slate-800 dark:text-zinc-100">
+              <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Restore Backup</span>
+              <input
+                type="file"
+                accept=".json"
+                className="sr-only"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) onImportBackup(f);
+                }}
+              />
+            </label>
+
+            <button
+              type="button"
+              onClick={onExportDiagnostics}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-slate-200 dark:border-white/[0.1] bg-slate-100 dark:bg-white/[0.06] px-4 text-xs font-medium text-slate-800 dark:text-zinc-100"
+            >
+              <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Export Log</span>
+            </button>
+
+            {!confirmResetAll ? (
+              <button
+                type="button"
+                onClick={() => setConfirmResetAll(true)}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-red-500/25 bg-red-500/10 px-4 text-xs font-medium text-red-500"
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Reset Defaults</span>
+              </button>
+            ) : (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onResetAllSettings();
+                    setConfirmResetAll(false);
+                  }}
+                  className="min-h-[40px] rounded-full bg-red-600 px-4 text-xs font-semibold text-white"
+                >
+                  Confirm Reset
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmResetAll(false)}
+                  className="min-h-[40px] px-2 text-xs text-slate-500"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="max-h-72 overflow-y-auto rounded-2xl border border-slate-200 dark:border-white/[0.06] bg-slate-50 dark:bg-black/35 p-3 space-y-1.5 font-mono text-[11px] text-slate-600 dark:text-zinc-400">
+            {diagnosticLogs.slice(-15).reverse().map((log, i) => (
+              <div key={`${log.timestamp}-${i}`} className="leading-snug break-all">
+                <span style={{ color: accentColor }}>[{log.category}]</span> {log.message}
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  // MAIN SETTINGS HUB
   return (
-    <section className="space-y-6">
-      <div>
-        <h1 className="font-display text-2xl md:text-3xl font-semibold tracking-tight text-slate-900 dark:text-zinc-50">
-          Settings, Theme Engine & Audio Tools
+    <section className="mx-auto max-w-3xl space-y-5 min-w-0">
+      <div className="space-y-1">
+        <h1 className="font-display text-3xl md:text-4xl font-bold tracking-tight text-slate-900 dark:text-zinc-50">
+          Settings
         </h1>
-        <p className="mt-1 text-sm text-slate-500 dark:text-zinc-400">
-          Configure storage auto-scan, specific folder whitelist/hide rules, Dark/AMOLED/Light glass themes, MSEB/DAC tools, and offline logs.
-        </p>
+        {!isMaterial && (
+          <p className="text-xs text-slate-500 dark:text-zinc-400">
+            Personalize Vesper glass appearance, lossless playback, USB DAC hardware, and local storage.
+          </p>
+        )}
       </div>
 
-      {/* Quick Audio & Hardware Entry Cards */}
-      <div className="grid gap-4 sm:grid-cols-2">
-        <button
-          type="button"
-          onClick={onOpenEqualizer}
-          className="flex min-w-0 items-center justify-between gap-3 rounded-2xl border border-slate-200 dark:border-white/[0.1] bg-white/85 dark:bg-white/[0.04] p-4 sm:p-5 text-left backdrop-blur-md hover:bg-white dark:hover:bg-white/[0.08] transition-colors"
-        >
-          <div className="flex min-w-0 items-center gap-3">
-            <div
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl"
-              style={{ backgroundColor: `${accentColor}22`, color: accentColor }}
+      {/* Search settings bar in Material mode */}
+      {isMaterial && (
+        <div className="relative">
+          <Search
+            className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-zinc-400"
+            aria-hidden="true"
+          />
+          <input
+            type="search"
+            aria-label="Search settings"
+            value={settingsQuery}
+            onChange={(e) => setSettingsQuery(e.target.value)}
+            placeholder="Search settings"
+            className="h-12 w-full rounded-full pl-11 pr-11 text-sm text-slate-900 dark:text-zinc-100 placeholder:text-slate-500 dark:placeholder:text-zinc-400 border border-slate-200/70 dark:border-white/[0.06] focus:outline-2"
+            style={{ backgroundColor: 'var(--mat-card)' }}
+          />
+          {settingsQuery && (
+            <button
+              type="button"
+              aria-label="Clear settings search"
+              onClick={() => setSettingsQuery('')}
+              className="absolute right-3 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-slate-400 hover:text-slate-700 dark:hover:text-white"
             >
-              <Sliders className="h-5 w-5" aria-hidden="true" />
-            </div>
-            <div className="min-w-0">
-              <div className="font-display text-sm sm:text-base font-semibold text-slate-900 dark:text-zinc-100">
-                Equalizer, MSEB & Parametric EQ
-              </div>
-              <div className="text-xs text-slate-500 dark:text-zinc-400">
-                10-band GEQ, MSEB tuner, Crossfeed & 64-bit Resampler
-              </div>
-            </div>
-          </div>
-          <span className="shrink-0 whitespace-nowrap font-mono text-xs font-medium" style={{ color: accentColor }}>
-            Open →
-          </span>
-        </button>
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      )}
 
-        <button
-          type="button"
-          onClick={onOpenDac}
-          className="flex min-w-0 items-center justify-between gap-3 rounded-2xl border border-slate-200 dark:border-white/[0.1] bg-white/85 dark:bg-white/[0.04] p-4 sm:p-5 text-left backdrop-blur-md hover:bg-white dark:hover:bg-white/[0.08] transition-colors"
-        >
-          <div className="flex min-w-0 items-center gap-3">
+      {visibleRows.length === 0 ? (
+        <div className="vesper-glass rounded-3xl p-8 text-center text-sm text-slate-500 dark:text-zinc-400">
+          No settings match "{settingsQuery}".
+        </div>
+      ) : (
+        [1, 2, 3].map((groupNum) => {
+          const groupRows = visibleRows.filter((r) => r.group === groupNum);
+          if (groupRows.length === 0) return null;
+          return (
             <div
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl"
-              style={{ backgroundColor: `${accentColor}22`, color: accentColor }}
+              key={groupNum}
+              className="vesper-glass overflow-hidden rounded-3xl divide-y divide-slate-200/70 dark:divide-white/[0.06]"
             >
-              <Usb className="h-5 w-5" aria-hidden="true" />
-            </div>
-            <div className="min-w-0">
-              <div className="font-display text-sm sm:text-base font-semibold text-slate-900 dark:text-zinc-100">
-                USB DAC & Hardware Volume
-              </div>
-              <div className="text-xs text-slate-500 dark:text-zinc-400">
-                100-step volume, Exclusive Mode, DSD Native/DoP & Filters
-              </div>
-            </div>
-          </div>
-          <span className="shrink-0 whitespace-nowrap font-mono text-xs font-medium" style={{ color: accentColor }}>
-            Open →
-          </span>
-        </button>
-      </div>
-
-      <div className="grid gap-6 lg:grid-cols-12">
-        {/* Left 7 Cols: Theme Engine + Storage & Folder Rules */}
-        <div className="min-w-0 lg:col-span-7 space-y-6">
-          {/* Theme & Appearance Engine */}
-          <div className="rounded-3xl border border-slate-200 dark:border-white/[0.08] bg-white/85 dark:bg-white/[0.04] p-5 sm:p-6 backdrop-blur-md space-y-5">
-            <div className="flex items-center gap-2.5">
-              <Palette className="h-5 w-5" style={{ color: accentColor }} aria-hidden="true" />
-              <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-zinc-100">
-                Theme Engine & Glass Surface
-              </h2>
-            </div>
-
-            {/* Dark / AMOLED / Light Switcher */}
-            <div className="grid grid-cols-3 gap-2">
-              {(
-                [
-                  { id: 'dark', label: 'Dark Glass' },
-                  { id: 'amoled', label: 'AMOLED Black' },
-                  { id: 'light', label: 'Light Glass' },
-                ] as { id: ThemeMode; label: string }[]
-              ).map((m) => {
-                const active = settings.theme.mode === m.id;
+              {groupRows.map((row) => {
+                const Icon = row.icon;
                 return (
                   <button
-                    key={m.id}
+                    key={row.id}
                     type="button"
-                    onClick={() => onUpdateTheme({ mode: m.id })}
-                    style={active ? { backgroundColor: accentColor, color: accentInkColor } : undefined}
-                    className={`min-h-[42px] rounded-xl px-2 text-[11px] sm:text-xs font-semibold transition-colors ${
-                      active
-                        ? ''
-                        : 'border border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-white/[0.04] text-slate-700 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-white/[0.08]'
-                    }`}
+                    onClick={row.onClick}
+                    className="flex w-full min-h-[68px] items-center justify-between gap-3 px-5 py-4 text-left hover:bg-slate-50 dark:hover:bg-white/[0.04]"
                   >
-                    {m.label}
+                    <div className="flex items-center gap-4 min-w-0">
+                      <div
+                        className={`flex h-10 w-10 shrink-0 items-center justify-center ${
+                          isMaterial ? 'rounded-full' : 'rounded-2xl'
+                        }`}
+                        style={
+                          isMaterial
+                            ? { backgroundColor: 'var(--mat-card-alt)', color: accentColor }
+                            : { backgroundColor: `${accentColor}22`, color: accentColor }
+                        }
+                      >
+                        <Icon className="h-5 w-5" aria-hidden="true" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-base font-medium text-slate-900 dark:text-zinc-100">
+                          {row.title}
+                        </div>
+                        <div className="text-xs text-slate-500 dark:text-zinc-400 truncate">
+                          {row.subtitle}
+                        </div>
+                      </div>
+                    </div>
+                    <ChevronRight className="h-4 w-4 text-slate-400 shrink-0" aria-hidden="true" />
                   </button>
                 );
               })}
             </div>
-
-            {/* 12 Accent Swatches + Custom Color Picker */}
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-medium text-slate-700 dark:text-zinc-300">Accent Color</span>
-                <span className="font-mono text-slate-500 dark:text-zinc-400">
-                  {settings.theme.accentColor}
-                </span>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {ACCENT_PRESETS.map((preset) => {
-                  const selected =
-                    settings.theme.accentColor.toLowerCase() === preset.hex.toLowerCase();
-                  return (
-                    <button
-                      key={preset.hex}
-                      type="button"
-                      title={preset.name}
-                      aria-label={`Select ${preset.name} accent`}
-                      onClick={() =>
-                        onUpdateTheme({ accentColor: preset.hex, dynamicFromArt: false })
-                      }
-                      className={`h-8 w-8 rounded-full border-2 transition-transform hover:scale-110 ${
-                        selected
-                          ? 'border-slate-900 dark:border-white scale-110'
-                          : 'border-transparent'
-                      }`}
-                      style={{ backgroundColor: preset.hex }}
-                    />
-                  );
-                })}
-
-                <label
-                  title="Custom hex color"
-                  className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-slate-200 dark:border-white/[0.15] bg-slate-100 dark:bg-white/[0.06] px-2.5 text-xs font-medium text-slate-700 dark:text-zinc-200"
-                >
-                  <input
-                    type="color"
-                    aria-label="Custom accent color picker"
-                    value={settings.theme.accentColor}
-                    onChange={(e) =>
-                      onUpdateTheme({ accentColor: e.target.value, dynamicFromArt: false })
-                    }
-                    className="h-4 w-4 cursor-pointer border-0 bg-transparent p-0"
-                  />
-                  <span>Custom</span>
-                </label>
-              </div>
-            </div>
-
-            {/* Dynamic Art Toggle + Glass Intensity Slider */}
-            <div className="grid gap-4 sm:grid-cols-2 border-t border-slate-200 dark:border-white/[0.06] pt-4">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <div className="text-xs font-medium text-slate-800 dark:text-zinc-200">
-                    Dynamic Art Accent
-                  </div>
-                  <div className="text-[11px] text-slate-500 dark:text-zinc-400">
-                    Match UI tint to active album art
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={settings.theme.dynamicFromArt}
-                  onClick={() =>
-                    onUpdateTheme({ dynamicFromArt: !settings.theme.dynamicFromArt })
-                  }
-                  style={
-                    settings.theme.dynamicFromArt
-                      ? { backgroundColor: accentColor, color: accentInkColor }
-                      : undefined
-                  }
-                  className={`min-h-[34px] min-w-[64px] rounded-xl px-3 text-xs font-semibold ${
-                    settings.theme.dynamicFromArt
-                      ? ''
-                      : 'bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-zinc-300'
-                  }`}
-                >
-                  {settings.theme.dynamicFromArt ? 'On' : 'Off'}
-                </button>
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="flex justify-between text-xs">
-                  <label htmlFor="glass-intensity-slider" className="font-medium text-slate-800 dark:text-zinc-200">
-                    Glass Opacity & Blur
-                  </label>
-                  <span className="font-mono tabular-nums" style={{ color: accentColor }}>
-                    {settings.theme.glassIntensityPct}%
-                  </span>
-                </div>
-                <input
-                  id="glass-intensity-slider"
-                  type="range"
-                  min={20}
-                  max={100}
-                  step={5}
-                  value={settings.theme.glassIntensityPct}
-                  onChange={(e) => onUpdateTheme({ glassIntensityPct: Number(e.target.value) })}
-                  className="vesper-slider w-full"
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Storage, Auto-Scan & Folder Select / Hide Rules */}
-          <div className="rounded-3xl border border-slate-200 dark:border-white/[0.08] bg-white/85 dark:bg-white/[0.04] p-5 sm:p-6 backdrop-blur-md space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <HardDrive className="h-5 w-5 shrink-0" style={{ color: accentColor }} aria-hidden="true" />
-                <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-zinc-100">
-                  Storage, Auto-Scan & Folders
-                </h2>
-              </div>
-
-              <button
-                type="button"
-                onClick={onAddLocalFolderClick}
-                style={{ backgroundColor: accentColor, color: accentInkColor }}
-                className="inline-flex min-h-[40px] items-center gap-2 rounded-xl px-3.5 text-xs font-semibold hover:opacity-90 shrink-0"
-              >
-                <FolderPlus className="h-4 w-4" aria-hidden="true" />
-                <span>Scan Music Folder</span>
-              </button>
-            </div>
-
-            {settings.savedFolderLabel && (
-              <div className="rounded-xl border border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-black/25 px-3.5 py-2 text-xs text-slate-700 dark:text-zinc-300">
-                Saved Root Folder: <span className="font-mono font-semibold">{settings.savedFolderLabel}</span>
-              </div>
-            )}
-
-            <div className="divide-y divide-slate-200/70 dark:divide-white/[0.06]">
-              <div className="flex items-center justify-between py-3 gap-4">
-                <div className="min-w-0">
-                  <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
-                    Read Audio Storage Permission
-                  </div>
-                  <div className="text-xs text-slate-500 dark:text-zinc-400">
-                    Android READ_MEDIA_AUDIO / local directory permission (auto-scans on grant).
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={settings.storagePermissionGranted}
-                  onClick={() =>
-                    onUpdateSettings({
-                      storagePermissionGranted: !settings.storagePermissionGranted,
-                    })
-                  }
-                  style={
-                    settings.storagePermissionGranted
-                      ? { backgroundColor: accentColor, color: accentInkColor }
-                      : undefined
-                  }
-                  className={`min-h-[38px] min-w-[82px] shrink-0 rounded-xl px-3 text-xs font-semibold transition-colors ${
-                    settings.storagePermissionGranted
-                      ? ''
-                      : 'bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-zinc-300'
-                  }`}
-                >
-                  {settings.storagePermissionGranted ? 'Granted' : 'Revoked'}
-                </button>
-              </div>
-
-              <div className="flex items-center justify-between py-3 gap-4">
-                <div className="min-w-0">
-                  <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
-                    Auto-Scan on Launch
-                  </div>
-                  <div className="text-xs text-slate-500 dark:text-zinc-400">
-                    Automatically re-scan saved music directory whenever permission is active.
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={settings.autoScanOnLaunch}
-                  onClick={() =>
-                    onUpdateSettings({ autoScanOnLaunch: !settings.autoScanOnLaunch })
-                  }
-                  style={
-                    settings.autoScanOnLaunch
-                      ? { backgroundColor: accentColor, color: accentInkColor }
-                      : undefined
-                  }
-                  className={`min-h-[38px] min-w-[82px] shrink-0 rounded-xl px-3 text-xs font-semibold transition-colors ${
-                    settings.autoScanOnLaunch
-                      ? ''
-                      : 'bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-zinc-300'
-                  }`}
-                >
-                  {settings.autoScanOnLaunch ? 'Auto' : 'Manual'}
-                </button>
-              </div>
-
-              <div className="flex items-center justify-between py-3 gap-4">
-                <div className="min-w-0">
-                  <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
-                    Auto-Fetch Missing Lyrics Online
-                  </div>
-                  <div className="text-xs text-slate-500 dark:text-zinc-400">
-                    Lookup synced/plain lyrics automatically when embedded tags & .lrc files are absent.
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={settings.autoFetchOnlineLyrics}
-                  onClick={() =>
-                    onUpdateSettings({ autoFetchOnlineLyrics: !settings.autoFetchOnlineLyrics })
-                  }
-                  style={
-                    settings.autoFetchOnlineLyrics
-                      ? { backgroundColor: accentColor, color: accentInkColor }
-                      : undefined
-                  }
-                  className={`min-h-[38px] min-w-[82px] shrink-0 rounded-xl px-3 text-xs font-semibold transition-colors ${
-                    settings.autoFetchOnlineLyrics
-                      ? ''
-                      : 'bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-zinc-300'
-                  }`}
-                >
-                  {settings.autoFetchOnlineLyrics ? 'Active' : 'Off'}
-                </button>
-              </div>
-            </div>
-
-            {/* Dual Folder Filter: Select Specific Folders vs Hide Folders */}
-            <div className="space-y-3 border-t border-slate-200 dark:border-white/[0.06] pt-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-sm font-medium text-slate-900 dark:text-zinc-100">
-                  {folderTab === 'include' ? (
-                    <FolderCheck className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
-                  ) : (
-                    <FolderMinus className="h-4 w-4 text-slate-400 dark:text-zinc-400" aria-hidden="true" />
-                  )}
-                  <span>Folder Selection & Hiding</span>
-                </div>
-
-                <div className="flex items-center gap-1 rounded-xl bg-slate-100 dark:bg-black/30 p-1 border border-slate-200 dark:border-white/[0.08]">
-                  <button
-                    type="button"
-                    onClick={() => setFolderTab('include')}
-                    style={folderTab === 'include' ? { backgroundColor: accentColor, color: accentInkColor } : undefined}
-                    className={`min-h-[32px] rounded-lg px-2.5 text-xs font-semibold ${
-                      folderTab === 'include' ? '' : 'text-slate-600 dark:text-zinc-300'
-                    }`}
-                  >
-                    Select Specific ({settings.includedFolders.length || 'All'})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFolderTab('exclude')}
-                    style={folderTab === 'exclude' ? { backgroundColor: accentColor, color: accentInkColor } : undefined}
-                    className={`min-h-[32px] rounded-lg px-2.5 text-xs font-semibold ${
-                      folderTab === 'exclude' ? '' : 'text-slate-600 dark:text-zinc-300'
-                    }`}
-                  >
-                    Hide Folders ({settings.excludedFolders.length})
-                  </button>
-                </div>
-              </div>
-
-              {folderTab === 'include' && (
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between text-xs text-slate-500 dark:text-zinc-400">
-                    <span>
-                      {settings.includedFolders.length === 0
-                        ? 'Showing all folders (select specific folders below to focus Library).'
-                        : `Only showing ${settings.includedFolders.length} selected folder(s).`}
-                    </span>
-                    {settings.includedFolders.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => onUpdateSettings({ includedFolders: [] })}
-                        className="font-semibold underline underline-offset-4"
-                        style={{ color: accentColor }}
-                      >
-                        Show All Folders
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="max-h-52 overflow-y-auto divide-y divide-slate-200/70 dark:divide-white/[0.05] rounded-2xl border border-slate-200 dark:border-white/[0.06] bg-slate-50 dark:bg-black/25 px-3">
-                    {allDistinctFolders.map((folder) => {
-                      const selected = settings.includedFolders.includes(folder);
-                      return (
-                        <label
-                          key={folder}
-                          className="flex min-h-[44px] cursor-pointer items-center justify-between gap-3 py-2 text-xs"
-                        >
-                          <span className="truncate font-mono text-slate-800 dark:text-zinc-200">
-                            {folder}
-                          </span>
-                          <input
-                            type="checkbox"
-                            checked={selected}
-                            onChange={() => toggleIncludedFolder(folder)}
-                            className="h-4 w-4 shrink-0"
-                            style={{ accentColor }}
-                          />
-                        </label>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {folderTab === 'exclude' && (
-                <div className="space-y-3">
-                  <div className="max-h-52 overflow-y-auto divide-y divide-slate-200/70 dark:divide-white/[0.05] rounded-2xl border border-slate-200 dark:border-white/[0.06] bg-slate-50 dark:bg-black/25 px-3">
-                    {allDistinctFolders.map((folder) => {
-                      const excluded = settings.excludedFolders.includes(folder);
-                      return (
-                        <label
-                          key={folder}
-                          className="flex min-h-[44px] cursor-pointer items-center justify-between gap-3 py-2 text-xs"
-                        >
-                          <span
-                            className={`truncate font-mono ${
-                              excluded
-                                ? 'text-slate-400 dark:text-zinc-500 line-through'
-                                : 'text-slate-800 dark:text-zinc-200'
-                            }`}
-                          >
-                            {folder}
-                          </span>
-                          <span className="flex items-center gap-2 shrink-0">
-                            <span className="text-[11px] text-slate-400 dark:text-zinc-500">
-                              {excluded ? 'Hidden' : 'Visible'}
-                            </span>
-                            <input
-                              type="checkbox"
-                              checked={excluded}
-                              onChange={() => toggleExcludedFolder(folder)}
-                              className="h-4 w-4"
-                              style={{ accentColor }}
-                            />
-                          </span>
-                        </label>
-                      );
-                    })}
-                  </div>
-
-                  <form onSubmit={handleAddExcluded} className="flex flex-col sm:flex-row gap-2">
-                    <label htmlFor="exclude-folder-input" className="sr-only">
-                      Hide folder path
-                    </label>
-                    <input
-                      id="exclude-folder-input"
-                      type="text"
-                      value={newFolderInput}
-                      onChange={(e) => setNewFolderInput(e.target.value)}
-                      placeholder="/Internal Storage/Notifications"
-                      className="h-10 min-w-0 flex-1 rounded-xl border border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-black/30 px-3 font-mono text-xs text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none"
-                    />
-                    <button
-                      type="submit"
-                      className="min-h-[40px] shrink-0 rounded-xl border border-slate-200 dark:border-white/[0.1] bg-slate-100 dark:bg-white/[0.06] px-4 text-xs font-medium text-slate-900 dark:text-zinc-100 hover:bg-slate-200/70 dark:hover:bg-white/[0.12]"
-                    >
-                      Hide Folder Path
-                    </button>
-                  </form>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Right 5 Cols: Sleep Timer, Scrobbling, Stats, Backup & Diagnostics */}
-        <div className="min-w-0 lg:col-span-5 space-y-6">
-          {/* Sleep Timer & Scrobbling */}
-          <div className="rounded-3xl border border-slate-200 dark:border-white/[0.08] bg-white/85 dark:bg-white/[0.04] p-5 sm:p-6 backdrop-blur-md space-y-4">
-            <div className="flex items-center gap-2.5">
-              <Clock className="h-5 w-5" style={{ color: accentColor }} aria-hidden="true" />
-              <h2 className="font-display text-base font-semibold text-slate-900 dark:text-zinc-100">
-                Sleep Timer & Scrobbling
-              </h2>
-            </div>
-
-            <div className="flex flex-wrap gap-2">
-              {[null, 15, 30, 60].map((mins) => (
-                <button
-                  key={String(mins)}
-                  type="button"
-                  onClick={() => onUpdateSettings({ sleepTimerMinutes: mins })}
-                  style={
-                    settings.sleepTimerMinutes === mins
-                      ? { backgroundColor: accentColor, color: accentInkColor }
-                      : undefined
-                  }
-                  className={`min-h-[36px] rounded-lg px-3 text-xs font-medium transition-colors ${
-                    settings.sleepTimerMinutes === mins
-                      ? ''
-                      : 'bg-slate-100 dark:bg-white/[0.06] text-slate-700 dark:text-zinc-300 hover:bg-slate-200/70 dark:hover:bg-white/[0.1]'
-                  }`}
-                >
-                  {mins === null ? 'Timer Off' : `${mins} min`}
-                </button>
-              ))}
-            </div>
-
-            <label className="flex min-h-[40px] cursor-pointer items-center justify-between text-xs text-slate-700 dark:text-zinc-300">
-              <span>Finish current track before sleeping</span>
-              <input
-                type="checkbox"
-                checked={settings.sleepAfterCurrentTrack}
-                onChange={(e) => onUpdateSettings({ sleepAfterCurrentTrack: e.target.checked })}
-                className="h-4 w-4"
-                style={{ accentColor }}
-              />
-            </label>
-
-            <div className="border-t border-slate-200 dark:border-white/[0.06] pt-3 space-y-2.5">
-              <div className="flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-zinc-300">
-                <Radio className="h-4 w-4 text-slate-400 dark:text-zinc-400" aria-hidden="true" />
-                <span>Scrobbling</span>
-              </div>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => onUpdateSettings({ scrobbleLastFm: !settings.scrobbleLastFm })}
-                  style={
-                    settings.scrobbleLastFm
-                      ? { backgroundColor: `${accentColor}22`, borderColor: `${accentColor}66`, color: accentColor }
-                      : undefined
-                  }
-                  className={`flex-1 min-h-[38px] rounded-xl text-xs font-medium border transition-colors ${
-                    settings.scrobbleLastFm
-                      ? ''
-                      : 'bg-slate-100 dark:bg-white/[0.05] text-slate-600 dark:text-zinc-400 border-slate-200 dark:border-white/[0.08]'
-                  }`}
-                >
-                  Last.fm: {settings.scrobbleLastFm ? 'On' : 'Off'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onUpdateSettings({ scrobbleListenBrainz: !settings.scrobbleListenBrainz })
-                  }
-                  style={
-                    settings.scrobbleListenBrainz
-                      ? { backgroundColor: `${accentColor}22`, borderColor: `${accentColor}66`, color: accentColor }
-                      : undefined
-                  }
-                  className={`flex-1 min-h-[38px] rounded-xl text-xs font-medium border transition-colors ${
-                    settings.scrobbleListenBrainz
-                      ? ''
-                      : 'bg-slate-100 dark:bg-white/[0.05] text-slate-600 dark:text-zinc-400 border-slate-200 dark:border-white/[0.08]'
-                  }`}
-                >
-                  ListenBrainz: {settings.scrobbleListenBrainz ? 'On' : 'Off'}
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {/* Listening Stats & Backup */}
-          <div className="rounded-3xl border border-slate-200 dark:border-white/[0.08] bg-white/85 dark:bg-white/[0.04] p-5 sm:p-6 backdrop-blur-md space-y-4">
-            <div className="flex items-center gap-2.5">
-              <BarChart3 className="h-5 w-5" style={{ color: accentColor }} aria-hidden="true" />
-              <h2 className="font-display text-base font-semibold text-slate-900 dark:text-zinc-100">
-                Listening Stats & Backup
-              </h2>
-            </div>
-
-            <dl className="grid grid-cols-2 gap-3 text-xs">
-              <div className="rounded-xl border border-slate-200 dark:border-white/[0.06] bg-slate-50 dark:bg-black/25 p-3">
-                <dt className="text-slate-500 dark:text-zinc-400">FLAC Library Ratio</dt>
-                <dd className="mt-1 font-mono text-base font-semibold tabular-nums text-slate-900 dark:text-zinc-100">
-                  {activeTracks.length > 0 ? Math.round((flacCount / activeTracks.length) * 100) : 0}%
-                </dd>
-              </div>
-              <div className="rounded-xl border border-slate-200 dark:border-white/[0.06] bg-slate-50 dark:bg-black/25 p-3">
-                <dt className="text-slate-500 dark:text-zinc-400">Total Playback</dt>
-                <dd className="mt-1 font-mono text-base font-semibold tabular-nums text-slate-900 dark:text-zinc-100">
-                  {totalMinutesListened} min
-                </dd>
-              </div>
-            </dl>
-
-            {topTrack && (
-              <div className="text-xs text-slate-500 dark:text-zinc-400">
-                Top played:{' '}
-                <span className="text-slate-800 dark:text-zinc-200 font-medium">{topTrack.title}</span> (
-                {topTrack.playCount} plays)
-              </div>
-            )}
-
-            <div className="flex flex-wrap gap-2 border-t border-slate-200 dark:border-white/[0.06] pt-3">
-              <button
-                type="button"
-                onClick={onExportBackup}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 dark:border-white/[0.1] bg-slate-100 dark:bg-white/[0.05] px-3.5 text-xs font-medium text-slate-800 dark:text-zinc-100 hover:bg-slate-200/70 dark:hover:bg-white/[0.1]"
-              >
-                <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Backup Settings</span>
-              </button>
-              <label className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 dark:border-white/[0.1] bg-slate-100 dark:bg-white/[0.05] px-3.5 text-xs font-medium text-slate-800 dark:text-zinc-100 hover:bg-slate-200/70 dark:hover:bg-white/[0.1]">
-                <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Restore Backup</span>
-                <input
-                  type="file"
-                  accept=".json"
-                  className="sr-only"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) onImportBackup(f);
-                  }}
-                />
-              </label>
-            </div>
-          </div>
-
-          {/* Offline Diagnostic Log Exporter */}
-          <div className="rounded-3xl border border-slate-200 dark:border-white/[0.08] bg-white/85 dark:bg-white/[0.04] p-5 sm:p-6 backdrop-blur-md space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <FileText className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
-                <h2 className="font-display text-base font-semibold text-slate-900 dark:text-zinc-100">
-                  Offline Diagnostics
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={onExportDiagnostics}
-                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-slate-200 dark:border-white/[0.1] bg-slate-100 dark:bg-white/[0.06] px-3 text-xs font-medium text-slate-800 dark:text-zinc-100 hover:bg-slate-200/70 dark:hover:bg-white/[0.1]"
-              >
-                <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Export Log (.log)</span>
-              </button>
-            </div>
-
-            <div className="max-h-36 overflow-y-auto rounded-xl border border-slate-200 dark:border-white/[0.06] bg-slate-50 dark:bg-black/30 p-3 font-mono text-[11px] space-y-1.5 text-slate-600 dark:text-zinc-400">
-              {diagnosticLogs.slice(-6).reverse().map((entry, idx) => (
-                <div key={`${entry.timestamp}-${idx}`} className="truncate">
-                  <span style={{ color: accentColor }}>[{entry.category}]</span> {entry.message}
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      </div>
+          );
+        })
+      )}
     </section>
   );
 }

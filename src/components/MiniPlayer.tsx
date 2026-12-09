@@ -1,10 +1,11 @@
 import { Pause, Play, SkipForward, Volume2 } from 'lucide-react';
 import { formatDuration, formatOutputRoute } from '../core/libraryEngine';
-import type { DacDeviceProfile, DspSettings, Track } from '../core/types';
+import type { AppStyle, DacDeviceProfile, DspSettings, Track } from '../core/types';
 import { AlbumCover } from './AlbumCover';
 
 interface MiniPlayerProps {
   track: Track | null;
+  appStyle: AppStyle;
   isPlaying: boolean;
   currentTimeSec: number;
   dac: DacDeviceProfile;
@@ -19,6 +20,7 @@ interface MiniPlayerProps {
 
 export function MiniPlayer({
   track,
+  appStyle,
   isPlaying,
   currentTimeSec,
   dac,
@@ -33,43 +35,53 @@ export function MiniPlayer({
   if (!track) return null;
 
   const progressPct = track.durationSec > 0 ? Math.min(100, (currentTimeSec / track.durationSec) * 100) : 0;
+  const isMaterial = appStyle === 'material';
 
   return (
     <aside
       aria-label="Mini player"
-      className="vesper-glass hidden md:block fixed bottom-4 left-1/2 z-30 w-[calc(100%-2rem)] max-w-5xl -translate-x-1/2 overflow-hidden rounded-2xl"
+      className={
+        isMaterial
+          ? 'fixed bottom-[68px] md:bottom-4 left-0 right-0 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 overflow-hidden border-t border-slate-200/80 dark:border-white/[0.08] md:border md:rounded-2xl bg-[var(--mat-card-alt)] shadow-md'
+          : 'vesper-glass fixed bottom-[76px] md:bottom-4 left-3 right-3 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 overflow-hidden rounded-[26px] md:rounded-full'
+      }
     >
-      {/* Top progress hairline */}
-      <div className="h-0.5 w-full bg-slate-200 dark:bg-white/[0.08]">
+      {/* Subtle progress indicator hairline */}
+      <div className="h-[2px] w-full bg-slate-200/70 dark:bg-white/[0.08]">
         <div
           className="h-full transition-all duration-300"
           style={{ width: `${progressPct}%`, backgroundColor: accentColor }}
         />
       </div>
 
-      <div className="flex items-center justify-between gap-4 px-4 py-2.5">
+      <div className="flex items-center justify-between gap-2.5 md:gap-4 px-3 md:px-4 py-2">
         <button
           type="button"
           onClick={onOpenNowPlaying}
-          className="flex min-w-0 flex-1 items-center gap-3 text-left focus-visible:outline-2"
+          className="flex min-w-0 flex-1 items-center gap-2.5 md:gap-3 text-left focus-visible:outline-2"
         >
           <AlbumCover
             artUrl={track.artUrl}
             title={track.album}
             dominantColor={track.dominantColor}
             size="sm"
-            className="h-11 w-11 shrink-0 rounded-xl"
+            className={`h-10 w-10 shrink-0 ${isMaterial ? 'rounded-lg' : 'rounded-xl md:rounded-full'}`}
           />
-          <div className="min-w-0">
-            <div className="truncate text-sm font-semibold text-slate-900 dark:text-zinc-100">{track.title}</div>
-            <div className="truncate text-xs text-slate-500 dark:text-zinc-400">
-              {track.artist} · <span className="font-mono">{formatOutputRoute(track, dac, dsp)}</span>
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-xs md:text-sm font-semibold text-slate-900 dark:text-zinc-100">
+              {track.title}
+            </div>
+            <div className="truncate text-[11px] md:text-xs text-slate-500 dark:text-zinc-400">
+              {track.artist}
+              <span className="hidden md:inline font-mono">
+                {' '}· {formatOutputRoute(track, dac, dsp)}
+              </span>
             </div>
           </div>
         </button>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <span className="font-mono text-xs tabular-nums text-slate-500 dark:text-zinc-400 mr-2">
+        <div className="flex items-center gap-1 md:gap-2 shrink-0">
+          <span className="hidden sm:inline font-mono text-xs tabular-nums text-slate-500 dark:text-zinc-400 mr-1">
             {formatDuration(currentTimeSec)} / {formatDuration(track.durationSec)}
           </span>
 
@@ -77,7 +89,7 @@ export function MiniPlayer({
             type="button"
             onClick={onOpenDac}
             aria-label={`DAC volume step ${dac.volumeStep} of 100`}
-            className="hidden lg:inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 dark:border-white/[0.08] bg-slate-100/80 dark:bg-white/[0.05] px-3 font-mono text-xs tabular-nums text-slate-800 dark:text-zinc-100 hover:bg-slate-200/70 dark:hover:bg-white/[0.1]"
+            className="hidden lg:inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-slate-200 dark:border-white/[0.1] bg-slate-100/80 dark:bg-white/[0.06] px-3 font-mono text-xs tabular-nums text-slate-800 dark:text-zinc-100 hover:bg-slate-200/70 dark:hover:bg-white/[0.12]"
           >
             <Volume2 className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
             <span>{dac.volumeStep}/100</span>
@@ -87,8 +99,14 @@ export function MiniPlayer({
             type="button"
             onClick={onTogglePlay}
             aria-label={isPlaying ? 'Pause' : 'Play'}
-            style={{ backgroundColor: accentColor, color: accentInkColor }}
-            className="flex h-10 w-10 items-center justify-center rounded-xl transition-opacity hover:opacity-90"
+            style={
+              isMaterial
+                ? { color: 'var(--vesper-accent)' }
+                : { backgroundColor: accentColor, color: accentInkColor }
+            }
+            className={`flex h-9 w-9 md:h-10 md:w-10 items-center justify-center rounded-full transition-opacity hover:opacity-90 ${
+              isMaterial ? 'hover:bg-white/[0.08]' : ''
+            }`}
           >
             {isPlaying ? (
               <Pause className="h-4 w-4 fill-current" aria-hidden="true" />
@@ -101,7 +119,7 @@ export function MiniPlayer({
             type="button"
             onClick={onNext}
             aria-label="Skip to next track"
-            className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-600 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-white/[0.08] transition-colors"
+            className="flex h-9 w-9 md:h-10 md:w-10 items-center justify-center rounded-full text-slate-700 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.08] transition-colors"
           >
             <SkipForward className="h-4 w-4 fill-current" aria-hidden="true" />
           </button>

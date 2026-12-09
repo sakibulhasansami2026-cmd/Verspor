@@ -218,7 +218,7 @@ export function EqualizerView({
         </div>
       )}
 
-      <div className="grid gap-6 lg:grid-cols-12">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Left 8 Columns: MSEB / Graphic EQ / Parametric EQ */}
         <div className="min-w-0 lg:col-span-8 rounded-3xl border border-slate-200 dark:border-white/[0.08] bg-white/85 dark:bg-[#11131b]/90 p-5 md:p-6 backdrop-blur-md space-y-5">
           {/* Sub-Tabs */}
@@ -348,7 +348,7 @@ export function EqualizerView({
                 </div>
               </div>
 
-              <div className="grid gap-4 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 {(
                   [
                     { key: 'bass', label: 'Overall Bass (Sub & Punch)', left: 'Lean', right: 'Deep', min: -10, max: 10 },
@@ -543,7 +543,7 @@ export function EqualizerView({
                 {dsp.parametricBands.map((band, idx) => (
                   <div
                     key={band.id}
-                    className="grid gap-3 sm:grid-cols-12 items-center rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-slate-50/80 dark:bg-black/25 p-3.5 text-xs"
+                    className="grid grid-cols-1 gap-3 sm:grid-cols-12 items-center rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-slate-50/80 dark:bg-black/25 p-3.5 text-xs"
                   >
                     <div className="sm:col-span-2 flex items-center gap-2">
                       <input

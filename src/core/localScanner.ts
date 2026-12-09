@@ -1,5 +1,6 @@
 import type { ScannedFileEntry } from './folderHandles';
 import { inferCodecFromFilename } from './libraryEngine';
+import { saveLocalTracksToCache } from './localLibraryDb';
 import { classifyLyricsText, extractAudioTagsFromFile } from './tagParser';
 import type { LyricsSource, Track } from './types';
 
@@ -21,42 +22,53 @@ function stripExtension(fileName: string): string {
   return idx > 0 ? fileName.slice(0, idx) : fileName;
 }
 
+function sanitizeSegment(raw: string, fallback: string): string {
+  const clean = raw.replace(/[\\/:*?"<>|]+/g, ' ').trim();
+  return clean || fallback;
+}
+
 function getFolderAndBase(relPath: string, fallbackName: string): {
   folderSegments: string;
+  hasExplicitDirectory: boolean;
   fileName: string;
   sidecarKey: string;
 } {
   const normalized = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
   const parts = normalized.split('/').filter(Boolean);
   const fileName = parts[parts.length - 1] || fallbackName;
-  const folderSegments = parts.length > 1 ? parts.slice(0, -1).join('/') : 'Downloads';
+  const hasExplicitDirectory = parts.length > 1;
+  const folderSegments = hasExplicitDirectory ? parts.slice(0, -1).join('/') : '';
   const baseName = stripExtension(fileName).toLowerCase();
   const sidecarKey = `${folderSegments.toLowerCase()}::${baseName}`;
-  return { folderSegments, fileName, sidecarKey };
+  return { folderSegments, hasExplicitDirectory, fileName, sidecarKey };
 }
 
 export async function scanLocalEntries(entries: ScannedFileEntry[]): Promise<Track[]> {
   const lrcSidecars = new Map<string, File>();
+  const lrcByFileStem = new Map<string, File>();
   const audioEntries: ScannedFileEntry[] = [];
 
   for (const entry of entries) {
     const ext = entry.file.name.split('.').pop()?.toLowerCase() ?? '';
     if (ext === 'lrc') {
-      const { sidecarKey } = getFolderAndBase(entry.relativePath, entry.file.name);
+      const { sidecarKey, fileName } = getFolderAndBase(entry.relativePath, entry.file.name);
       lrcSidecars.set(sidecarKey, entry.file);
+      lrcByFileStem.set(stripExtension(fileName).toLowerCase(), entry.file);
     } else if (SUPPORTED_AUDIO_EXTENSIONS.has(ext)) {
       audioEntries.push(entry);
     }
   }
 
   const results: Track[] = [];
+  const cacheBatch: { track: Track; audioFile: File; artBlob: Blob | null }[] = [];
   const stamp = Date.now();
 
   for (let i = 0; i < audioEntries.length; i++) {
     const { file, relativePath } = audioEntries[i];
-    const { folderSegments, fileName, sidecarKey } = getFolderAndBase(relativePath, file.name);
-    const folderParts = folderSegments.split('/').filter(Boolean);
-    const folderPath = `/Local Folder/${folderSegments}`;
+    const { folderSegments, hasExplicitDirectory, fileName, sidecarKey } = getFolderAndBase(
+      relativePath,
+      file.name
+    );
 
     const codec = inferCodecFromFilename(fileName);
     const extracted = await extractAudioTagsFromFile(file);
@@ -66,12 +78,13 @@ export async function scanLocalEntries(entries: ScannedFileEntry[]): Promise<Tra
       extracted.bitDepth ?? (codec === 'DSD' ? 1 : 16);
     const durationSec = extracted.durationSec ?? 210;
 
-    // Pair sidecar .lrc file in the same directory if available
+    // Pair sidecar .lrc file (directory-exact first, then stem fallback for flat multi-file Android picks)
     let lrcLyrics = extracted.lrcLyrics ?? '';
     let plainLyrics = extracted.plainLyrics;
     let lyricsSource: LyricsSource = lrcLyrics || plainLyrics ? 'embedded' : 'none';
 
-    const sidecarFile = lrcSidecars.get(sidecarKey);
+    const sidecarFile =
+      lrcSidecars.get(sidecarKey) ?? lrcByFileStem.get(stripExtension(fileName).toLowerCase());
     if (sidecarFile) {
       try {
         const sidecarText = await sidecarFile.text();
@@ -88,32 +101,48 @@ export async function scanLocalEntries(entries: ScannedFileEntry[]): Promise<Tra
       }
     }
 
+    let artBlob: Blob | null = null;
     let artUrl: string | null = null;
     if (extracted.artworkBytes && extracted.artworkBytes.length > 0) {
       try {
-        const blob = new Blob([new Uint8Array(extracted.artworkBytes)], {
+        artBlob = new Blob([new Uint8Array(extracted.artworkBytes)], {
           type: extracted.artworkMime || 'image/jpeg',
         });
-        artUrl = URL.createObjectURL(blob);
+        artUrl = URL.createObjectURL(artBlob);
       } catch {
+        artBlob = null;
         artUrl = null;
       }
     }
 
     const baseTitle = stripExtension(fileName).replace(/^\d+\s*[-–.]\s*/, '').trim();
+    const folderParts = folderSegments.split('/').filter(Boolean);
     const inferredAlbum =
-      folderParts.length >= 1 ? folderParts[folderParts.length - 1] : 'Local Folder';
+      hasExplicitDirectory && folderParts.length >= 1
+        ? folderParts[folderParts.length - 1]
+        : 'Device Library';
     const inferredArtist =
-      folderParts.length >= 2 ? folderParts[folderParts.length - 2] : 'Local Artist';
+      hasExplicitDirectory && folderParts.length >= 2
+        ? folderParts[folderParts.length - 2]
+        : 'Local Artist';
+
+    const resolvedArtist = extracted.artist || inferredArtist;
+    const resolvedAlbum = extracted.album || inferredAlbum;
+    // If Android picked files individually without folder tree, organize cleanly under Artist/Album
+    const folderPath = hasExplicitDirectory
+      ? `/Local Folder/${folderSegments}`
+      : `/Device Audio/${sanitizeSegment(resolvedArtist, 'Unknown Artist')}/${sanitizeSegment(resolvedAlbum, 'Singles')}`;
+
     const bitrateKbps =
       durationSec > 0 ? Math.round((file.size * 8) / durationSec / 1000) : 1411;
 
-    results.push({
-      id: `local-${stamp}-${i}-${fileName}`,
+    const stableId = `local::${folderPath}::${fileName}`;
+    const track: Track = {
+      id: stableId,
       title: extracted.title || baseTitle || fileName,
-      artist: extracted.artist || inferredArtist,
-      albumArtist: extracted.albumArtist || extracted.artist || inferredArtist,
-      album: extracted.album || inferredAlbum,
+      artist: resolvedArtist,
+      albumArtist: extracted.albumArtist || resolvedArtist,
+      album: resolvedAlbum,
       genre: extracted.genre || 'Local Audio',
       year: extracted.year || new Date(file.lastModified || stamp).getFullYear(),
       trackNumber: extracted.trackNumber ?? i + 1,
@@ -162,8 +191,14 @@ export async function scanLocalEntries(entries: ScannedFileEntry[]): Promise<Tra
       lastPlayedPositionSec: 0,
       isLocalFile: true,
       objectUrl: URL.createObjectURL(file),
-    });
+    };
+
+    results.push(track);
+    cacheBatch.push({ track, audioFile: file, artBlob });
   }
+
+  // Persist scanned files + tags in IndexedDB so relaunch keeps all user songs ready
+  await saveLocalTracksToCache(cacheBatch);
 
   return results;
 }
@@ -175,4 +210,11 @@ export async function scanLocalFileList(files: FileList): Promise<Track[]> {
     return { file, relativePath: relPath };
   });
   return scanLocalEntries(entries);
+}
+
+export function mergeScannedTracks(existing: Track[], incoming: Track[]): Track[] {
+  const byId = new Map<string, Track>();
+  for (const t of existing) byId.set(t.id, t);
+  for (const t of incoming) byId.set(t.id, t);
+  return Array.from(byId.values());
 }

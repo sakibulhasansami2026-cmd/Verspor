@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  addTrackNextInQueue,
   buildFolderTree,
+  buildGenreGroups,
   buildNestedFolderTree,
   clampDacVolumeDb,
   computeAutoPreampDb,
+  computeListeningStats,
   computeMsebFilters,
   dbToLinearGain,
   exportToM3u,
@@ -23,13 +26,17 @@ import {
   parseLrc,
   parseM3uPaths,
   resolveEffectiveDsp,
+  resolveEffectiveThemeMode,
   resolveNextPlaybackAction,
   searchTracks,
+  shouldConfirmLoudVolume,
   stepDacVolume100,
   volumeStepToDb,
 } from './libraryEngine';
 import { DEFAULT_EXCLUDED_FOLDERS, DEFAULT_PARAMETRIC_BANDS, SEED_DAC_DEVICES, SEED_TRACKS } from './seedLibrary';
 import { inferDacCapabilities, isLikelyExternalUsbAudioLabel } from './usbDetector';
+import { mergeScannedTracks } from './localScanner';
+import { resolveAbsoluteArtworkUrl } from '../playback/mediaSession';
 import type { DspSettings } from './types';
 
 const baseDsp: DspSettings = {
@@ -285,6 +292,70 @@ test('usbDetector identifies external USB DAC models and infers high-res capabil
   const dongle = inferDacCapabilities('Apple USB-C to 3.5mm Headphone Jack Adapter', 'Apple', 0x05ac);
   assert.equal(dongle.maxSampleRateHz, 48000);
   assert.equal(dongle.hasHardwareVolume, false);
+});
+
+test('mergeScannedTracks preserves existing folders while updating matching track IDs', () => {
+  const trackA = { ...SEED_TRACKS[0], id: 'local::/BandA::01.flac', title: 'Old Title' };
+  const trackB = { ...SEED_TRACKS[1], id: 'local::/BandB::02.flac', title: 'Band B Track' };
+  const trackAUpdated = { ...trackA, title: 'Updated Title' };
+
+  const merged = mergeScannedTracks([trackA], [trackAUpdated, trackB]);
+  assert.equal(merged.length, 2);
+  assert.equal(merged.find((t) => t.id === trackA.id)?.title, 'Updated Title');
+  assert.equal(merged.find((t) => t.id === trackB.id)?.title, 'Band B Track');
+});
+
+test('resolveAbsoluteArtworkUrl falls back cleanly to embedded SVG data URI when album art is null', () => {
+  const art = resolveAbsoluteArtworkUrl({ ...SEED_TRACKS[0], artUrl: null });
+  assert.ok(art.startsWith('data:image/svg+xml;charset=utf-8,'));
+});
+
+test('buildGenreGroups groups tracks by genre with hi-res counts', () => {
+  const active = filterActiveLibrary(SEED_TRACKS, DEFAULT_EXCLUDED_FOLDERS);
+  const groups = buildGenreGroups(active);
+  const banglaRock = groups.find((g) => g.genre === 'Bangla Rock');
+  assert.ok(banglaRock);
+  assert.equal(banglaRock.tracks.length, 3);
+  assert.equal(banglaRock.hiResCount, 2);
+});
+
+test('addTrackNextInQueue respects noDuplicates flag and inserts right after active track', () => {
+  const q = [SEED_TRACKS[0], SEED_TRACKS[1], SEED_TRACKS[2]];
+  const deduped = addTrackNextInQueue(q, SEED_TRACKS[0].id, SEED_TRACKS[2], true);
+  assert.equal(deduped.length, 3);
+  assert.equal(deduped[1].id, SEED_TRACKS[2].id);
+
+  const duped = addTrackNextInQueue(q, SEED_TRACKS[0].id, SEED_TRACKS[2], false);
+  assert.equal(duped.length, 4);
+  assert.equal(duped[1].id, SEED_TRACKS[2].id);
+});
+
+test('shouldConfirmLoudVolume triggers only when crossing above threshold', () => {
+  assert.equal(
+    shouldConfirmLoudVolume({ currentStep: 78, targetStep: 84, confirmEnabled: true, thresholdPct: 80 }),
+    true
+  );
+  assert.equal(
+    shouldConfirmLoudVolume({ currentStep: 82, targetStep: 86, confirmEnabled: true, thresholdPct: 80 }),
+    false
+  );
+  assert.equal(
+    shouldConfirmLoudVolume({ currentStep: 78, targetStep: 84, confirmEnabled: false, thresholdPct: 80 }),
+    false
+  );
+});
+
+test('resolveEffectiveThemeMode and computeListeningStats return accurate outputs', () => {
+  assert.equal(resolveEffectiveThemeMode('system', true), 'amoled');
+  assert.equal(resolveEffectiveThemeMode('system', false), 'light');
+  assert.equal(resolveEffectiveThemeMode('dark', false), 'dark');
+
+  const active = filterActiveLibrary(SEED_TRACKS, DEFAULT_EXCLUDED_FOLDERS);
+  const stats = computeListeningStats(active);
+  assert.ok(stats.totalPlays > 0);
+  assert.ok(stats.flacRatioPct >= 60);
+  assert.ok(stats.topTrack);
+  assert.ok(stats.topArtist);
 });
 
 
