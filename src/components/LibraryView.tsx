@@ -73,7 +73,6 @@ interface LibraryViewProps {
   onGrantAndAutoScan: () => void;
   onScanLocalFolder: () => void;
   onPickAudioFiles: () => void;
-  onUseDemoCatalogOnly: () => void;
   onRescanLibrary: () => void;
   onImportM3u: (name: string, trackIds: string[]) => void;
   onImportCueChapters: (albumTitle: string, chapters: CueChapter[]) => void;
@@ -145,7 +144,6 @@ export function LibraryView({
   onGrantAndAutoScan,
   onScanLocalFolder,
   onPickAudioFiles,
-  onUseDemoCatalogOnly,
   onRescanLibrary,
   onImportM3u,
   onImportCueChapters,
@@ -303,16 +301,16 @@ export function LibraryView({
     );
   }
 
-  if (!storagePermissionGranted && localTrackCount === 0 && tracks.length === 0) {
+  if (tracks.length === 0 && localTrackCount === 0) {
     return (
       <section className="mx-auto max-w-2xl py-10 px-4 text-center">
         <div className="vesper-glass rounded-3xl p-7 sm:p-8 space-y-5">
           <ShieldAlert className="mx-auto h-12 w-12" style={{ color: accentColor }} aria-hidden="true" />
           <h1 className="font-display text-2xl font-semibold text-slate-900 dark:text-zinc-50">
-            Storage Permission & Auto-Scan
+            {storagePermissionGranted ? 'No Local Music Found Yet' : 'Load Your Device Music'}
           </h1>
           <p className="text-sm leading-relaxed text-slate-600 dark:text-zinc-300">
-            Grant audio access once so Vesper scans your device music, keeps it cached offline, and loads nested folders, album art, and synced lyrics automatically.
+            Grant audio storage access once so Vesper indexes all your device folders, album art, and synced lyrics automatically.
           </p>
           {scanStatusNotice && (
             <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-slate-700 dark:text-amber-200 text-left">
@@ -326,21 +324,14 @@ export function LibraryView({
               style={{ backgroundColor: accentColor, color: accentInkColor }}
               className="min-h-[44px] rounded-full px-5 py-2.5 text-sm font-semibold transition-opacity hover:opacity-90"
             >
-              Allow & Scan Music Folder
+              Allow & Auto-Scan Storage
             </button>
             <button
               type="button"
               onClick={onPickAudioFiles}
               className="min-h-[44px] rounded-full border border-slate-200 dark:border-white/[0.12] bg-white/80 dark:bg-white/[0.06] px-5 py-2.5 text-sm font-semibold text-slate-800 dark:text-zinc-100 hover:bg-white dark:hover:bg-white/[0.1]"
             >
-              Select All Songs (Android Picker)
-            </button>
-            <button
-              type="button"
-              onClick={onUseDemoCatalogOnly}
-              className="min-h-[40px] rounded-full px-4 text-xs font-medium text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
-            >
-              Browse Sample Hi-Fi Catalog
+              Select Audio Files
             </button>
           </div>
         </div>

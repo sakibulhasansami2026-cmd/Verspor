@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   ArrowDown,
+  ArrowLeft,
   ArrowUp,
   Bookmark,
   Clock,
@@ -32,6 +33,7 @@ import {
   Trash2,
   Unlock,
   Usb,
+  Volume2,
   X,
 } from 'lucide-react';
 import {
@@ -40,7 +42,9 @@ import {
   formatTrackSpec,
   getActiveLyricIndex,
   getCompleteTrackMetadataRows,
+  getLyricLineVisualState,
   parseLrc,
+  resolveLyricsAnimationStyle,
 } from '../core/libraryEngine';
 import type {
   DacDeviceProfile,
@@ -94,6 +98,8 @@ interface NowPlayingViewProps {
   onFetchOnlineLyrics: (track: Track, forceRefresh?: boolean) => void;
   onRateTrack: (trackId: string, rating: number) => void;
   onToggleLockQueue?: () => void;
+  onSetVolumeStep?: (step: number) => void;
+  onBack: () => void;
 }
 
 type SideTab = 'lyrics' | 'queue' | 'recent' | 'tags';
@@ -116,7 +122,11 @@ const VIZ_SHORT_LABEL: Record<VisualizerMode, string> = {
   vu: 'VU',
 };
 
-function scrollContainerToElement(container: HTMLDivElement | null, child: HTMLElement | null) {
+function scrollContainerToElement(
+  container: HTMLDivElement | null,
+  child: HTMLElement | null,
+  smooth = true
+) {
   if (!container || !child) return;
   const cRect = container.getBoundingClientRect();
   const eRect = child.getBoundingClientRect();
@@ -124,7 +134,7 @@ function scrollContainerToElement(container: HTMLDivElement | null, child: HTMLE
     container.scrollTop + (eRect.top - cRect.top) - container.clientHeight / 2 + child.clientHeight / 2;
   container.scrollTo({
     top: Math.max(0, targetTop),
-    behavior: 'smooth',
+    behavior: smooth ? 'smooth' : 'auto',
   });
 }
 
@@ -168,6 +178,8 @@ export function NowPlayingView({
   onFetchOnlineLyrics,
   onRateTrack,
   onToggleLockQueue,
+  onSetVolumeStep,
+  onBack,
 }: NowPlayingViewProps) {
   const [sideTab, setSideTab] = useState<SideTab>('lyrics');
   const [activeDrawer, setActiveDrawer] = useState<DockDrawer>(null);
@@ -183,21 +195,27 @@ export function NowPlayingView({
   const sideUserPauseRef = useRef(0);
 
   const [liveTimeSec, setLiveTimeSec] = useState(currentTimeSec);
+  const [scrubSec, setScrubSec] = useState<number | null>(null);
+  const isScrubbingRef = useRef(false);
 
   useEffect(() => {
-    setLiveTimeSec(currentTimeSec);
+    if (!isScrubbingRef.current) {
+      setLiveTimeSec(currentTimeSec);
+    }
   }, [currentTimeSec, track?.id]);
 
   useEffect(() => {
     if (!isPlaying) return;
     const timer = window.setInterval(() => {
+      if (isScrubbingRef.current) return;
       const t = vesperAudio.getLiveTimeSec();
       if (t !== null) setLiveTimeSec(t);
     }, 80);
     return () => window.clearInterval(timer);
   }, [isPlaying, track?.id]);
 
-  const effectiveTimeSec = isPlaying ? Math.max(currentTimeSec, liveTimeSec) : currentTimeSec;
+  const effectiveTimeSec =
+    scrubSec !== null ? scrubSec : isPlaying ? liveTimeSec : currentTimeSec;
 
   const offsetMs = track?.lyricsOffsetMs ?? 0;
   const lyrics = useMemo(() => (track ? parseLrc(track.lrcLyrics, offsetMs) : []), [track, offsetMs]);
@@ -212,21 +230,26 @@ export function NowPlayingView({
 
   useEffect(() => {
     setShowArtworkLyrics(false);
+    isScrubbingRef.current = false;
+    setScrubSec(null);
   }, [track?.id]);
+
+  const smoothLyricScroll =
+    resolveLyricsAnimationStyle(librarySettings.lyricsAnimationStyle) !== 'instant';
 
   // Scroll ONLY inside the album art overlay container (never moves page scroll)
   useEffect(() => {
     if (!showArtworkLyrics || activeLyricIdx < 0) return;
     if (Date.now() < artworkUserPauseRef.current) return;
-    scrollContainerToElement(artworkScrollRef.current, artworkActiveLineRef.current);
-  }, [showArtworkLyrics, activeLyricIdx]);
+    scrollContainerToElement(artworkScrollRef.current, artworkActiveLineRef.current, smoothLyricScroll);
+  }, [showArtworkLyrics, activeLyricIdx, smoothLyricScroll]);
 
   // Scroll ONLY inside the Spotify-style lyrics panel container (never moves page scroll)
   useEffect(() => {
     if (sideTab !== 'lyrics' || activeLyricIdx < 0) return;
     if (Date.now() < sideUserPauseRef.current) return;
-    scrollContainerToElement(sideScrollRef.current, sideActiveLineRef.current);
-  }, [sideTab, activeLyricIdx]);
+    scrollContainerToElement(sideScrollRef.current, sideActiveLineRef.current, smoothLyricScroll);
+  }, [sideTab, activeLyricIdx, smoothLyricScroll]);
 
   // Automatic fullscreen / compact lyrics idle focus timer
   useEffect(() => {
@@ -242,10 +265,22 @@ export function NowPlayingView({
 
   if (!track) {
     return (
-      <section className="vesper-glass rounded-3xl p-12 text-center">
-        <p className="text-sm text-slate-500 dark:text-zinc-400">
-          Select a track from your Library to begin playback.
-        </p>
+      <section className="space-y-4">
+        <div className="flex items-center">
+          <button
+            type="button"
+            onClick={onBack}
+            aria-label="Back"
+            className="vesper-glass-subtle flex h-11 w-11 items-center justify-center rounded-full text-slate-800 dark:text-zinc-100 hover:bg-white/80 dark:hover:bg-white/[0.12] transition-colors"
+          >
+            <ArrowLeft className="h-5 w-5" aria-hidden="true" />
+          </button>
+        </div>
+        <div className="vesper-glass rounded-3xl p-12 text-center">
+          <p className="text-sm text-slate-500 dark:text-zinc-400">
+            Select a track from your Library to begin playback.
+          </p>
+        </div>
       </section>
     );
   }
@@ -301,13 +336,58 @@ export function NowPlayingView({
   const isCompactDockHidden =
     librarySettings.compactPlayerWithLyrics && (showArtworkLyrics || isIdleLyricsFocus);
 
+  const commitScrub = (explicitVal?: number) => {
+    const val = explicitVal ?? scrubSec;
+    isScrubbingRef.current = false;
+    setScrubSec(null);
+    if (val === null || !Number.isFinite(val)) return;
+    setLiveTimeSec(val);
+    onSeek(val);
+  };
+
   return (
     <section
       onPointerDown={() => {
         if (isIdleLyricsFocus) setIsIdleLyricsFocus(false);
       }}
-      className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start"
+      className="space-y-4"
     >
+      {/* Pure Distraction-Free Player Header: Back Icon Only */}
+      <div className="flex items-center justify-between gap-3">
+        <button
+          type="button"
+          onClick={onBack}
+          aria-label="Back"
+          data-testid="player-back-button"
+          className="vesper-glass-subtle flex h-11 w-11 items-center justify-center rounded-full text-slate-800 dark:text-zinc-100 hover:bg-white/80 dark:hover:bg-white/[0.12] transition-colors"
+        >
+          <ArrowLeft className="h-5 w-5" aria-hidden="true" />
+        </button>
+
+        {onSetVolumeStep && (
+          <div className="vesper-glass-subtle flex items-center gap-2.5 rounded-full px-3.5 py-1.5 min-w-0 w-48 sm:w-64">
+            <Volume2 className="h-4 w-4 shrink-0" style={{ color: accentColor }} aria-hidden="true" />
+            <label htmlFor="np-hw-volume" className="sr-only">
+              Hardware DAC volume
+            </label>
+            <input
+              id="np-hw-volume"
+              type="range"
+              min={0}
+              max={100}
+              step={1}
+              value={dac.volumeStep}
+              onChange={(e) => onSetVolumeStep(Number(e.target.value))}
+              className="vesper-slider flex-1 min-w-0"
+            />
+            <span className="font-mono text-[11px] tabular-nums text-slate-700 dark:text-zinc-200 shrink-0">
+              {dac.volumeStep}%
+            </span>
+          </div>
+        )}
+      </div>
+
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
       {/* Minimalistic Frosted Glass Hero Stage (Left 7 cols) */}
       <div className="vesper-glass relative overflow-hidden min-w-0 lg:col-span-7 rounded-3xl p-4 sm:p-6 md:p-8 space-y-4 sm:space-y-6">
         {isFullScreenCover ? (
@@ -399,20 +479,19 @@ export function NowPlayingView({
                 >
                   {lyrics.length > 0 ? (
                     lyrics.map((line, idx) => {
-                      const isActive = idx === activeLyricIdx;
-                      const isPast = activeLyricIdx >= 0 && idx < activeLyricIdx;
+                      const lineState = getLyricLineVisualState(idx, activeLyricIdx);
+                      const isActive = lineState === 'active';
+                      const animStyle = resolveLyricsAnimationStyle(librarySettings.lyricsAnimationStyle);
                       return (
                         <button
                           key={`${line.timeSec}-${idx}`}
                           ref={isActive ? artworkActiveLineRef : null}
                           type="button"
                           onClick={() => onSeek(line.timeSec)}
-                          className={`block w-full text-left rounded-lg px-1.5 py-0.5 font-display transition-all duration-200 ${
-                            isActive
-                              ? 'text-lg font-bold text-white leading-snug'
-                              : isPast
-                              ? 'text-sm font-medium text-white/38 hover:text-white/80'
-                              : 'text-sm font-medium text-white/65 hover:text-white/95'
+                          data-anim={animStyle}
+                          data-state={lineState}
+                          className={`vesper-lyric-line block w-full text-left rounded-lg px-1.5 py-0.5 font-display text-base sm:text-lg leading-snug ${
+                            isActive ? 'font-bold text-white' : 'font-medium text-white'
                           }`}
                         >
                           <span>{line.text}</span>
@@ -523,20 +602,19 @@ export function NowPlayingView({
                   >
                     {lyrics.length > 0 ? (
                       lyrics.map((line, idx) => {
-                        const isActive = idx === activeLyricIdx;
-                        const isPast = activeLyricIdx >= 0 && idx < activeLyricIdx;
+                        const lineState = getLyricLineVisualState(idx, activeLyricIdx);
+                        const isActive = lineState === 'active';
+                        const animStyle = resolveLyricsAnimationStyle(librarySettings.lyricsAnimationStyle);
                         return (
                           <button
                             key={`${line.timeSec}-${idx}`}
                             ref={isActive ? artworkActiveLineRef : null}
                             type="button"
                             onClick={() => onSeek(line.timeSec)}
-                            className={`block w-full text-left rounded-lg px-1.5 py-0.5 font-display transition-all duration-200 ${
-                              isActive
-                                ? 'text-sm font-bold text-white leading-snug'
-                                : isPast
-                                ? 'text-xs font-medium text-white/38 hover:text-white/80'
-                                : 'text-xs font-medium text-white/65 hover:text-white/95'
+                            data-anim={animStyle}
+                            data-state={lineState}
+                            className={`vesper-lyric-line block w-full text-left rounded-lg px-1.5 py-0.5 font-display text-sm leading-snug ${
+                              isActive ? 'font-bold text-white' : 'font-medium text-white'
                             }`}
                           >
                             {line.words && isActive ? (
@@ -545,7 +623,9 @@ export function NowPlayingView({
                                   <span
                                     key={`${w.timeSec}-${wi}`}
                                     style={effectiveTimeSec >= w.timeSec ? { color: accentColor } : undefined}
-                                    className={effectiveTimeSec >= w.timeSec ? '' : 'text-white/50'}
+                                    className={`transition-colors duration-200 ${
+                                      effectiveTimeSec >= w.timeSec ? '' : 'text-white/50'
+                                    }`}
                                   >
                                     {w.text}
                                   </span>
@@ -709,7 +789,7 @@ export function NowPlayingView({
           </div>
         </div>
 
-        {/* High-Precision Seek Scrubber */}
+        {/* High-Precision Seek Scrubber (safe for dragging all the way to 0:00) */}
         <div className="space-y-1.5">
           <label htmlFor="now-playing-seek" className="sr-only">
             Track playback position
@@ -721,10 +801,34 @@ export function NowPlayingView({
             max={track.durationSec}
             step={0.1}
             value={Math.min(effectiveTimeSec, track.durationSec)}
+            onPointerDown={() => {
+              isScrubbingRef.current = true;
+            }}
+            onTouchStart={() => {
+              isScrubbingRef.current = true;
+            }}
             onChange={(e) => {
               const val = Number(e.target.value);
-              setLiveTimeSec(val);
-              onSeek(val);
+              if (isScrubbingRef.current) {
+                setScrubSec(val);
+              } else {
+                setLiveTimeSec(val);
+                onSeek(val);
+              }
+            }}
+            onPointerUp={(e) => {
+              if (isScrubbingRef.current) {
+                commitScrub(Number((e.currentTarget as HTMLInputElement).value));
+              }
+            }}
+            onPointerCancel={() => {
+              isScrubbingRef.current = false;
+              setScrubSec(null);
+            }}
+            onTouchEnd={(e) => {
+              if (isScrubbingRef.current) {
+                commitScrub(Number((e.currentTarget as HTMLInputElement).value));
+              }
             }}
             className="vesper-slider w-full"
           />
@@ -1278,20 +1382,21 @@ export function NowPlayingView({
               >
                 {lyrics.length > 0 ? (
                   lyrics.map((line, idx) => {
-                    const isActive = idx === activeLyricIdx;
-                    const isPast = activeLyricIdx >= 0 && idx < activeLyricIdx;
+                    const lineState = getLyricLineVisualState(idx, activeLyricIdx);
+                    const isActive = lineState === 'active';
+                    const animStyle = resolveLyricsAnimationStyle(librarySettings.lyricsAnimationStyle);
                     return (
                       <button
                         key={`${line.timeSec}-${idx}`}
                         ref={isActive ? sideActiveLineRef : null}
                         type="button"
                         onClick={() => onSeek(line.timeSec)}
-                        className={`block w-full text-left font-display transition-all duration-300 ease-out rounded-xl px-1 py-0.5 ${
+                        data-anim={animStyle}
+                        data-state={lineState}
+                        className={`vesper-lyric-line block w-full text-left font-display text-lg sm:text-xl leading-snug tracking-tight rounded-xl px-1.5 py-1 ${
                           isActive
-                            ? 'text-xl sm:text-2xl font-bold leading-snug tracking-tight text-slate-950 dark:text-white scale-[1.01] origin-left'
-                            : isPast
-                            ? 'text-base sm:text-lg font-semibold leading-snug text-slate-900/35 dark:text-white/32 hover:text-slate-900/75 dark:hover:text-white/75'
-                            : 'text-base sm:text-lg font-semibold leading-snug text-slate-900/60 dark:text-white/62 hover:text-slate-950 dark:hover:text-white'
+                            ? 'font-bold text-slate-950 dark:text-white'
+                            : 'font-semibold text-slate-900 dark:text-white'
                         }`}
                       >
                         {line.words && isActive ? (
@@ -1302,7 +1407,7 @@ export function NowPlayingView({
                                 <span
                                   key={`${w.timeSec}-${wi}`}
                                   style={reached ? { color: accentColor } : undefined}
-                                  className={reached ? '' : 'opacity-45'}
+                                  className={`transition-opacity duration-200 ${reached ? 'opacity-100' : 'opacity-45'}`}
                                 >
                                   {w.text}
                                 </span>
@@ -1510,6 +1615,7 @@ export function NowPlayingView({
             </button>
           </div>
         )}
+      </div>
       </div>
     </section>
   );

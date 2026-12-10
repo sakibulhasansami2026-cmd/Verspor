@@ -7,10 +7,11 @@
     --font-sans: 'DM Sans', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
     --vesper-accent: #3b82f6;
-    --vesper-glass-blur: 18px;
-    --vesper-glass-top: rgba(255, 255, 255, 0.88);
-    --vesper-glass-mid: rgba(255, 255, 255, 0.74);
-    --vesper-glass-bottom: rgba(255, 255, 255, 0.68);
+    --vesper-glass-blur: 14px;
+    --vesper-glass-top: rgba(255, 255, 255, 0.24);
+    --vesper-glass-mid: rgba(255, 255, 255, 0.18);
+    --vesper-glass-bottom: rgba(255, 255, 255, 0.22);
+    --vesper-glass-subtle-bg: rgba(255, 255, 255, 0.20);
     --vesper-glass-outline-alpha: 0.14;
     --vesper-anim-factor: 1;
     --vesper-ui-scale: 100%;
@@ -22,9 +23,10 @@
   }
 
   .dark {
-    --vesper-glass-top: rgba(34, 36, 44, 0.72);
-    --vesper-glass-mid: rgba(20, 21, 27, 0.68);
-    --vesper-glass-bottom: rgba(12, 13, 18, 0.76);
+    --vesper-glass-top: rgba(15, 18, 25, 0.08);
+    --vesper-glass-mid: rgba(15, 18, 25, 0.07);
+    --vesper-glass-bottom: rgba(15, 18, 25, 0.08);
+    --vesper-glass-subtle-bg: rgba(15, 18, 25, 0.09);
   }
 
   html {
@@ -51,13 +53,14 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Effective frosted liquid glass surfaces (isolated static ::before layer avoids Chromium partial-damage blur seams) */
+/* Ultra-clear frosted crystal liquid glass surfaces (isolated static ::before avoids Chromium blur seams) */
 .vesper-glass {
   isolation: isolate;
-  border: 1px solid rgba(15, 23, 42, var(--vesper-glass-outline-alpha, 0.08));
+  border: 1px solid rgba(15, 23, 42, var(--vesper-glass-outline-alpha, 0.09));
   box-shadow:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.85),
-    0 18px 42px -18px rgba(15, 23, 42, 0.14);
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.92),
+    inset 0 -1px 0 0 rgba(255, 255, 255, 0.35),
+    0 18px 42px -20px rgba(15, 23, 42, 0.12);
 }
 
 .vesper-glass:not(.fixed) {
@@ -75,18 +78,37 @@
   background: linear-gradient(
     145deg,
     var(--vesper-glass-top) 0%,
-    var(--vesper-glass-mid) 55%,
+    var(--vesper-glass-mid) 52%,
     var(--vesper-glass-bottom) 100%
   );
-  backdrop-filter: blur(var(--vesper-glass-blur, 18px)) saturate(145%);
-  -webkit-backdrop-filter: blur(var(--vesper-glass-blur, 18px)) saturate(145%);
+  backdrop-filter: blur(var(--vesper-glass-blur, 14px)) saturate(135%);
+  -webkit-backdrop-filter: blur(var(--vesper-glass-blur, 14px)) saturate(135%);
 }
 
 .dark .vesper-glass {
-  border: 1px solid rgba(255, 255, 255, var(--vesper-glass-outline-alpha, 0.14));
+  border: 1px solid rgba(255, 255, 255, var(--vesper-glass-outline-alpha, 0.16));
   box-shadow:
-    inset 0 1px 0 0 rgba(255, 255, 255, calc(var(--vesper-glass-outline-alpha, 0.14) * 1.15)),
-    0 24px 54px -18px rgba(0, 0, 0, 0.72);
+    inset 0 1px 0 0 rgba(255, 255, 255, calc(var(--vesper-glass-outline-alpha, 0.16) * 1.15)),
+    inset 0 -1px 0 0 rgba(255, 255, 255, 0.035),
+    0 18px 44px -22px rgba(0, 0, 0, 0.52);
+}
+
+.dark .vesper-glass::before {
+  background:
+    linear-gradient(
+      145deg,
+      rgba(255, 255, 255, 0.028) 0%,
+      rgba(255, 255, 255, 0.002) 52%,
+      rgba(255, 255, 255, 0.014) 100%
+    ),
+    linear-gradient(
+      145deg,
+      var(--vesper-glass-top) 0%,
+      var(--vesper-glass-mid) 52%,
+      var(--vesper-glass-bottom) 100%
+    );
+  backdrop-filter: blur(var(--vesper-glass-blur, 14px)) saturate(130%);
+  -webkit-backdrop-filter: blur(var(--vesper-glass-blur, 14px)) saturate(130%);
 }
 
 /* Material You Solid Tonal App Style Override */
@@ -107,31 +129,40 @@
 }
 
 .vesper-glass-subtle {
-  background: rgba(255, 255, 255, 0.74);
-  border: 1px solid rgba(15, 23, 42, var(--vesper-glass-outline-alpha, 0.08));
+  background: var(--vesper-glass-subtle-bg, rgba(255, 255, 255, 0.24));
+  backdrop-filter: blur(calc(var(--vesper-glass-blur, 14px) * 0.85)) saturate(135%);
+  -webkit-backdrop-filter: blur(calc(var(--vesper-glass-blur, 14px) * 0.85)) saturate(135%);
+  border: 1px solid rgba(15, 23, 42, var(--vesper-glass-outline-alpha, 0.09));
 }
 
 .dark .vesper-glass-subtle {
-  background: rgba(24, 25, 32, 0.84);
-  border: 1px solid rgba(255, 255, 255, var(--vesper-glass-outline-alpha, 0.09));
+  background: var(--vesper-glass-subtle-bg, rgba(15, 18, 25, 0.09));
+  backdrop-filter: blur(calc(var(--vesper-glass-blur, 14px) * 0.85)) saturate(130%);
+  -webkit-backdrop-filter: blur(calc(var(--vesper-glass-blur, 14px) * 0.85)) saturate(130%);
+  border: 1px solid rgba(255, 255, 255, var(--vesper-glass-outline-alpha, 0.14));
 }
 
 [data-app-style="material"] .vesper-glass-subtle {
   background: var(--mat-card-alt);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border-color: rgba(15, 23, 42, 0.07);
 }
 
 .dark[data-app-style="material"] .vesper-glass-subtle {
   background: var(--mat-card-alt);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border-color: rgba(255, 255, 255, 0.05);
 }
 
-[data-no-blur="true"] .vesper-glass::before {
+[data-no-blur="true"] .vesper-glass::before,
+[data-no-blur="true"] .vesper-glass-subtle {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
 
-/* Smooth top & bottom lyrics viewport fade like Spotify */
+/* Smooth top & bottom lyrics viewport fade */
 .spotify-lyrics-mask {
   mask-image: linear-gradient(
     to bottom,
@@ -147,6 +178,123 @@
     black 92%,
     transparent 100%
   );
+}
+
+/* Smooth Lyrics In-Out Motion Presets (compositor-accelerated) */
+.vesper-lyric-line {
+  transform-origin: left center;
+  will-change: transform, opacity, filter;
+  transition-property: transform, opacity, filter, color;
+  transition-duration: calc(480ms * var(--vesper-anim-factor, 1));
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.vesper-lyric-line[data-anim="apple-flow"][data-state="active"] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  filter: blur(0px);
+}
+.vesper-lyric-line[data-anim="apple-flow"][data-state="near-past"] {
+  opacity: 0.44;
+  transform: translate3d(0, -3px, 0) scale(0.94);
+  filter: blur(0.45px);
+}
+.vesper-lyric-line[data-anim="apple-flow"][data-state="near-upcoming"] {
+  opacity: 0.62;
+  transform: translate3d(0, 3px, 0) scale(0.95);
+  filter: blur(0.3px);
+}
+.vesper-lyric-line[data-anim="apple-flow"][data-state="past"] {
+  opacity: 0.28;
+  transform: translate3d(0, -5px, 0) scale(0.92);
+  filter: blur(0.9px);
+}
+.vesper-lyric-line[data-anim="apple-flow"][data-state="upcoming"] {
+  opacity: 0.42;
+  transform: translate3d(0, 5px, 0) scale(0.92);
+  filter: blur(0.75px);
+}
+
+.vesper-lyric-line[data-anim="smooth-fade"] {
+  transition-duration: calc(540ms * var(--vesper-anim-factor, 1));
+  transition-timing-function: cubic-bezier(0.25, 0.8, 0.25, 1);
+}
+.vesper-lyric-line[data-anim="smooth-fade"][data-state="active"] {
+  opacity: 1;
+  transform: none;
+  filter: none;
+}
+.vesper-lyric-line[data-anim="smooth-fade"][data-state="near-past"],
+.vesper-lyric-line[data-anim="smooth-fade"][data-state="past"] {
+  opacity: 0.34;
+}
+.vesper-lyric-line[data-anim="smooth-fade"][data-state="near-upcoming"],
+.vesper-lyric-line[data-anim="smooth-fade"][data-state="upcoming"] {
+  opacity: 0.56;
+}
+
+.vesper-lyric-line[data-anim="gentle-lift"] {
+  transition-duration: calc(500ms * var(--vesper-anim-factor, 1));
+  transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+}
+.vesper-lyric-line[data-anim="gentle-lift"][data-state="active"] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+.vesper-lyric-line[data-anim="gentle-lift"][data-state="near-past"] {
+  opacity: 0.42;
+  transform: translate3d(0, -4px, 0);
+}
+.vesper-lyric-line[data-anim="gentle-lift"][data-state="past"] {
+  opacity: 0.28;
+  transform: translate3d(0, -7px, 0);
+}
+.vesper-lyric-line[data-anim="gentle-lift"][data-state="near-upcoming"] {
+  opacity: 0.62;
+  transform: translate3d(0, 5px, 0);
+}
+.vesper-lyric-line[data-anim="gentle-lift"][data-state="upcoming"] {
+  opacity: 0.46;
+  transform: translate3d(0, 8px, 0);
+}
+
+.vesper-lyric-line[data-anim="focus-scale"] {
+  transition-duration: calc(460ms * var(--vesper-anim-factor, 1));
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+.vesper-lyric-line[data-anim="focus-scale"][data-state="active"] {
+  opacity: 1;
+  transform: scale(1.03);
+}
+.vesper-lyric-line[data-anim="focus-scale"][data-state="near-past"],
+.vesper-lyric-line[data-anim="focus-scale"][data-state="past"] {
+  opacity: 0.34;
+  transform: scale(0.93);
+}
+.vesper-lyric-line[data-anim="focus-scale"][data-state="near-upcoming"],
+.vesper-lyric-line[data-anim="focus-scale"][data-state="upcoming"] {
+  opacity: 0.56;
+  transform: scale(0.95);
+}
+
+.vesper-lyric-line[data-anim="instant"] {
+  transition-duration: 0ms;
+}
+.vesper-lyric-line[data-anim="instant"][data-state="active"] {
+  opacity: 1;
+}
+.vesper-lyric-line[data-anim="instant"][data-state="near-past"],
+.vesper-lyric-line[data-anim="instant"][data-state="past"] {
+  opacity: 0.38;
+}
+.vesper-lyric-line[data-anim="instant"][data-state="near-upcoming"],
+.vesper-lyric-line[data-anim="instant"][data-state="upcoming"] {
+  opacity: 0.62;
+}
+
+.vesper-lyric-line:hover {
+  opacity: 0.92 !important;
+  filter: blur(0px) !important;
 }
 
 .no-scrollbar::-webkit-scrollbar {

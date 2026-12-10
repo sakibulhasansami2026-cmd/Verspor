@@ -6,7 +6,9 @@ import {
   buildGenreGroups,
   buildNestedFolderTree,
   clampDacVolumeDb,
+  clampSeekSec,
   computeAutoPreampDb,
+  computeGlassSurfaceTokens,
   computeListeningStats,
   computeMsebFilters,
   dbToLinearGain,
@@ -20,16 +22,20 @@ import {
   getCompleteTrackMetadataRows,
   getContrastTextColor,
   getFolderNodeAtPath,
+  getLyricLineVisualState,
   getNextSequentialFolderTracks,
   getSmartPlaylistTracks,
+  LYRICS_ANIMATION_OPTIONS,
   parseCueSheet,
   parseLrc,
   parseM3uPaths,
   resolveEffectiveDsp,
   resolveEffectiveThemeMode,
+  resolveLyricsAnimationStyle,
   resolveNextPlaybackAction,
   searchTracks,
   shouldConfirmLoudVolume,
+  shouldUseHardwareVolume,
   stepDacVolume100,
   volumeStepToDb,
 } from './libraryEngine';
@@ -357,5 +363,85 @@ test('resolveEffectiveThemeMode and computeListeningStats return accurate output
   assert.ok(stats.topTrack);
   assert.ok(stats.topArtist);
 });
+
+test('clampSeekSec allows seeking cleanly to 0:00 and bounds invalid/overshoot positions', () => {
+  assert.equal(clampSeekSec(0, 240), 0);
+  assert.equal(clampSeekSec(-5, 240), 0);
+  assert.equal(clampSeekSec(Number.NaN, 240), 0);
+  assert.equal(clampSeekSec(125.5, 240), 125.5);
+  assert.equal(clampSeekSec(240, 240), 239.95);
+  assert.equal(clampSeekSec(10, null), 10);
+});
+
+test('shouldUseHardwareVolume routes USB DACs and native Android volume through hardware controls', () => {
+  const hwDac = SEED_DAC_DEVICES[0]; // hasHardwareVolume: true
+  const fixedDongle = { ...SEED_DAC_DEVICES[0], hasHardwareVolume: false, usbExclusiveMode: false };
+  const usbDongle = { ...SEED_DAC_DEVICES[0], hasHardwareVolume: false, usbExclusiveMode: true };
+
+  assert.equal(shouldUseHardwareVolume(hwDac, false), true);
+  assert.equal(shouldUseHardwareVolume(usbDongle, false), false);
+  assert.equal(shouldUseHardwareVolume(usbDongle, true), true);
+  assert.equal(shouldUseHardwareVolume(fixedDongle, true), true);
+  assert.equal(shouldUseHardwareVolume(fixedDongle, false), false);
+});
+
+test('computeGlassSurfaceTokens scales transparency monotonically from frosted 0% to pure clear 100%', () => {
+  const frostedAmoled = computeGlassSurfaceTokens({
+    clarityPct: 0,
+    mode: 'amoled',
+    alwaysUseBlur: true,
+    glassOutlines: true,
+  });
+  const balancedAmoled = computeGlassSurfaceTokens({
+    clarityPct: 50,
+    mode: 'amoled',
+    alwaysUseBlur: true,
+    glassOutlines: true,
+  });
+  const clearAmoled = computeGlassSurfaceTokens({
+    clarityPct: 100,
+    mode: 'amoled',
+    alwaysUseBlur: true,
+    glassOutlines: true,
+  });
+
+  assert.ok(frostedAmoled.surfaceAlpha > balancedAmoled.surfaceAlpha);
+  assert.ok(balancedAmoled.surfaceAlpha > clearAmoled.surfaceAlpha);
+  assert.equal(clearAmoled.surfaceAlpha, 0);
+  assert.ok(clearAmoled.blurPx >= 14 && clearAmoled.outlineAlpha >= 0.16);
+
+  const clearLight = computeGlassSurfaceTokens({
+    clarityPct: 100,
+    mode: 'light',
+    alwaysUseBlur: true,
+    glassOutlines: true,
+  });
+  const frostedLight = computeGlassSurfaceTokens({
+    clarityPct: 0,
+    mode: 'light',
+    alwaysUseBlur: true,
+    glassOutlines: false,
+  });
+  assert.ok(frostedLight.surfaceAlpha > clearLight.surfaceAlpha);
+  assert.equal(frostedLight.outlineAlpha, 0);
+});
+
+test('lyrics animation options include all 5 presets and compute line states cleanly', () => {
+  assert.deepEqual(
+    LYRICS_ANIMATION_OPTIONS.map((o) => o.id),
+    ['apple-flow', 'smooth-fade', 'gentle-lift', 'focus-scale', 'instant']
+  );
+  assert.equal(resolveLyricsAnimationStyle('gentle-lift'), 'gentle-lift');
+  assert.equal(resolveLyricsAnimationStyle('unknown-mode'), 'apple-flow');
+
+  assert.equal(getLyricLineVisualState(2, 2), 'active');
+  assert.equal(getLyricLineVisualState(1, 2), 'near-past');
+  assert.equal(getLyricLineVisualState(3, 2), 'near-upcoming');
+  assert.equal(getLyricLineVisualState(0, 2), 'past');
+  assert.equal(getLyricLineVisualState(5, 2), 'upcoming');
+  assert.equal(getLyricLineVisualState(0, -1), 'upcoming');
+});
+
+
 
 

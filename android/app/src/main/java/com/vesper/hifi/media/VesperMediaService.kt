@@ -11,12 +11,19 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.media.MediaPlayer
+import android.media.PlaybackParams
+import android.media.audiofx.Equalizer
 import android.net.Uri
 import android.os.Binder
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.MediaStore
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
@@ -27,16 +34,28 @@ import androidx.core.app.NotificationCompat
 import androidx.media.app.NotificationCompat.MediaStyle
 import com.vesper.hifi.MainActivity
 import com.vesper.hifi.R
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executors
+import kotlin.random.Random
 
 /**
- * Android Foreground Media Playback Service:
- * - Renders the native Notification Panel MediaStyle player (artwork, title, artist, seekbar, transport)
- * - Powers the Android Lock Screen media popup/widget via MediaSessionCompat
- * - Keeps lossless playback alive when the screen turns off or app is backgrounded
+ * Standalone Android Foreground Media Playback Service:
+ * - Owns native MediaPlayer + queue + 10-band AudioEffect Equalizer + MediaSessionCompat
+ * - Continues playing seamlessly on Back button, Screen Off, and App Removal from Recents (stopWithTask="false")
+ * - Drives Notification Panel MediaStyle card + Lock Screen popup/controls 2-way with WebView
  */
 class VesperMediaService : Service() {
+
+  data class NativeTrack(
+    val id: String,
+    val uri: String,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val artUrl: String,
+    val durationSec: Double
+  )
 
   inner class LocalBinder : Binder() {
     fun getService(): VesperMediaService = this@VesperMediaService
@@ -47,44 +66,84 @@ class VesperMediaService : Service() {
   private val mainHandler = Handler(Looper.getMainLooper())
   private lateinit var mediaSession: MediaSessionCompat
   private lateinit var notificationManager: NotificationManager
+  private lateinit var audioManager: AudioManager
+  private var wakeLock: PowerManager.WakeLock? = null
+  private var audioFocusRequest: AudioFocusRequest? = null
+
+  private var mediaPlayer: MediaPlayer? = null
+  private var equalizer: Equalizer? = null
+  private var nativePlaybackActive = false
+  private var isPrepared = false
+
+  private val queue: MutableList<NativeTrack> = mutableListOf()
+  private var currentIndex: Int = -1
+  private var repeatMode: String = "folder"
+  private var shuffleEnabled: Boolean = false
+  private var playbackSpeed: Float = 1.0f
+  private var pureMode: Boolean = true
+  private var bandGainsDb: DoubleArray = DoubleArray(10) { 0.0 }
+  private var pendingSeekMs: Int = 0
+  private var desiredPlaying: Boolean = false
 
   var onMediaAction: ((action: String, seekSec: Double?) -> Unit)? = null
+  var onNativeStateChanged: ((snapshotJson: String) -> Unit)? = null
 
   private var lastTrackId: String? = null
   private var lastArtUrl: String? = null
   private var cachedBitmap: Bitmap? = null
   private var isForegroundStarted = false
 
+  private val positionSyncRunnable = object : Runnable {
+    override fun run() {
+      if (nativePlaybackActive && desiredPlaying && isPrepared) {
+        publishCurrentNativeState(notifyUi = true)
+      }
+      if (nativePlaybackActive && desiredPlaying) {
+        mainHandler.postDelayed(this, 500L)
+      }
+    }
+  }
+
   override fun onCreate() {
     super.onCreate()
     notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+    wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "VesperHiFi::PlaybackWakeLock").apply {
+      setReferenceCounted(false)
+    }
     ensureChannel()
 
     mediaSession = MediaSessionCompat(this, "VesperHiFiSession").apply {
       setCallback(object : MediaSessionCompat.Callback() {
         override fun onPlay() {
-          onMediaAction?.invoke("play", null)
+          if (nativePlaybackActive) resumeNative() else onMediaAction?.invoke("play", null)
         }
 
         override fun onPause() {
-          onMediaAction?.invoke("pause", null)
+          if (nativePlaybackActive) pauseNative() else onMediaAction?.invoke("pause", null)
         }
 
         override fun onSkipToNext() {
-          onMediaAction?.invoke("next", null)
+          if (nativePlaybackActive) skipNextNative(fromUser = true) else onMediaAction?.invoke("next", null)
         }
 
         override fun onSkipToPrevious() {
-          onMediaAction?.invoke("prev", null)
+          if (nativePlaybackActive) skipPrevNative() else onMediaAction?.invoke("prev", null)
         }
 
         override fun onSeekTo(pos: Long) {
-          onMediaAction?.invoke("seekto", pos / 1000.0)
+          if (nativePlaybackActive) seekNativeMs(pos.toInt()) else onMediaAction?.invoke("seekto", pos / 1000.0)
         }
 
         override fun onStop() {
-          onMediaAction?.invoke("pause", null)
-          stopForegroundCompat()
+          if (nativePlaybackActive) {
+            pauseNative()
+            stopForegroundCompat()
+          } else {
+            onMediaAction?.invoke("pause", null)
+            stopForegroundCompat()
+          }
         }
       })
       isActive = true
@@ -95,31 +154,490 @@ class VesperMediaService : Service() {
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     when (intent?.action) {
-      ACTION_PREV -> onMediaAction?.invoke("prev", null)
-      ACTION_PLAY_PAUSE -> onMediaAction?.invoke("toggle", null)
-      ACTION_NEXT -> onMediaAction?.invoke("next", null)
+      ACTION_PREV -> {
+        if (nativePlaybackActive) skipPrevNative() else onMediaAction?.invoke("prev", null)
+      }
+      ACTION_PLAY_PAUSE -> {
+        if (nativePlaybackActive) toggleNative() else onMediaAction?.invoke("toggle", null)
+      }
+      ACTION_NEXT -> {
+        if (nativePlaybackActive) skipNextNative(fromUser = true) else onMediaAction?.invoke("next", null)
+      }
       ACTION_STOP -> {
-        onMediaAction?.invoke("pause", null)
+        if (nativePlaybackActive) pauseNative() else onMediaAction?.invoke("pause", null)
         stopForegroundCompat()
       }
     }
     return START_STICKY
   }
 
+  override fun onTaskRemoved(rootIntent: Intent?) {
+    // Keep foreground music service alive when user removes app from Recents!
+    if (desiredPlaying && nativePlaybackActive) {
+      val track = currentTrack()
+      if (track != null) {
+        publishMetadataAndNotification(
+          track.title,
+          track.artist,
+          track.album,
+          currentDurationMs(track),
+          true,
+          cachedBitmap
+        )
+      }
+    }
+    super.onTaskRemoved(rootIntent)
+  }
+
   override fun onDestroy() {
+    mainHandler.removeCallbacks(positionSyncRunnable)
+    releasePlayerAndEq()
+    releaseWakeLock()
     artExecutor.shutdownNow()
     mediaSession.isActive = false
     mediaSession.release()
     super.onDestroy()
   }
 
+  fun startNativeQueue(
+    queueJson: String,
+    startIndex: Int,
+    startSec: Double,
+    speed: Float,
+    isPureMode: Boolean,
+    bandGainsJson: String,
+    mode: String,
+    shuffle: Boolean
+  ): Boolean {
+    val parsedQueue = mutableListOf<NativeTrack>()
+    try {
+      val arr = JSONArray(queueJson)
+      for (i in 0 until arr.length()) {
+        val o = arr.optJSONObject(i) ?: continue
+        val uri = o.optString("uri", "")
+        if (uri.isEmpty()) continue
+        parsedQueue.add(
+          NativeTrack(
+            id = o.optString("id", "trk-$i"),
+            uri = uri,
+            title = o.optString("title", "Unknown Track"),
+            artist = o.optString("artist", "Unknown Artist"),
+            album = o.optString("album", ""),
+            artUrl = o.optString("artUrl", ""),
+            durationSec = o.optDouble("durationSec", 180.0).coerceAtLeast(1.0)
+          )
+        )
+      }
+    } catch (_: Exception) {
+      return false
+    }
+
+    if (parsedQueue.isEmpty()) return false
+
+    queue.clear()
+    queue.addAll(parsedQueue)
+    currentIndex = startIndex.coerceIn(0, queue.size - 1)
+    repeatMode = mode.ifBlank { "folder" }
+    shuffleEnabled = shuffle
+    playbackSpeed = speed.coerceIn(0.5f, 2.0f)
+    pureMode = isPureMode
+    parseBandGains(bandGainsJson)
+
+    nativePlaybackActive = true
+    pendingSeekMs = (startSec * 1000.0).toInt().coerceAtLeast(0)
+    desiredPlaying = true
+    return prepareAndStartCurrentTrack()
+  }
+
+  fun controlNativePlayback(action: String, value: Double, extraJson: String): Boolean {
+    when (action) {
+      "play" -> {
+        if (!nativePlaybackActive && queue.isNotEmpty()) {
+          desiredPlaying = true
+          return prepareAndStartCurrentTrack()
+        }
+        resumeNative()
+        return true
+      }
+      "pause" -> {
+        pauseNative()
+        return true
+      }
+      "toggle" -> {
+        toggleNative()
+        return true
+      }
+      "seek" -> {
+        seekNativeMs((value * 1000.0).toInt())
+        return true
+      }
+      "next" -> {
+        skipNextNative(fromUser = true)
+        return true
+      }
+      "prev" -> {
+        skipPrevNative()
+        return true
+      }
+      "speed" -> {
+        playbackSpeed = value.toFloat().coerceIn(0.5f, 2.0f)
+        applyPlaybackParams()
+        publishCurrentNativeState(notifyUi = false)
+        return true
+      }
+      "dsp" -> {
+        try {
+          val obj = JSONObject(extraJson)
+          pureMode = obj.optBoolean("pureMode", true)
+          playbackSpeed = obj.optDouble("speed", playbackSpeed.toDouble()).toFloat().coerceIn(0.5f, 2.0f)
+          if (obj.has("bandGains")) {
+            parseBandGains(obj.getJSONArray("bandGains").toString())
+          }
+          if (obj.has("repeatMode")) {
+            repeatMode = obj.optString("repeatMode", repeatMode)
+          }
+          if (obj.has("shuffle")) {
+            shuffleEnabled = obj.optBoolean("shuffle", shuffleEnabled)
+          }
+        } catch (_: Exception) {
+        }
+        applyPlaybackParams()
+        applyNativeEqualizer()
+        publishCurrentNativeState(notifyUi = false)
+        return true
+      }
+      "stop" -> {
+        desiredPlaying = false
+        nativePlaybackActive = false
+        releasePlayerAndEq()
+        releaseWakeLock()
+        stopForegroundCompat()
+        return true
+      }
+    }
+    return false
+  }
+
+  fun getPlaybackSnapshotJson(): String {
+    val track = currentTrack()
+    val posSec = if (nativePlaybackActive && isPrepared) {
+      try {
+        (mediaPlayer?.currentPosition ?: pendingSeekMs).coerceAtLeast(0) / 1000.0
+      } catch (_: Exception) {
+        pendingSeekMs / 1000.0
+      }
+    } else {
+      pendingSeekMs / 1000.0
+    }
+    val durSec = if (track != null) currentDurationMs(track) / 1000.0 else 0.0
+    return JSONObject()
+      .put("nativeActive", nativePlaybackActive)
+      .put("trackId", track?.id ?: JSONObject.NULL)
+      .put("positionSec", posSec)
+      .put("durationSec", durSec)
+      .put("isPlaying", desiredPlaying && nativePlaybackActive)
+      .toString()
+  }
+
+  private fun currentTrack(): NativeTrack? = queue.getOrNull(currentIndex)
+
+  private fun currentDurationMs(track: NativeTrack): Long {
+    val mpDur = if (isPrepared) {
+      try {
+        mediaPlayer?.duration ?: 0
+      } catch (_: Exception) {
+        0
+      }
+    } else {
+      0
+    }
+    return if (mpDur > 500) mpDur.toLong() else (track.durationSec * 1000.0).toLong().coerceAtLeast(1000L)
+  }
+
+  private fun resolvePlaybackUri(rawUri: String): Uri {
+    if (rawUri.contains("/vesper-media/")) {
+      val msId = rawUri.substringAfterLast("/vesper-media/").toLongOrNull()
+      if (msId != null) {
+        return ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, msId)
+      }
+    }
+    return Uri.parse(rawUri)
+  }
+
+  private fun prepareAndStartCurrentTrack(): Boolean {
+    val track = currentTrack() ?: return false
+    isPrepared = false
+    releasePlayerAndEq()
+    requestAudioFocus()
+    acquireWakeLock()
+
+    val mp = MediaPlayer()
+    mediaPlayer = mp
+    mp.setAudioAttributes(
+      AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_MEDIA)
+        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+        .build()
+    )
+
+    try {
+      val resolvedUri = resolvePlaybackUri(track.uri)
+      mp.setDataSource(applicationContext, resolvedUri)
+      mp.setOnPreparedListener { preparedMp ->
+        isPrepared = true
+        if (pendingSeekMs > 0) {
+          val maxMs = (preparedMp.duration - 250).coerceAtLeast(0)
+          preparedMp.seekTo(pendingSeekMs.coerceIn(0, maxMs))
+        }
+        pendingSeekMs = 0
+        applyPlaybackParams()
+        setupEqualizer(preparedMp.audioSessionId)
+        if (desiredPlaying) {
+          preparedMp.start()
+          startPositionLoop()
+        }
+        publishCurrentNativeState(notifyUi = true)
+      }
+      mp.setOnCompletionListener {
+        handleNativeTrackCompletion()
+      }
+      mp.setOnErrorListener { _, _, _ ->
+        isPrepared = false
+        desiredPlaying = false
+        releaseWakeLock()
+        publishCurrentNativeState(notifyUi = true)
+        true
+      }
+      mp.prepareAsync()
+      publishTrackMetadataQuick(track)
+      return true
+    } catch (_: Exception) {
+      releasePlayerAndEq()
+      releaseWakeLock()
+      return false
+    }
+  }
+
+  private fun toggleNative() {
+    if (desiredPlaying) pauseNative() else resumeNative()
+  }
+
+  private fun resumeNative() {
+    val track = currentTrack() ?: return
+    desiredPlaying = true
+    requestAudioFocus()
+    acquireWakeLock()
+    val mp = mediaPlayer
+    if (mp != null && isPrepared) {
+      try {
+        if (!mp.isPlaying) {
+          applyPlaybackParams()
+          mp.start()
+        }
+        startPositionLoop()
+        publishCurrentNativeState(notifyUi = true)
+      } catch (_: Exception) {
+        prepareAndStartCurrentTrack()
+      }
+    } else if (mp == null) {
+      prepareAndStartCurrentTrack()
+    } else {
+      publishTrackMetadataQuick(track)
+    }
+  }
+
+  private fun pauseNative() {
+    desiredPlaying = false
+    mainHandler.removeCallbacks(positionSyncRunnable)
+    val mp = mediaPlayer
+    if (mp != null && isPrepared) {
+      try {
+        if (mp.isPlaying) mp.pause()
+      } catch (_: Exception) {
+      }
+    }
+    releaseWakeLock()
+    publishCurrentNativeState(notifyUi = true)
+  }
+
+  private fun seekNativeMs(targetMs: Int) {
+    val track = currentTrack() ?: return
+    val durMs = currentDurationMs(track).toInt().coerceAtLeast(1000)
+    val clamped = targetMs.coerceIn(0, (durMs - 150).coerceAtLeast(0))
+    pendingSeekMs = clamped
+    val mp = mediaPlayer
+    if (mp != null && isPrepared) {
+      try {
+        mp.seekTo(clamped)
+        // Guarantee seeking to 0:00 never stalls or pauses an active playback session
+        if (desiredPlaying && !mp.isPlaying) {
+          mp.start()
+        }
+      } catch (_: Exception) {
+      }
+    }
+    publishCurrentNativeState(notifyUi = true)
+  }
+
+  private fun skipNextNative(fromUser: Boolean) {
+    if (queue.isEmpty()) return
+    if (!fromUser && repeatMode == "one") {
+      seekNativeMs(0)
+      if (!desiredPlaying) resumeNative()
+      return
+    }
+    if (!fromUser && repeatMode == "once") {
+      pauseNative()
+      seekNativeMs(0)
+      return
+    }
+    if (shuffleEnabled && queue.size > 1) {
+      var nextIdx = Random.nextInt(queue.size)
+      if (nextIdx == currentIndex) nextIdx = (currentIndex + 1) % queue.size
+      currentIndex = nextIdx
+    } else if (currentIndex + 1 < queue.size) {
+      currentIndex += 1
+    } else if (repeatMode == "all" || repeatMode == "folder" || fromUser) {
+      currentIndex = 0
+    } else {
+      pauseNative()
+      seekNativeMs(0)
+      return
+    }
+    pendingSeekMs = 0
+    desiredPlaying = true
+    prepareAndStartCurrentTrack()
+  }
+
+  private fun skipPrevNative() {
+    if (queue.isEmpty()) return
+    val posMs = if (isPrepared) {
+      try {
+        mediaPlayer?.currentPosition ?: 0
+      } catch (_: Exception) {
+        0
+      }
+    } else {
+      0
+    }
+    if (posMs > 4000) {
+      seekNativeMs(0)
+      return
+    }
+    currentIndex = if (currentIndex > 0) currentIndex - 1 else queue.size - 1
+    pendingSeekMs = 0
+    desiredPlaying = true
+    prepareAndStartCurrentTrack()
+  }
+
+  private fun handleNativeTrackCompletion() {
+    skipNextNative(fromUser = false)
+  }
+
+  private fun applyPlaybackParams() {
+    val mp = mediaPlayer ?: return
+    if (!isPrepared) return
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+      try {
+        val currentParams = mp.playbackParams ?: PlaybackParams()
+        currentParams.speed = playbackSpeed
+        mp.playbackParams = currentParams
+      } catch (_: Exception) {
+      }
+    }
+  }
+
+  private fun setupEqualizer(audioSessionId: Int) {
+    try {
+      equalizer?.release()
+      equalizer = Equalizer(0, audioSessionId)
+      applyNativeEqualizer()
+    } catch (_: Exception) {
+      equalizer = null
+    }
+  }
+
+  private fun applyNativeEqualizer() {
+    val eq = equalizer ?: return
+    try {
+      eq.enabled = !pureMode
+      if (pureMode) return
+      val numBands = eq.numberOfBands.toInt()
+      val range = eq.bandLevelRange
+      val minLevel = range[0].toInt()
+      val maxLevel = range[1].toInt()
+      for (b in 0 until numBands) {
+        val mappedIdx = ((b.toDouble() / numBands.coerceAtLeast(1)) * bandGainsDb.size).toInt()
+          .coerceIn(0, bandGainsDb.size - 1)
+        val millibels = (bandGainsDb[mappedIdx] * 100.0).toInt().coerceIn(minLevel, maxLevel)
+        eq.setBandLevel(b.toShort(), millibels.toShort())
+      }
+    } catch (_: Exception) {
+    }
+  }
+
+  private fun parseBandGains(jsonStr: String) {
+    try {
+      val arr = JSONArray(jsonStr)
+      for (i in 0 until minOf(arr.length(), bandGainsDb.size)) {
+        bandGainsDb[i] = arr.optDouble(i, 0.0)
+      }
+    } catch (_: Exception) {
+    }
+  }
+
+  private fun startPositionLoop() {
+    mainHandler.removeCallbacks(positionSyncRunnable)
+    mainHandler.postDelayed(positionSyncRunnable, 500L)
+  }
+
+  private fun publishTrackMetadataQuick(track: NativeTrack) {
+    updateTrackArtAndNotify(
+      trackId = track.id,
+      title = track.title,
+      artist = track.artist,
+      album = track.album,
+      artUrl = track.artUrl,
+      durationMs = (track.durationSec * 1000.0).toLong().coerceAtLeast(1000L),
+      positionMs = pendingSeekMs.toLong(),
+      isPlaying = desiredPlaying
+    )
+  }
+
+  private fun publishCurrentNativeState(notifyUi: Boolean) {
+    val track = currentTrack() ?: return
+    val posMs = if (isPrepared) {
+      try {
+        (mediaPlayer?.currentPosition ?: pendingSeekMs).toLong().coerceAtLeast(0L)
+      } catch (_: Exception) {
+        pendingSeekMs.toLong()
+      }
+    } else {
+      pendingSeekMs.toLong()
+    }
+    val durMs = currentDurationMs(track)
+    updateTrackArtAndNotify(
+      trackId = track.id,
+      title = track.title,
+      artist = track.artist,
+      album = track.album,
+      artUrl = track.artUrl,
+      durationMs = durMs,
+      positionMs = posMs,
+      isPlaying = desiredPlaying
+    )
+    if (notifyUi) {
+      onNativeStateChanged?.invoke(getPlaybackSnapshotJson())
+    }
+  }
+
   fun updateFromWebPayload(payload: JSONObject) {
+    if (nativePlaybackActive) return
     val trackId = payload.optString("id", "")
     if (trackId.isEmpty() || payload.isNull("id")) {
       stopForegroundCompat()
       return
     }
-
     val title = payload.optString("title", "Vesper Hi-Fi")
     val artist = payload.optString("artist", "Lossless Audio")
     val album = payload.optString("album", "")
@@ -127,7 +645,19 @@ class VesperMediaService : Service() {
     val durationMs = (payload.optDouble("durationSec", 0.0) * 1000.0).toLong().coerceAtLeast(1000L)
     val positionMs = (payload.optDouble("positionSec", 0.0) * 1000.0).toLong().coerceAtLeast(0L)
     val isPlaying = payload.optBoolean("isPlaying", false)
+    updateTrackArtAndNotify(trackId, title, artist, album, artUrl, durationMs, positionMs, isPlaying)
+  }
 
+  private fun updateTrackArtAndNotify(
+    trackId: String,
+    title: String,
+    artist: String,
+    album: String,
+    artUrl: String,
+    durationMs: Long,
+    positionMs: Long,
+    isPlaying: Boolean
+  ) {
     val actions = PlaybackStateCompat.ACTION_PLAY or
       PlaybackStateCompat.ACTION_PAUSE or
       PlaybackStateCompat.ACTION_PLAY_PAUSE or
@@ -141,7 +671,7 @@ class VesperMediaService : Service() {
       .setState(
         if (isPlaying) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED,
         positionMs,
-        if (isPlaying) 1.0f else 0.0f
+        if (isPlaying) playbackSpeed else 0.0f
       )
       .build()
     mediaSession.setPlaybackState(playbackState)
@@ -285,6 +815,54 @@ class VesperMediaService : Service() {
     } catch (_: Exception) {
       null
     }
+  }
+
+  private fun requestAudioFocus() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      if (audioFocusRequest == null) {
+        audioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+          .setAudioAttributes(
+            AudioAttributes.Builder()
+              .setUsage(AudioAttributes.USAGE_MEDIA)
+              .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+              .build()
+          )
+          .build()
+      }
+      audioFocusRequest?.let { audioManager.requestAudioFocus(it) }
+    }
+  }
+
+  private fun acquireWakeLock() {
+    try {
+      if (wakeLock?.isHeld == false) {
+        wakeLock?.acquire(4 * 60 * 60 * 1000L)
+      }
+    } catch (_: Exception) {
+    }
+  }
+
+  private fun releaseWakeLock() {
+    try {
+      if (wakeLock?.isHeld == true) {
+        wakeLock?.release()
+      }
+    } catch (_: Exception) {
+    }
+  }
+
+  private fun releasePlayerAndEq() {
+    try {
+      equalizer?.release()
+    } catch (_: Exception) {
+    }
+    equalizer = null
+    try {
+      mediaPlayer?.release()
+    } catch (_: Exception) {
+    }
+    mediaPlayer = null
+    isPrepared = false
   }
 
   private fun stopForegroundCompat() {

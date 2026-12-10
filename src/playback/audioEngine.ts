@@ -1,7 +1,21 @@
-import { dbToLinearGain, resolveEffectiveDsp } from '../core/libraryEngine';
+import {
+  clampSeekSec,
+  dbToLinearGain,
+  resolveEffectiveDsp,
+  shouldUseHardwareVolume,
+} from '../core/libraryEngine';
 import { EQ_FREQUENCIES } from '../core/types';
 import type { DacDeviceProfile, DspSettings, Track } from '../core/types';
-import { notifyNativePlaybackState } from '../core/androidBridge';
+import {
+  controlNativePlaybackOnAndroid,
+  getAndroidBridge,
+  getNativePlaybackSnapshot,
+  hasNativePlaybackEngine,
+  isNativeAndroidMediaUri,
+  notifyNativePlaybackState,
+  playNativeQueueOnAndroid,
+  type NativePlaybackSnapshot,
+} from '../core/androidBridge';
 import { getOrCreateSeedWavUrl } from './wavGenerator';
 
 export interface PlaybackEngineCallbacks {
@@ -11,7 +25,10 @@ export interface PlaybackEngineCallbacks {
 }
 
 export interface AudioOutputDiagnostics {
-  signalPath: 'Pure Direct Native Audio' | 'HiBy WebAudio DSP (64-bit Float)';
+  signalPath:
+    | 'Pure Direct Native Audio'
+    | 'Android Foreground Native Engine'
+    | 'HiBy WebAudio DSP (64-bit Float)';
   contextSampleRateHz: number | null;
   baseLatencyMs: number | null;
   outputLatencyMs: number | null;
@@ -19,13 +36,12 @@ export interface AudioOutputDiagnostics {
 }
 
 /**
- * Dual-Path Hi-Fi Playback & DSP Engine:
- * 1. pureMediaEl (Pure Direct Path): NEVER wired through AudioContext.createMediaElementSource().
- *    Plays native lossless streams straight to OS AudioTrack / USB-C sinkId without 48kHz WebAudio
- *    resampling, mixer gain crushing, or JS-thread buffer stutters.
- * 2. dspMediaEl (DSP Path): Connected through WebAudio 64-bit float chain (Pre-amp -> 10-band GEQ ->
- *    12-band PEQ -> 5-band MSEB -> Bass -> Crossfeed Matrix -> Pan -> Limiter -> Analyser) ONLY when
- *    DSP Mode is turned on (!dsp.pureMode).
+ * Tri-Path Hi-Fi Playback & DSP Engine:
+ * 1. native (Android APK Foreground MediaService): Runs MediaPlayer + AudioEffect EQ inside
+ *    VesperMediaService so Back button, Lock Screen, and Recents swipe NEVER interrupt music.
+ * 2. pureMediaEl (Pure Direct Web/Desktop Path): Unmodified HTMLAudioElement bypass path.
+ * 3. dspMediaEl (HiBy WebAudio DSP Path): 64-bit float chain (Pre-amp -> 10-band GEQ -> 12-band PEQ ->
+ *    5-band MSEB -> Bass -> Crossfeed Matrix -> Pan -> Limiter -> Analyser).
  */
 class VesperAudioEngine {
   private ctx: AudioContext | null = null;
@@ -56,11 +72,10 @@ class VesperAudioEngine {
   private vuAnalyserL: AnalyserNode | null = null;
   private vuAnalyserR: AnalyserNode | null = null;
 
-  // Dual media elements: pure bypass element vs WebAudio DSP element
   private pureMediaEl: HTMLAudioElement | null = null;
   private dspMediaEl: HTMLAudioElement | null = null;
   private dspMediaSource: MediaElementAudioSourceNode | null = null;
-  private activeMode: 'pure' | 'dsp' = 'pure';
+  private activeMode: 'pure' | 'dsp' | 'native' = 'pure';
 
   private activeSinkId: string | null = null;
   private currentTrack: Track | null = null;
@@ -69,10 +84,24 @@ class VesperAudioEngine {
   private isDemoLoop = false;
   private demoVirtualTimeSec = 0;
   private lastClockMs = 0;
+  private pendingWebSeekSec: number | null = null;
+  private nativePosSec = 0;
+  private nativeDurationSec: number | null = null;
   private callbacks: PlaybackEngineCallbacks = {};
 
   public setCallbacks(cb: PlaybackEngineCallbacks): void {
     this.callbacks = cb;
+  }
+
+  public syncNativeSnapshot(snapshot: NativePlaybackSnapshot): void {
+    if (!snapshot.nativeActive) return;
+    this.activeMode = 'native';
+    this.isPlaying = snapshot.isPlaying;
+    this.nativePosSec = Math.max(0, snapshot.positionSec || 0);
+    if (snapshot.durationSec > 0) {
+      this.nativeDurationSec = snapshot.durationSec;
+    }
+    this.lastClockMs = performance.now();
   }
 
   private ensurePureAudioElement(): HTMLAudioElement | null {
@@ -116,17 +145,44 @@ class VesperAudioEngine {
   }
 
   private attachElementListeners(el: HTMLAudioElement, kind: 'pure' | 'dsp'): void {
+    el.addEventListener('loadedmetadata', () => {
+      if (this.activeMode !== kind) return;
+      if (this.pendingWebSeekSec !== null) {
+        const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : null;
+        const target = clampSeekSec(this.pendingWebSeekSec, dur);
+        this.pendingWebSeekSec = null;
+        try {
+          el.currentTime = target;
+        } catch {
+          // Ignore seek error
+        }
+      }
+      if (this.isPlaying && el.paused) {
+        void el.play().catch(() => {});
+      }
+    });
+
+    el.addEventListener('seeked', () => {
+      if (this.activeMode !== kind) return;
+      // Guarantee scrubbing back to 0:00 never leaves an active track paused/stalled
+      if (this.isPlaying && el.paused) {
+        void el.play().catch(() => {});
+      }
+    });
+
     el.addEventListener('timeupdate', () => {
       if (this.activeMode !== kind) return;
       if (this.isDemoLoop) return;
       const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : null;
       this.callbacks.onTimeUpdate?.(el.currentTime, dur);
     });
+
     el.addEventListener('ended', () => {
       if (this.activeMode !== kind) return;
       if (this.isDemoLoop) return;
       this.callbacks.onEnded?.();
     });
+
     el.addEventListener('error', () => {
       if (this.activeMode !== kind) return;
       const errCode = el.error?.code;
@@ -139,7 +195,9 @@ class VesperAudioEngine {
   }
 
   private getActiveElement(): HTMLAudioElement | null {
-    return this.activeMode === 'pure' ? this.pureMediaEl : this.dspMediaEl;
+    if (this.activeMode === 'pure') return this.pureMediaEl;
+    if (this.activeMode === 'dsp') return this.dspMediaEl;
+    return null;
   }
 
   private ensureContext(): AudioContext | null {
@@ -224,7 +282,7 @@ class VesperAudioEngine {
       this.limiterNode.release.value = 0.08;
 
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = 0.92;
+      this.masterGain.gain.value = 1.0;
 
       this.analyser = this.ctx.createAnalyser();
       this.analyser.fftSize = 256;
@@ -290,19 +348,43 @@ class VesperAudioEngine {
     return null;
   }
 
+  private usesHardwareVolume(dac: DacDeviceProfile): boolean {
+    const hasNativeVol = Boolean(getAndroidBridge()?.setHardwareVolume);
+    return shouldUseHardwareVolume(dac, hasNativeVol);
+  }
+
   private computePureVolume(dac: DacDeviceProfile): number {
-    // Pure direct path: preserve full dynamic headroom (0dB = 1.0, smoothly mapped from DAC step)
+    // Hardware volume handles attenuation on external UAC2 / Android USB-C DAC; keep PCM stream 1.0 (0dBFS)
+    if (this.usesHardwareVolume(dac)) {
+      return 1.0;
+    }
     if (dac.bitPerfectEnabled && dac.usbExclusiveMode) {
-      // Hardware volume handles attenuation on external UAC2 DAC; keep browser stream full 1.0
-      return dac.hasHardwareVolume ? 1.0 : Math.min(1, Math.max(0.02, dac.volumeStep / 100));
+      return Math.min(1, Math.max(0.02, dac.volumeStep / 100));
     }
     const linear = dbToLinearGain(dac.currentDb);
     return Math.min(1.0, Math.max(0.02, linear));
   }
 
-  public applyDspAndVolume(track: Track | null, dsp: DspSettings, dac: DacDeviceProfile): void {
+  public applyDspAndVolume(
+    track: Track | null,
+    dsp: DspSettings,
+    dac: DacDeviceProfile,
+    extraNative?: { repeatMode?: string; shuffle?: boolean }
+  ): void {
     this.playbackSpeed = dsp.playbackSpeed;
     const effective = resolveEffectiveDsp(track, dsp, dac);
+
+    if (this.activeMode === 'native') {
+      controlNativePlaybackOnAndroid('dsp', dsp.playbackSpeed, {
+        pureMode: dsp.pureMode,
+        speed: dsp.playbackSpeed,
+        bandGains: effective.effectiveBandGains,
+        ...(extraNative?.repeatMode ? { repeatMode: extraNative.repeatMode } : {}),
+        ...(extraNative?.shuffle !== undefined ? { shuffle: extraNative.shuffle } : {}),
+      });
+      return;
+    }
+
     const desiredMode: 'pure' | 'dsp' = effective.isBitPerfectPath ? 'pure' : 'dsp';
 
     // Live-switch cleanly between Pure Direct <audio> and DSP WebAudio <audio> without resetting song
@@ -325,10 +407,14 @@ class VesperAudioEngine {
         const clampedSeek = resolved.isDemoLoop
           ? resumeTime % Math.max(1, targetEl.duration || 12)
           : resumeTime;
-        try {
-          targetEl.currentTime = clampedSeek;
-        } catch {
-          // Ignore seek before metadata
+        if (targetEl.readyState >= 1) {
+          try {
+            targetEl.currentTime = clampedSeek;
+          } catch {
+            // Ignore seek before metadata
+          }
+        } else {
+          this.pendingWebSeekSec = clampedSeek;
         }
         if (shouldResume) {
           void targetEl.play().catch(() => {});
@@ -407,8 +493,6 @@ class VesperAudioEngine {
 
     this.bassFilter.gain.setTargetAtTime(effective.effectiveBassBoostDb, now, 0.03);
     this.panner.pan.setTargetAtTime(effective.effectiveBalance, now, 0.03);
-
-    // Enable gentle safety limiter only when requested, otherwise transparent ratio=1
     this.limiterNode.ratio.setTargetAtTime(dsp.limiterEnabled ? 12 : 1, now, 0.04);
 
     if (effective.monoMode) {
@@ -435,13 +519,20 @@ class VesperAudioEngine {
       this.rlGain.gain.setTargetAtTime(cf, now, 0.03);
     }
 
-    const dacLinear = dbToLinearGain(dac.currentDb);
+    // Never apply digital gain attenuation when Hardware USB DAC / OS volume handles output gain
     const rgLinear = dbToLinearGain(effective.effectiveReplayGainDb);
+    const dacLinear = this.usesHardwareVolume(dac) ? 1.0 : dbToLinearGain(dac.currentDb);
     const targetGain = Math.min(1.0, Math.max(0, dacLinear * rgLinear));
     this.masterGain.gain.setTargetAtTime(targetGain, now, 0.03);
   }
 
-  public startTrack(track: Track, dsp: DspSettings, dac: DacDeviceProfile, startAtSec = 0): void {
+  public startTrack(
+    track: Track,
+    dsp: DspSettings,
+    dac: DacDeviceProfile,
+    startAtSec = 0,
+    options?: { queue?: Track[]; repeatMode?: string; shuffle?: boolean }
+  ): void {
     this.stopBothElements();
     this.currentTrack = track;
     this.isPlaying = true;
@@ -449,7 +540,37 @@ class VesperAudioEngine {
     this.lastClockMs = performance.now();
 
     const effective = resolveEffectiveDsp(track, dsp, dac);
+
+    // On Android APK with MediaStore tracks, hand full queue to Foreground VesperMediaService
+    // so music keeps playing cleanly across Back button, Screen Off, and Recents swipe-away.
+    if (hasNativePlaybackEngine() && isNativeAndroidMediaUri(track.objectUrl)) {
+      const queueList = options?.queue && options.queue.length > 0 ? options.queue : [track];
+      const startIndex = Math.max(
+        0,
+        queueList.findIndex((t) => t.id === track.id)
+      );
+      const startedNative = playNativeQueueOnAndroid({
+        queue: queueList,
+        startIndex,
+        startSec: startAtSec,
+        speed: dsp.playbackSpeed,
+        pureMode: dsp.pureMode,
+        bandGains: effective.effectiveBandGains,
+        repeatMode: options?.repeatMode ?? 'folder',
+        shuffle: Boolean(options?.shuffle),
+      });
+      if (startedNative) {
+        this.activeMode = 'native';
+        this.nativePosSec = startAtSec;
+        this.nativeDurationSec = track.durationSec;
+        return;
+      }
+    } else if (this.activeMode === 'native') {
+      controlNativePlaybackOnAndroid('stop');
+    }
+
     this.activeMode = effective.isBitPerfectPath ? 'pure' : 'dsp';
+    this.pendingWebSeekSec = startAtSec > 0 ? startAtSec : null;
 
     const el =
       this.activeMode === 'pure' ? this.ensurePureAudioElement() : this.ensureDspAudioElement();
@@ -462,10 +583,13 @@ class VesperAudioEngine {
       el.loop = resolved.isDemoLoop;
       el.playbackRate = dsp.playbackSpeed;
       el.volume = this.activeMode === 'pure' ? this.computePureVolume(dac) : 1.0;
-      try {
-        el.currentTime = resolved.isDemoLoop ? 0 : startAtSec;
-      } catch {
-        // Ignore seek before metadata
+      if (startAtSec > 0 && el.readyState >= 1) {
+        try {
+          el.currentTime = resolved.isDemoLoop ? 0 : startAtSec;
+          this.pendingWebSeekSec = null;
+        } catch {
+          // Handled in loadedmetadata
+        }
       }
       void el.play().catch(() => {});
     }
@@ -476,6 +600,18 @@ class VesperAudioEngine {
   public setPlayingState(playing: boolean, track: Track | null, dsp: DspSettings, dac: DacDeviceProfile): void {
     this.isPlaying = playing;
     this.lastClockMs = performance.now();
+
+    if (this.activeMode === 'native') {
+      if (!playing) {
+        controlNativePlaybackOnAndroid('pause');
+      } else if (track && this.currentTrack?.id === track.id) {
+        this.applyDspAndVolume(track, dsp, dac);
+        controlNativePlaybackOnAndroid('play');
+      } else if (track) {
+        this.startTrack(track, dsp, dac, this.nativePosSec);
+      }
+      return;
+    }
 
     if (!playing) {
       if (this.pureMediaEl) this.pureMediaEl.pause();
@@ -533,22 +669,50 @@ class VesperAudioEngine {
   }
 
   public seekLocalMedia(seconds: number): void {
-    const clamped = Math.max(0, seconds);
+    const knownDur = this.getMediaDurationSec() ?? this.currentTrack?.durationSec ?? null;
+    const clamped = clampSeekSec(seconds, knownDur);
     this.demoVirtualTimeSec = clamped;
+    this.nativePosSec = clamped;
     this.lastClockMs = performance.now();
+
+    if (this.activeMode === 'native') {
+      controlNativePlaybackOnAndroid('seek', clamped);
+      return;
+    }
+
     const el = this.getActiveElement();
     if (!el) return;
     if (this.isDemoLoop) {
       const loopDur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 12;
       el.currentTime = clamped % loopDur;
+      if (this.isPlaying && el.paused) {
+        void el.play().catch(() => {});
+      }
       return;
     }
     if (this.currentTrack?.isLocalFile) {
-      el.currentTime = clamped;
+      if (el.readyState >= 1) {
+        el.currentTime = clamped;
+        this.pendingWebSeekSec = null;
+      } else {
+        this.pendingWebSeekSec = clamped;
+      }
+      if (this.isPlaying && el.paused) {
+        void el.play().catch(() => {});
+      }
     }
   }
 
   public getCurrentMediaTimeSec(): number | null {
+    if (this.activeMode === 'native') {
+      const snap = getNativePlaybackSnapshot();
+      if (snap && snap.nativeActive) {
+        this.nativePosSec = Math.max(0, snap.positionSec || 0);
+        if (snap.durationSec > 0) this.nativeDurationSec = snap.durationSec;
+        return this.nativePosSec;
+      }
+      return this.nativePosSec;
+    }
     const el = this.getActiveElement();
     if (el && this.currentTrack?.isLocalFile && !this.isDemoLoop) {
       return Number.isFinite(el.currentTime) ? el.currentTime : null;
@@ -561,6 +725,11 @@ class VesperAudioEngine {
    * without triggering root App re-renders 20x/second.
    */
   public getLiveTimeSec(): number | null {
+    if (this.activeMode === 'native') {
+      if (!this.isPlaying) return this.nativePosSec;
+      const elapsed = Math.max(0, (performance.now() - this.lastClockMs) / 1000) * this.playbackSpeed;
+      return this.nativePosSec + elapsed;
+    }
     const direct = this.getCurrentMediaTimeSec();
     if (direct !== null) return direct;
     if (!this.currentTrack) return null;
@@ -577,10 +746,14 @@ class VesperAudioEngine {
 
   public resetDemoClock(sec = 0): void {
     this.demoVirtualTimeSec = sec;
+    this.nativePosSec = sec;
     this.lastClockMs = performance.now();
   }
 
   public getMediaDurationSec(): number | null {
+    if (this.activeMode === 'native') {
+      return this.nativeDurationSec;
+    }
     const el = this.getActiveElement();
     if (
       el &&
@@ -598,7 +771,9 @@ class VesperAudioEngine {
     const pureEl = this.pureMediaEl as (HTMLAudioElement & { setSinkId?: unknown }) | null;
     return {
       signalPath:
-        this.activeMode === 'pure'
+        this.activeMode === 'native'
+          ? 'Android Foreground Native Engine'
+          : this.activeMode === 'pure'
           ? 'Pure Direct Native Audio'
           : 'HiBy WebAudio DSP (64-bit Float)',
       contextSampleRateHz: this.ctx?.sampleRate ?? null,
@@ -612,7 +787,7 @@ class VesperAudioEngine {
   }
 
   public getSpectrumData(outArray: Uint8Array<ArrayBuffer>): boolean {
-    if (!this.analyser || !this.isPlaying || this.activeMode === 'pure') return false;
+    if (!this.analyser || !this.isPlaying || this.activeMode !== 'dsp') return false;
     this.analyser.getByteFrequencyData(outArray);
     let sum = 0;
     for (let i = 0; i < outArray.length; i++) sum += outArray[i];
@@ -620,7 +795,7 @@ class VesperAudioEngine {
   }
 
   public getTimeDomainData(outArray: Uint8Array<ArrayBuffer>): boolean {
-    if (!this.analyser || !this.isPlaying || this.activeMode === 'pure') return false;
+    if (!this.analyser || !this.isPlaying || this.activeMode !== 'dsp') return false;
     this.analyser.getByteTimeDomainData(outArray);
     let dev = 0;
     for (let i = 0; i < outArray.length; i++) dev += Math.abs(outArray[i] - 128);
@@ -628,7 +803,7 @@ class VesperAudioEngine {
   }
 
   public getStereoLevels(): { left: number; right: number } {
-    if (!this.vuAnalyserL || !this.vuAnalyserR || !this.isPlaying || this.activeMode === 'pure') {
+    if (!this.vuAnalyserL || !this.vuAnalyserR || !this.isPlaying || this.activeMode !== 'dsp') {
       return { left: 0, right: 0 };
     }
     const bufL = new Uint8Array(this.vuAnalyserL.fftSize);

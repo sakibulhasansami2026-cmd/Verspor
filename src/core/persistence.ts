@@ -1,3 +1,4 @@
+import { resolveLyricsAnimationStyle } from './libraryEngine';
 import {
   DEFAULT_EQ_PRESETS,
   DEFAULT_EXCLUDED_FOLDERS,
@@ -82,7 +83,7 @@ export const DEFAULT_DSP_SETTINGS: DspSettings = {
 
 export const DEFAULT_LIBRARY_SETTINGS: LibrarySettings = {
   storagePermissionGranted: false,
-  showDemoLibrary: true,
+  showDemoLibrary: false,
   excludedFolders: DEFAULT_EXCLUDED_FOLDERS,
   includedFolders: [],
   autoDetectContentObserver: true,
@@ -120,6 +121,7 @@ export const DEFAULT_LIBRARY_SETTINGS: LibrarySettings = {
   wholeCoverInFullscreen: false,
   albumArtBesideLyrics: false,
   lyricsPreviewLength: 'medium',
+  lyricsAnimationStyle: 'apple-flow',
   autoFullscreenLyrics: true,
   compactPlayerWithLyrics: false,
   animatedArtwork: true,
@@ -157,20 +159,14 @@ export function loadPersistedState(): PersistedState {
     activeDacId: SEED_DAC_DEVICES[0].id,
     librarySettings: DEFAULT_LIBRARY_SETTINGS,
     repeatMode: 'folder',
-    recentlyPlayedIds: ['trk-14', 'trk-01', 'trk-03'],
+    recentlyPlayedIds: [],
     trackOverrides: {},
-    savedCustomPlaylists: [
-      {
-        id: 'late-night-reference',
-        name: 'Late Night Reference Masters',
-        trackIds: ['trk-01', 'trk-03', 'trk-05', 'trk-09', 'trk-14'],
-      },
-    ],
+    savedCustomPlaylists: [],
     diagnosticLogs: [
       {
         timestamp: new Date().toISOString(),
         category: 'SCAN',
-        message: 'MediaStore initialized with nested folder index (including BD Band / Aftermath).',
+        message: 'Audio engine initialized. Ready to index local device storage.',
       },
     ],
   };
@@ -204,6 +200,7 @@ export function loadPersistedState(): PersistedState {
       librarySettings: {
         ...DEFAULT_LIBRARY_SETTINGS,
         ...parsed.librarySettings,
+        showDemoLibrary: false,
         includedFolders: Array.isArray(parsed.librarySettings?.includedFolders)
           ? parsed.librarySettings.includedFolders
           : [],
@@ -212,6 +209,9 @@ export function loadPersistedState(): PersistedState {
           parsed.librarySettings.homeSectionOrder.length > 0
             ? parsed.librarySettings.homeSectionOrder
             : DEFAULT_LIBRARY_SETTINGS.homeSectionOrder,
+        lyricsAnimationStyle: resolveLyricsAnimationStyle(
+          parsed.librarySettings?.lyricsAnimationStyle
+        ),
         theme: { ...DEFAULT_LIBRARY_SETTINGS.theme, ...parsed.librarySettings?.theme },
       },
       repeatMode: parsed.repeatMode || 'folder',

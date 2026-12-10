@@ -1,13 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Globe, Minus, Pause, Play, Plus, RefreshCw, Upload, X } from 'lucide-react';
-import { formatDuration, getActiveLyricIndex, parseLrc } from '../core/libraryEngine';
-import type { Track } from '../core/types';
+import {
+  formatDuration,
+  getActiveLyricIndex,
+  getLyricLineVisualState,
+  parseLrc,
+  resolveLyricsAnimationStyle,
+} from '../core/libraryEngine';
+import type { LyricsAnimationStyle, Track } from '../core/types';
 
 interface FullLyricsModalProps {
   open: boolean;
   track: Track | null;
   currentTimeSec: number;
   isPlaying: boolean;
+  lyricsAnimationStyle?: LyricsAnimationStyle;
   isFetchingOnline: boolean;
   onlineLookupError: string | null;
   onClose: () => void;
@@ -23,6 +30,7 @@ export function FullLyricsModal({
   track,
   currentTimeSec,
   isPlaying,
+  lyricsAnimationStyle = 'apple-flow',
   isFetchingOnline,
   onlineLookupError,
   onClose,
@@ -46,6 +54,8 @@ export function FullLyricsModal({
     [lines, currentTimeSec]
   );
 
+  const resolvedAnimStyle = resolveLyricsAnimationStyle(lyricsAnimationStyle);
+
   // Auto-scroll active line inside the modal container only (never scrolling window)
   useEffect(() => {
     if (!open || activeIdx < 0) return;
@@ -57,8 +67,11 @@ export function FullLyricsModal({
     const eRect = child.getBoundingClientRect();
     const targetTop =
       container.scrollTop + (eRect.top - cRect.top) - container.clientHeight / 2 + child.clientHeight / 2;
-    container.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
-  }, [open, activeIdx, userScrollingPausedUntil]);
+    container.scrollTo({
+      top: Math.max(0, targetTop),
+      behavior: resolvedAnimStyle === 'instant' ? 'auto' : 'smooth',
+    });
+  }, [open, activeIdx, userScrollingPausedUntil, resolvedAnimStyle]);
 
   if (!open || !track) return null;
 
@@ -172,20 +185,18 @@ export function FullLyricsModal({
         <div className="mx-auto max-w-3xl space-y-6">
           {lines.length > 0 ? (
             lines.map((line, idx) => {
-              const isActive = idx === activeIdx;
-              const isPast = idx < activeIdx;
+              const lineState = getLyricLineVisualState(idx, activeIdx);
+              const isActive = lineState === 'active';
               return (
                 <button
                   key={`${line.timeSec}-${idx}`}
                   ref={isActive ? activeLineRef : null}
                   type="button"
                   onClick={() => onSeek(line.timeSec)}
-                  className={`block w-full text-left transition-all duration-200 rounded-2xl px-4 py-2 ${
-                    isActive
-                      ? 'text-2xl md:text-4xl font-display font-semibold text-white scale-[1.01]'
-                      : isPast
-                      ? 'text-xl md:text-2xl font-display font-medium text-white/45 hover:text-white/80'
-                      : 'text-xl md:text-2xl font-display font-medium text-white/35 hover:text-white/80'
+                  data-anim={resolvedAnimStyle}
+                  data-state={lineState}
+                  className={`vesper-lyric-line block w-full text-left rounded-2xl px-4 py-2 font-display text-2xl md:text-3xl leading-snug text-white ${
+                    isActive ? 'font-bold' : 'font-semibold'
                   }`}
                 >
                   {line.words && isActive ? (
@@ -195,7 +206,9 @@ export function FullLyricsModal({
                         return (
                           <span
                             key={`${w.timeSec}-${wi}`}
-                            className={wordReached ? 'text-white' : 'text-white/45'}
+                            className={`transition-colors duration-200 ${
+                              wordReached ? 'text-white' : 'text-white/45'
+                            }`}
                           >
                             {w.text}
                           </span>

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Usb, Volume2, X } from 'lucide-react';
+import { Download, Megaphone, Usb, Volume2, X } from 'lucide-react';
+import { AdminConsoleView } from './components/AdminConsoleView';
 import { EqualizerView } from './components/EqualizerView';
 import { FullLyricsModal } from './components/FullLyricsModal';
 import { GlassVolumeOverlay } from './components/GlassVolumeOverlay';
@@ -12,14 +13,30 @@ import { SettingsView, type SettingsSubPage } from './components/SettingsView';
 import { TagEditorModal } from './components/TagEditorModal';
 import { TopBar } from './components/TopBar';
 import { UsbDacView } from './components/UsbDacView';
+import type { ApkUpdateProgressState } from './components/settings/UpdatesSettingsPage';
 import {
   checkNativeAudioPermission,
+  getNativeAppVersionInfo,
   getPlatformScanMode,
   isAndroidUserAgent,
   notifyNativePlaybackState,
   requestNativeAudioPermission,
+  requestNativeUsbHardwareAccess,
   scanAllNativeDeviceAudio,
+  setNativeHardwareVolume,
+  triggerNativeApkUpdate,
+  type NativePlaybackSnapshot,
 } from './core/androidBridge';
+import {
+  DEFAULT_REMOTE_CONFIG,
+  DEFAULT_WEB_VERSION,
+  isNewerAppVersion,
+  isValidHttpsApkUrl,
+  sanitizeRemoteConfig,
+  type AppRemoteConfig,
+  type InstalledAppVersion,
+} from './core/appUpdates';
+import { fetchPublicAppConfig, testFirestoreConnection } from './core/firebaseClient';
 import {
   clearSavedDirectoryHandle,
   collectEntriesFromDirectoryHandle,
@@ -32,6 +49,7 @@ import {
   addTrackNextInQueue,
   buildNestedFolderTree,
   clampVolumeStep,
+  computeGlassSurfaceTokens,
   filterActiveLibrary,
   getContrastTextColor,
   resolveEffectiveThemeMode,
@@ -54,7 +72,6 @@ import {
   DEFAULT_EQ_PRESETS,
   MATERIAL_PALETTES,
   SEED_DAC_DEVICES,
-  SEED_TRACKS,
 } from './core/seedLibrary';
 import type {
   AppSection,
@@ -85,8 +102,48 @@ import {
   syncMediaSessionPosition,
 } from './playback/mediaSession';
 
+const REMOTE_CONFIG_CACHE_KEY = 'vesper_remote_config_v1';
+
+function detectIsAdminRoute(): boolean {
+  if (typeof window === 'undefined') return false;
+  const cleanPath = window.location.pathname.replace(/\/+$/, '');
+  return cleanPath === '/admin' || cleanPath.endsWith('/admin') || window.location.hash === '#/admin';
+}
+
+function loadCachedRemoteConfig(): AppRemoteConfig {
+  if (typeof window === 'undefined') return DEFAULT_REMOTE_CONFIG;
+  try {
+    const raw = window.localStorage.getItem(REMOTE_CONFIG_CACHE_KEY);
+    if (!raw) return DEFAULT_REMOTE_CONFIG;
+    return sanitizeRemoteConfig(JSON.parse(raw) as Partial<AppRemoteConfig>);
+  } catch {
+    return DEFAULT_REMOTE_CONFIG;
+  }
+}
+
 export default function App() {
   const initialPersisted = useMemo(() => loadPersistedState(), []);
+
+  const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() => detectIsAdminRoute());
+  const [installedVersion] = useState<InstalledAppVersion>(() => {
+    const nativeInfo = getNativeAppVersionInfo();
+    if (nativeInfo) {
+      return { ...nativeInfo, isNativeApk: true };
+    }
+    return DEFAULT_WEB_VERSION;
+  });
+  const [remoteConfig, setRemoteConfig] = useState<AppRemoteConfig>(() => loadCachedRemoteConfig());
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateCheckError, setUpdateCheckError] = useState<string | null>(null);
+  const [lastUpdateCheckAt, setLastUpdateCheckAt] = useState<string | null>(null);
+  const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
+  const [announcementDismissed, setAnnouncementDismissed] = useState(false);
+  const [apkDownloadProgress, setApkDownloadProgress] = useState<ApkUpdateProgressState>({
+    active: false,
+    percent: 0,
+    phase: 'idle',
+    message: '',
+  });
 
   const [activeSection, setActiveSection] = useState<AppSection>('home');
   const [settingsSubPage, setSettingsSubPage] = useState<SettingsSubPage>('hub');
@@ -102,21 +159,8 @@ export default function App() {
   );
   const [pendingLoudStep, setPendingLoudStep] = useState<number | null>(null);
 
-  const [queue, setQueue] = useState<Track[]>(() =>
-    filterActiveLibrary(
-      initialPersisted.librarySettings.showDemoLibrary ? SEED_TRACKS : [],
-      initialPersisted.librarySettings.excludedFolders,
-      initialPersisted.librarySettings.includedFolders
-    )
-  );
-  const [activeTrackId, setActiveTrackId] = useState<string | null>(
-    () =>
-      filterActiveLibrary(
-        initialPersisted.librarySettings.showDemoLibrary ? SEED_TRACKS : [],
-        initialPersisted.librarySettings.excludedFolders,
-        initialPersisted.librarySettings.includedFolders
-      )[0]?.id ?? null
-  );
+  const [queue, setQueue] = useState<Track[]>([]);
+  const [activeTrackId, setActiveTrackId] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTimeSec, setCurrentTimeSec] = useState(0);
   const [shuffle, setShuffle] = useState(false);
@@ -143,6 +187,81 @@ export default function App() {
   const attemptedLyricsIdsRef = useRef<Set<string>>(new Set());
   const lastConnectedUsbIdRef = useRef<string | null>(null);
   const currentTimeRef = useRef(0);
+  const lastNonPlayerSectionRef = useRef<AppSection>('home');
+  const lastSubReturnSectionRef = useRef<AppSection>('home');
+
+  useEffect(() => {
+    const syncRoute = () => setIsAdminRoute(detectIsAdminRoute());
+    window.addEventListener('popstate', syncRoute);
+    window.addEventListener('hashchange', syncRoute);
+    return () => {
+      window.removeEventListener('popstate', syncRoute);
+      window.removeEventListener('hashchange', syncRoute);
+    };
+  }, []);
+
+  const refreshRemoteConfig = useCallback(async () => {
+    setCheckingUpdate(true);
+    setUpdateCheckError(null);
+    try {
+      const fetched = await fetchPublicAppConfig();
+      if (fetched) {
+        setRemoteConfig(fetched);
+        try {
+          window.localStorage.setItem(REMOTE_CONFIG_CACHE_KEY, JSON.stringify(fetched));
+        } catch {
+          // ignore cache error
+        }
+      }
+      setLastUpdateCheckAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+    } catch (err) {
+      setUpdateCheckError(
+        err instanceof Error ? err.message : 'Unable to reach update server right now.'
+      );
+    } finally {
+      setCheckingUpdate(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void testFirestoreConnection();
+    void refreshRemoteConfig();
+  }, [refreshRemoteConfig]);
+
+  useEffect(() => {
+    const win = window as unknown as {
+      __vesperOnApkUpdateProgress?: (pct: number, phase: string, message: string) => void;
+    };
+    win.__vesperOnApkUpdateProgress = (pct, phase, message) => {
+      const normalizedPhase =
+        phase === 'downloading' ||
+        phase === 'installing' ||
+        phase === 'permission_required' ||
+        phase === 'error'
+          ? phase
+          : 'idle';
+      setApkDownloadProgress({
+        active: normalizedPhase === 'downloading',
+        percent: Math.max(0, Math.min(100, Math.round(pct))),
+        phase: normalizedPhase,
+        message: message || '',
+      });
+    };
+    return () => {
+      delete win.__vesperOnApkUpdateProgress;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (
+      activeSection === 'home' ||
+      activeSection === 'library' ||
+      activeSection === 'search' ||
+      activeSection === 'settings'
+    ) {
+      lastNonPlayerSectionRef.current = activeSection;
+    }
+  }, [activeSection]);
 
   useEffect(() => {
     currentTimeRef.current = currentTimeSec;
@@ -167,13 +286,9 @@ export default function App() {
     []
   );
 
-  // Merge user local tracks + optional built-in demo tracks + overrides + cached lyrics + CUE chapters
+  // Merge user local tracks + overrides + cached lyrics + CUE chapters (no built-in demo tracks)
   const allRawTracks = useMemo(() => {
-    const baseTracks = persisted.librarySettings.showDemoLibrary
-      ? [...localImportedTracks, ...SEED_TRACKS]
-      : localImportedTracks;
-
-    return baseTracks.map((t) => {
+    return localImportedTracks.map((t) => {
       const ov = persisted.trackOverrides[t.id];
       const cues = cueOverrides[t.album];
       const merged: Track = {
@@ -193,7 +308,6 @@ export default function App() {
     });
   }, [
     localImportedTracks,
-    persisted.librarySettings.showDemoLibrary,
     persisted.trackOverrides,
     cueOverrides,
   ]);
@@ -288,44 +402,23 @@ export default function App() {
       isLightMat ? activeMaterialPalette.lightOnContainer : activeMaterialPalette.onPrimaryContainer
     );
 
-    root.style.setProperty(
-      '--vesper-glass-outline-alpha',
-      theme.glassOutlines ? (effectiveThemeMode === 'light' ? '0.1' : '0.15') : '0'
-    );
+    const glassTokens = computeGlassSurfaceTokens({
+      clarityPct: theme.glassClarityPct ?? 82,
+      mode: effectiveThemeMode,
+      alwaysUseBlur: theme.alwaysUseBlur,
+      glassOutlines: theme.glassOutlines,
+    });
+    root.style.setProperty('--vesper-glass-outline-alpha', String(glassTokens.outlineAlpha));
     root.style.setProperty('--vesper-ui-scale', `${theme.interfaceScalePct}%`);
     root.style.setProperty(
       '--vesper-anim-factor',
       theme.heroAnimations ? String(100 / Math.max(50, theme.animationSpeedPct)) : '0.01'
     );
-
-    const blurPx = theme.alwaysUseBlur
-      ? Math.round(10 + (theme.glassIntensityPct / 100) * 16)
-      : 0;
-    root.style.setProperty('--vesper-glass-blur', `${blurPx}px`);
-
-    const clarity = (theme.glassClarityPct ?? 82) / 100;
-    const pct = theme.glassIntensityPct / 100;
-    if (effectiveThemeMode === 'light') {
-      const top = Math.min(0.96, 0.9 - clarity * 0.24 + pct * 0.12).toFixed(3);
-      const mid = Math.min(0.92, 0.82 - clarity * 0.28 + pct * 0.14).toFixed(3);
-      root.style.setProperty('--vesper-glass-top', `rgba(255, 255, 255, ${top})`);
-      root.style.setProperty('--vesper-glass-mid', `rgba(255, 255, 255, ${mid})`);
-      root.style.setProperty('--vesper-glass-bottom', `rgba(255, 255, 255, ${mid})`);
-    } else if (effectiveThemeMode === 'amoled') {
-      const top = (0.04 + (1 - clarity) * 0.09 + pct * 0.04).toFixed(3);
-      const mid = (0.02 + (1 - clarity) * 0.06 + pct * 0.03).toFixed(3);
-      const bottomOpacity = (0.88 - clarity * 0.24).toFixed(3);
-      root.style.setProperty('--vesper-glass-top', `rgba(255, 255, 255, ${top})`);
-      root.style.setProperty('--vesper-glass-mid', `rgba(255, 255, 255, ${mid})`);
-      root.style.setProperty('--vesper-glass-bottom', `rgba(6, 7, 10, ${bottomOpacity})`);
-    } else {
-      const top = (0.05 + (1 - clarity) * 0.1 + pct * 0.05).toFixed(3);
-      const mid = (0.03 + (1 - clarity) * 0.07 + pct * 0.03).toFixed(3);
-      const bottomOpacity = (0.68 - clarity * 0.24).toFixed(3);
-      root.style.setProperty('--vesper-glass-top', `rgba(255, 255, 255, ${top})`);
-      root.style.setProperty('--vesper-glass-mid', `rgba(255, 255, 255, ${mid})`);
-      root.style.setProperty('--vesper-glass-bottom', `rgba(12, 14, 22, ${bottomOpacity})`);
-    }
+    root.style.setProperty('--vesper-glass-blur', `${glassTokens.blurPx}px`);
+    root.style.setProperty('--vesper-glass-top', glassTokens.topRgba);
+    root.style.setProperty('--vesper-glass-mid', glassTokens.midRgba);
+    root.style.setProperty('--vesper-glass-bottom', glassTokens.bottomRgba);
+    root.style.setProperty('--vesper-glass-subtle-bg', glassTokens.subtleRgba);
 
     const existingStyle = document.getElementById('vesper-custom-font');
     if (theme.customFontDataUrl && theme.customFontName) {
@@ -370,10 +463,13 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [persisted]);
 
-  // Sync DSP & hardware DAC gain whenever track/DSP/DAC changes
+  // Sync DSP & hardware DAC gain whenever track/DSP/DAC/queue mode changes
   useEffect(() => {
-    vesperAudio.applyDspAndVolume(currentTrack, persisted.dsp, activeDac);
-  }, [currentTrack, persisted.dsp, activeDac]);
+    vesperAudio.applyDspAndVolume(currentTrack, persisted.dsp, activeDac, {
+      repeatMode: persisted.repeatMode,
+      shuffle,
+    });
+  }, [currentTrack, persisted.dsp, activeDac, persisted.repeatMode, shuffle]);
 
   const activateDetectedUsbDac = useCallback(
     (detected: DetectedUsbDac, showBanner = true) => {
@@ -406,6 +502,7 @@ export default function App() {
       if (detected.sinkDeviceId) {
         void vesperAudio.setOutputSinkId(detected.sinkDeviceId);
       }
+      requestNativeUsbHardwareAccess();
       if (showBanner) {
         setUsbExclusiveBanner(`USB Exclusive Bit-Perfect Enabled · ${detected.modelName}`);
       }
@@ -456,6 +553,7 @@ export default function App() {
   }, [activateDetectedUsbDac, appendLog]);
 
   const handleConnectUsbDac = useCallback(async (): Promise<UsbPermissionAttemptResult> => {
+    requestNativeUsbHardwareAccess();
     const attempt = await requestUsbDacPermissionDetailed();
     if (attempt.device) {
       lastConnectedUsbIdRef.current = attempt.device.id;
@@ -496,10 +594,7 @@ export default function App() {
       if (!cancelled && cached.length > 0) {
         setLocalImportedTracks((prev) => mergeScannedTracks(prev, cached));
         setQueue((prev) => (prev.every((t) => !t.isLocalFile) ? cached : prev));
-        setActiveTrackId((prevId) => {
-          const isSeed = !prevId || SEED_TRACKS.some((s) => s.id === prevId);
-          return isSeed ? cached[0].id : prevId;
-        });
+        setActiveTrackId((prevId) => (!prevId ? cached[0].id : prevId));
         setPersisted((prev) => ({
           ...prev,
           librarySettings: {
@@ -562,6 +657,10 @@ export default function App() {
 
   const handleFetchOnlineLyrics = useCallback(
     async (track: Track, forceRefresh = false) => {
+      if (!remoteConfig.enableOnlineLyrics) {
+        setOnlineLookupError('Online lyrics lookup is temporarily disabled by the app admin.');
+        return;
+      }
       setIsFetchingOnlineLyrics(true);
       setOnlineLookupError(null);
       try {
@@ -587,12 +686,14 @@ export default function App() {
         setIsFetchingOnlineLyrics(false);
       }
     },
-    [appendLog]
+    [appendLog, remoteConfig.enableOnlineLyrics]
   );
 
   // Automatic 3-source fallback: if track has no embedded/sidecar lyrics, auto-fetch online once per track
   useEffect(() => {
-    if (!currentTrack || !persisted.librarySettings.autoFetchOnlineLyrics) return;
+    if (!currentTrack || !persisted.librarySettings.autoFetchOnlineLyrics || !remoteConfig.enableOnlineLyrics) {
+      return;
+    }
     if (currentTrack.lrcLyrics.trim() || currentTrack.plainLyrics?.trim()) {
       setOnlineLookupError(null);
       return;
@@ -600,7 +701,12 @@ export default function App() {
     if (attemptedLyricsIdsRef.current.has(currentTrack.id)) return;
     attemptedLyricsIdsRef.current.add(currentTrack.id);
     void handleFetchOnlineLyrics(currentTrack, false);
-  }, [currentTrack, persisted.librarySettings.autoFetchOnlineLyrics, handleFetchOnlineLyrics]);
+  }, [
+    currentTrack,
+    persisted.librarySettings.autoFetchOnlineLyrics,
+    remoteConfig.enableOnlineLyrics,
+    handleFetchOnlineLyrics,
+  ]);
 
   const showVolumeOverlay = useCallback(() => {
     setVolumeOverlayVisible(true);
@@ -614,6 +720,13 @@ export default function App() {
 
   const handlePlayTrack = useCallback(
     (track: Track, contextQueue?: Track[]) => {
+      const targetQueue =
+        contextQueue && contextQueue.length > 0
+          ? contextQueue
+          : queue.some((q) => q.id === track.id)
+          ? queue
+          : [track, ...queue];
+
       if (contextQueue && contextQueue.length > 0) {
         setQueue(contextQueue);
       } else if (!queue.some((q) => q.id === track.id)) {
@@ -650,9 +763,13 @@ export default function App() {
         },
       }));
 
-      vesperAudio.startTrack(track, persisted.dsp, activeDac, 0);
+      vesperAudio.startTrack(track, persisted.dsp, activeDac, 0, {
+        queue: targetQueue,
+        repeatMode: persisted.repeatMode,
+        shuffle,
+      });
     },
-    [queue, persisted.dsp, activeDac]
+    [queue, persisted.dsp, activeDac, persisted.repeatMode, shuffle]
   );
 
   const handlePlayFolder = useCallback(
@@ -709,7 +826,11 @@ export default function App() {
       setCurrentTimeSec(0);
       currentTimeRef.current = 0;
       vesperAudio.resetDemoClock(0);
-      vesperAudio.startTrack(currentTrack, persisted.dsp, activeDac, 0);
+      vesperAudio.startTrack(currentTrack, persisted.dsp, activeDac, 0, {
+        queue,
+        repeatMode,
+        shuffle,
+      });
       return;
     }
 
@@ -900,6 +1021,112 @@ export default function App() {
     };
   }, [persisted.librarySettings.enableLockScreenControls]);
 
+  // Sync Native Foreground VesperMediaService playback + OS Hardware Volume + Android Back Button
+  useEffect(() => {
+    const win = window as unknown as {
+      __vesperSyncNativePlaybackState?: (snapshotJson: string) => void;
+      __vesperOnHardwareVolumeChanged?: (step100: number) => void;
+    };
+
+    win.__vesperSyncNativePlaybackState = (snapshotJson: string) => {
+      try {
+        const snap = JSON.parse(snapshotJson) as NativePlaybackSnapshot;
+        if (!snap || !snap.nativeActive) return;
+        vesperAudio.syncNativeSnapshot(snap);
+        if (snap.trackId) {
+          setActiveTrackId((prevId) => (prevId === snap.trackId ? prevId : snap.trackId));
+        }
+        setIsPlaying(Boolean(snap.isPlaying));
+        if (Number.isFinite(snap.positionSec)) {
+          const pos = Math.max(0, snap.positionSec);
+          currentTimeRef.current = pos;
+          setCurrentTimeSec(pos);
+        }
+      } catch {
+        // Ignore malformed native snapshot JSON
+      }
+    };
+
+    win.__vesperOnHardwareVolumeChanged = (step100: number) => {
+      const clamped = clampVolumeStep(step100);
+      setPersisted((prev) => ({
+        ...prev,
+        dacProfiles: prev.dacProfiles.map((d) =>
+          d.id === prev.activeDacId
+            ? { ...d, volumeStep: clamped, currentDb: volumeStepToDb(clamped, d) }
+            : d
+        ),
+      }));
+    };
+
+    return () => {
+      delete win.__vesperSyncNativePlaybackState;
+      delete win.__vesperOnHardwareVolumeChanged;
+    };
+  }, []);
+
+  useEffect(() => {
+    const win = window as unknown as { __vesperHandleBack?: () => boolean };
+    win.__vesperHandleBack = () => {
+      if (pendingLoudStep !== null) {
+        setPendingLoudStep(null);
+        return true;
+      }
+      if (editingTrack !== null) {
+        setEditingTrack(null);
+        return true;
+      }
+      if (fullLyricsOpen) {
+        setFullLyricsOpen(false);
+        return true;
+      }
+      if (activeSection === 'equalizer' || activeSection === 'dac') {
+        setActiveSection(lastSubReturnSectionRef.current);
+        return true;
+      }
+      if (activeSection === 'playing') {
+        setActiveSection(lastNonPlayerSectionRef.current);
+        return true;
+      }
+      if (activeSection === 'settings' && settingsSubPage !== 'hub') {
+        setSettingsSubPage('hub');
+        return true;
+      }
+      if (activeSection === 'library') {
+        if (libraryTab === 'folders' && libraryFolderPath !== '/') {
+          const parts = libraryFolderPath.split('/').filter(Boolean);
+          parts.pop();
+          setLibraryFolderPath(parts.length > 0 ? `/${parts.join('/')}` : '/');
+          return true;
+        }
+        const defaultTab: LibraryTab = theme.appStyle === 'material' ? 'songs' : 'hub';
+        if (libraryTab !== defaultTab) {
+          setLibraryTab(defaultTab);
+          return true;
+        }
+        setActiveSection('home');
+        return true;
+      }
+      if (activeSection === 'search' || activeSection === 'settings') {
+        setActiveSection('home');
+        return true;
+      }
+      return false;
+    };
+    return () => {
+      delete win.__vesperHandleBack;
+    };
+  }, [
+    pendingLoudStep,
+    editingTrack,
+    fullLyricsOpen,
+    activeSection,
+    settingsSubPage,
+    libraryTab,
+    libraryFolderPath,
+    theme.appStyle,
+  ]);
+
   useEffect(() => {
     if (!persisted.librarySettings.enableLockScreenControls) return;
     syncMediaSessionMetadata(currentTrack, isPlaying);
@@ -976,6 +1203,7 @@ export default function App() {
 
   const applyValidatedVolumeStep = useCallback(
     (clampedStep: number) => {
+      setNativeHardwareVolume(clampedStep, activeDac.usbVendorId ?? 0, activeDac.usbProductId ?? 0);
       setPersisted((prev) => ({
         ...prev,
         dacProfiles: prev.dacProfiles.map((d) =>
@@ -1276,9 +1504,8 @@ export default function App() {
         savedFolderLabel: null,
       },
     }));
-    const demoFallback = persisted.librarySettings.showDemoLibrary ? SEED_TRACKS : [];
-    setQueue(demoFallback);
-    setActiveTrackId(demoFallback[0]?.id ?? null);
+    setQueue([]);
+    setActiveTrackId(null);
     setScanStatusNotice('Cleared all offline cached audio files and album art.');
     appendLog('SCAN', 'Cleared IndexedDB offline track cache.');
   };
@@ -1493,7 +1720,57 @@ export default function App() {
     URL.revokeObjectURL(url);
   };
 
+  const hasUpdateAvailable =
+    remoteConfig.enableUpdatePrompt &&
+    isNewerAppVersion(
+      installedVersion.versionCode,
+      installedVersion.versionName,
+      remoteConfig.latestVersionCode,
+      remoteConfig.latestVersionName
+    );
+
+  const handleInstallAppUpdate = useCallback(() => {
+    const url = remoteConfig.apkDownloadUrl.trim();
+    if (!url || !isValidHttpsApkUrl(url)) {
+      setUpdateCheckError('No valid HTTPS APK download link has been published yet.');
+      return;
+    }
+    if (installedVersion.isNativeApk) {
+      setApkDownloadProgress({
+        active: true,
+        percent: 5,
+        phase: 'downloading',
+        message: `Downloading Vesper Hi-Fi v${remoteConfig.latestVersionName}...`,
+      });
+      const started = triggerNativeApkUpdate(url, remoteConfig.latestVersionName);
+      if (!started) {
+        setApkDownloadProgress({
+          active: false,
+          percent: 0,
+          phase: 'error',
+          message: 'Could not start Android APK installer bridge.',
+        });
+      }
+      return;
+    }
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.target = '_blank';
+    anchor.rel = 'noreferrer';
+    anchor.download = `Vesper-HiFi-v${remoteConfig.latestVersionName}.apk`;
+    anchor.click();
+  }, [installedVersion.isNativeApk, remoteConfig.apkDownloadUrl, remoteConfig.latestVersionName]);
+
   const handleNavigateSection = (section: AppSection) => {
+    if (section === 'equalizer' && !remoteConfig.enableEqualizer) {
+      return;
+    }
+    if (section === 'dac' && !remoteConfig.enableUsbDacMode) {
+      return;
+    }
+    if (section === 'equalizer' || section === 'dac') {
+      lastSubReturnSectionRef.current = activeSection;
+    }
     if (section === 'library' && activeSection === 'library') {
       setLibraryTab(theme.appStyle === 'material' ? 'songs' : 'hub');
     }
@@ -1517,6 +1794,37 @@ export default function App() {
     [currentTrack?.id, persisted.librarySettings.noDuplicatesInQueue]
   );
 
+  if (isAdminRoute) {
+    return (
+      <AdminConsoleView
+        initialConfig={remoteConfig}
+        onConfigPublished={(next) => {
+          setRemoteConfig(next);
+          try {
+            window.localStorage.setItem(REMOTE_CONFIG_CACHE_KEY, JSON.stringify(next));
+          } catch {
+            // ignore storage errors
+          }
+        }}
+        onApplyDefaultsLocally={(cfg) => {
+          handleUpdateTheme({
+            mode: cfg.defaultThemeMode,
+            appStyle: cfg.defaultAppStyle,
+            glassClarityPct: cfg.defaultGlassClarityPct,
+            accentColor: cfg.defaultAccentColor,
+            dynamicFromArt: false,
+          });
+        }}
+        onExitAdmin={() => {
+          if (typeof window !== 'undefined') {
+            window.history.pushState({}, '', '/');
+          }
+          setIsAdminRoute(false);
+        }}
+      />
+    );
+  }
+
   const isMaterial = theme.appStyle === 'material';
   const rootSurfaceClass = isMaterial
     ? effectiveThemeMode === 'light'
@@ -1533,16 +1841,18 @@ export default function App() {
       className={`relative min-h-screen overflow-x-hidden transition-colors duration-200 ${rootSurfaceClass}`}
       style={isMaterial ? { backgroundColor: 'var(--mat-bg)' } : undefined}
     >
-      {/* Luminous Seamless Ambient Backdrop for Frosted Glass Refraction (Mornye mode only) */}
-      {!isMaterial && effectiveThemeMode !== 'amoled' && (
+      {/* Ultra-clear Frosted Crystal Ambient Color Glow (active in Light, Dark & AMOLED) */}
+      {!isMaterial && (
         <div
           aria-hidden="true"
           className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
           style={{
             background:
               effectiveThemeMode === 'light'
-                ? `radial-gradient(circle 520px at 18% 16%, ${currentTrack?.dominantColor ?? effectiveAccent}30, transparent 72%), radial-gradient(circle 460px at 84% 78%, ${effectiveAccent}24, transparent 72%)`
-                : `radial-gradient(circle 620px at 16% 16%, ${currentTrack?.dominantColor ?? effectiveAccent}44, transparent 70%), radial-gradient(circle 560px at 84% 80%, ${effectiveAccent}30, transparent 70%), radial-gradient(circle 420px at 50% 45%, ${currentTrack?.dominantColor ?? effectiveAccent}1a, transparent 75%)`,
+                ? `radial-gradient(circle 540px at 18% 16%, ${currentTrack?.dominantColor ?? effectiveAccent}38, transparent 72%), radial-gradient(circle 480px at 84% 78%, ${effectiveAccent}2c, transparent 72%)`
+                : effectiveThemeMode === 'amoled'
+                ? `radial-gradient(circle 560px at 18% 14%, ${currentTrack?.dominantColor ?? effectiveAccent}30, transparent 72%), radial-gradient(circle 500px at 85% 82%, ${effectiveAccent}24, transparent 72%), radial-gradient(circle 380px at 50% 45%, ${effectiveAccent}12, transparent 76%)`
+                : `radial-gradient(circle 620px at 16% 16%, ${currentTrack?.dominantColor ?? effectiveAccent}48, transparent 70%), radial-gradient(circle 560px at 84% 80%, ${effectiveAccent}34, transparent 70%), radial-gradient(circle 420px at 50% 45%, ${currentTrack?.dominantColor ?? effectiveAccent}1e, transparent 75%)`,
           }}
         />
       )}
@@ -1569,19 +1879,87 @@ export default function App() {
       />
 
       <div className="relative z-10 flex min-h-screen min-w-0 flex-col">
-        <TopBar
-          activeSection={activeSection}
-          appStyle={theme.appStyle}
-          accentColor={effectiveAccent}
-          accentInkColor={accentInkColor}
-          language={persisted.librarySettings.language}
-          onNavigate={handleNavigateSection}
-        />
+        {activeSection !== 'playing' && (
+          <TopBar
+            activeSection={activeSection}
+            appStyle={theme.appStyle}
+            accentColor={effectiveAccent}
+            accentInkColor={accentInkColor}
+            language={persisted.librarySettings.language}
+            onNavigate={handleNavigateSection}
+          />
+        )}
 
-        <main className="mx-auto w-full min-w-0 max-w-7xl flex-1 px-4 md:px-8 pt-6 pb-40 md:pb-32">
+        <main
+          className={
+            activeSection === 'playing'
+              ? 'mx-auto w-full min-w-0 max-w-7xl flex-1 px-4 md:px-8 pt-3 pb-10'
+              : 'mx-auto w-full min-w-0 max-w-7xl flex-1 px-4 md:px-8 pt-6 pb-40 md:pb-32'
+          }
+        >
+          {/* Admin Announcement Banner */}
+          {remoteConfig.announcementBanner.trim() && !announcementDismissed && activeSection !== 'playing' && (
+            <div className="mb-4 vesper-glass flex items-center justify-between gap-3 rounded-2xl px-4 py-2.5 text-xs">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <Megaphone className="h-4 w-4 shrink-0" style={{ color: effectiveAccent }} aria-hidden="true" />
+                <span className="truncate font-medium text-slate-900 dark:text-zinc-100">
+                  {remoteConfig.announcementBanner}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAnnouncementDismissed(true)}
+                aria-label="Dismiss announcement"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-white/[0.08]"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
+          {/* In-App Update Available Banner */}
+          {hasUpdateAvailable && !updateBannerDismissed && activeSection !== 'playing' && (
+            <div className="mb-4 vesper-glass flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3 text-xs">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <Download className="h-4 w-4 shrink-0" style={{ color: effectiveAccent }} aria-hidden="true" />
+                <div className="min-w-0">
+                  <span className="font-semibold text-slate-900 dark:text-zinc-100">
+                    Vesper Hi-Fi v{remoteConfig.latestVersionName} available
+                  </span>
+                  <span className="ml-2 text-slate-500 dark:text-zinc-400">
+                    Build {remoteConfig.latestVersionCode}
+                  </span>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSettingsSubPage('updates');
+                    setActiveSection('settings');
+                  }}
+                  style={{ backgroundColor: effectiveAccent, color: accentInkColor }}
+                  className="min-h-[34px] rounded-full px-3.5 text-xs font-semibold hover:opacity-90"
+                >
+                  View Update
+                </button>
+                {!remoteConfig.mandatoryUpdate && (
+                  <button
+                    type="button"
+                    onClick={() => setUpdateBannerDismissed(true)}
+                    aria-label="Dismiss update notice"
+                    className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-white/[0.08]"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* Auto USB Exclusive Detection Banner */}
-          {usbExclusiveBanner && (
-            <div className="mb-4 flex items-center justify-between gap-3 rounded-2xl border border-slate-200 dark:border-white/[0.12] bg-white/90 dark:bg-white/[0.06] px-4 py-2.5 text-xs backdrop-blur-md">
+          {usbExclusiveBanner && remoteConfig.enableUsbDacMode && (
+            <div className="mb-4 vesper-glass flex items-center justify-between gap-3 rounded-2xl px-4 py-2.5 text-xs">
               <div className="flex min-w-0 items-center gap-2.5">
                 <Usb className="h-4 w-4 shrink-0" style={{ color: effectiveAccent }} aria-hidden="true" />
                 <span className="truncate font-mono font-medium text-slate-900 dark:text-zinc-100">
@@ -1640,8 +2018,8 @@ export default function App() {
                   handlePlayTrack(shuffled[0], shuffled);
                 }
               }}
-              onOpenEqualizer={() => setActiveSection('equalizer')}
-              onOpenDac={() => setActiveSection('dac')}
+              onOpenEqualizer={() => handleNavigateSection('equalizer')}
+              onOpenDac={() => handleNavigateSection('dac')}
               onOpenStats={() => {
                 setSettingsSubPage('stats');
                 setActiveSection('settings');
@@ -1674,7 +2052,6 @@ export default function App() {
               onGrantAndAutoScan={() => void triggerFolderPermissionAndScan()}
               onScanLocalFolder={() => void triggerFolderPermissionAndScan()}
               onPickAudioFiles={handlePickAudioFiles}
-              onUseDemoCatalogOnly={() => handleUpdateLibrarySettings({ showDemoLibrary: true })}
               onRescanLibrary={() => void handleRescanSavedFolder()}
               onImportM3u={(name, trackIds) => {
                 setPersisted((prev) => ({
@@ -1759,8 +2136,8 @@ export default function App() {
               onEditTags={(t) => setEditingTrack(t)}
               onTogglePureMode={() => handleUpdateDsp({ pureMode: !persisted.dsp.pureMode })}
               onConnectUsbDac={() => void handleConnectUsbDac()}
-              onOpenDacPanel={() => setActiveSection('dac')}
-              onOpenEqualizerPanel={() => setActiveSection('equalizer')}
+              onOpenDacPanel={() => handleNavigateSection('dac')}
+              onOpenEqualizerPanel={() => handleNavigateSection('equalizer')}
               onOpenFullLyrics={() => setFullLyricsOpen(true)}
               onAdjustLyricsOffset={handleAdjustLyricsOffset}
               onFetchOnlineLyrics={(t, force) => void handleFetchOnlineLyrics(t, force)}
@@ -1768,6 +2145,8 @@ export default function App() {
               onToggleLockQueue={() =>
                 handleUpdateLibrarySettings({ lockQueue: !persisted.librarySettings.lockQueue })
               }
+              onSetVolumeStep={handleSetVolumeStep}
+              onBack={() => setActiveSection(lastNonPlayerSectionRef.current)}
             />
           )}
 
@@ -1781,7 +2160,7 @@ export default function App() {
               onChangeDsp={handleUpdateDsp}
               onSelectPreset={handleSelectEqPreset}
               onSaveCustomPreset={handleSaveCustomPreset}
-              onBack={() => setActiveSection('playing')}
+              onBack={() => setActiveSection(lastSubReturnSectionRef.current)}
             />
           )}
 
@@ -1805,7 +2184,7 @@ export default function App() {
               onStepHardwareVolume={handleStepHardwareVolume}
               onSetVolumeStep={handleSetVolumeStep}
               onTogglePureMode={() => handleUpdateDsp({ pureMode: !persisted.dsp.pureMode })}
-              onBack={() => setActiveSection('playing')}
+              onBack={() => setActiveSection(lastSubReturnSectionRef.current)}
             />
           )}
 
@@ -1834,9 +2213,17 @@ export default function App() {
               onExportBackup={handleExportBackup}
               onImportBackup={(file) => void handleImportBackup(file)}
               onExportDiagnostics={handleExportDiagnostics}
-              onOpenEqualizer={() => setActiveSection('equalizer')}
-              onOpenDac={() => setActiveSection('dac')}
+              onOpenEqualizer={() => handleNavigateSection('equalizer')}
+              onOpenDac={() => handleNavigateSection('dac')}
               onPlayTrack={handlePlayTrack}
+              installedVersion={installedVersion}
+              remoteConfig={remoteConfig}
+              checkingUpdate={checkingUpdate}
+              updateCheckError={updateCheckError}
+              lastUpdateCheckAt={lastUpdateCheckAt}
+              apkDownloadProgress={apkDownloadProgress}
+              onCheckUpdates={() => void refreshRemoteConfig()}
+              onInstallUpdate={handleInstallAppUpdate}
             />
           )}
         </main>
@@ -1863,6 +2250,7 @@ export default function App() {
           track={currentTrack}
           currentTimeSec={currentTimeSec}
           isPlaying={isPlaying}
+          lyricsAnimationStyle={persisted.librarySettings.lyricsAnimationStyle}
           isFetchingOnline={isFetchingOnlineLyrics}
           onlineLookupError={onlineLookupError}
           onClose={() => setFullLyricsOpen(false)}

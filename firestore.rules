@@ -1,0 +1,134 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwnerAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'sakibulhasansami2026@gmail.com';
+    }
+
+    function isValidAppConfig(data) {
+      return data.keys().hasAll([
+          'latestVersionName',
+          'latestVersionCode',
+          'apkDownloadUrl',
+          'releaseNotes',
+          'mandatoryUpdate',
+          'enableOnlineLyrics',
+          'enableUsbDacMode',
+          'enableEqualizer',
+          'enableUpdatePrompt',
+          'announcementBanner',
+          'defaultThemeMode',
+          'defaultAppStyle',
+          'defaultGlassClarityPct',
+          'defaultAccentColor',
+          'updatedByEmail',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'latestVersionName',
+          'latestVersionCode',
+          'apkDownloadUrl',
+          'releaseNotes',
+          'mandatoryUpdate',
+          'enableOnlineLyrics',
+          'enableUsbDacMode',
+          'enableEqualizer',
+          'enableUpdatePrompt',
+          'announcementBanner',
+          'defaultThemeMode',
+          'defaultAppStyle',
+          'defaultGlassClarityPct',
+          'defaultAccentColor',
+          'updatedByEmail',
+          'updatedAt'
+        ])
+        && data.latestVersionName is string
+        && data.latestVersionName.size() >= 1
+        && data.latestVersionName.size() <= 32
+        && data.latestVersionName.matches('^[0-9]+\\.[0-9]+\\.[0-9]+(-[a-zA-Z0-9.]+)?$')
+        && data.latestVersionCode is int
+        && data.latestVersionCode >= 1
+        && data.latestVersionCode <= 999999
+        && data.apkDownloadUrl is string
+        && data.apkDownloadUrl.size() <= 1024
+        && (data.apkDownloadUrl == '' || data.apkDownloadUrl.matches('^https://.+'))
+        && data.releaseNotes is string
+        && data.releaseNotes.size() <= 2000
+        && data.mandatoryUpdate is bool
+        && data.enableOnlineLyrics is bool
+        && data.enableUsbDacMode is bool
+        && data.enableEqualizer is bool
+        && data.enableUpdatePrompt is bool
+        && data.announcementBanner is string
+        && data.announcementBanner.size() <= 280
+        && data.defaultThemeMode is string
+        && data.defaultThemeMode in ['system', 'dark', 'amoled', 'light']
+        && data.defaultAppStyle is string
+        && data.defaultAppStyle in ['mornye', 'material']
+        && data.defaultGlassClarityPct is int
+        && data.defaultGlassClarityPct >= 0
+        && data.defaultGlassClarityPct <= 100
+        && data.defaultAccentColor is string
+        && data.defaultAccentColor.size() == 7
+        && data.defaultAccentColor.matches('^#[0-9a-fA-F]{6}$')
+        && data.updatedByEmail is string
+        && data.updatedByEmail.size() <= 160
+        && data.updatedByEmail == request.auth.token.email
+        && data.updatedAt == request.time;
+    }
+
+    match /appConfig/{configId} {
+      allow get: if isValidId(configId) && configId == 'public';
+      allow list: if false;
+
+      allow create: if isOwnerAdmin()
+        && isValidId(configId)
+        && configId == 'public'
+        && isValidAppConfig(incoming());
+
+      allow update: if isOwnerAdmin()
+        && isValidId(configId)
+        && configId == 'public'
+        && isValidAppConfig(incoming())
+        && incoming().diff(resource.data).affectedKeys().hasOnly([
+          'latestVersionName',
+          'latestVersionCode',
+          'apkDownloadUrl',
+          'releaseNotes',
+          'mandatoryUpdate',
+          'enableOnlineLyrics',
+          'enableUsbDacMode',
+          'enableEqualizer',
+          'enableUpdatePrompt',
+          'announcementBanner',
+          'defaultThemeMode',
+          'defaultAppStyle',
+          'defaultGlassClarityPct',
+          'defaultAccentColor',
+          'updatedByEmail',
+          'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+  }
+}

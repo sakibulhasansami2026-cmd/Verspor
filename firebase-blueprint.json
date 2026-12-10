@@ -1,0 +1,109 @@
+{
+  "entities": {
+    "AppPublicConfig": {
+      "title": "AppPublicConfig",
+      "description": "Public remote configuration and latest Android APK release metadata published from /admin.",
+      "type": "object",
+      "properties": {
+        "latestVersionName": {
+          "type": "string",
+          "description": "Semantic version name (e.g. 1.0.0)",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(-[a-zA-Z0-9.]+)?$"
+        },
+        "latestVersionCode": {
+          "type": "integer",
+          "description": "Monotonically increasing Android versionCode"
+        },
+        "apkDownloadUrl": {
+          "type": "string",
+          "description": "Direct HTTPS URL to the downloadable Android APK file",
+          "maxLength": 1024
+        },
+        "releaseNotes": {
+          "type": "string",
+          "description": "Release changelog displayed in Settings -> App Updates",
+          "maxLength": 2000
+        },
+        "mandatoryUpdate": {
+          "type": "boolean",
+          "description": "Whether clients should prominently require updating to this release"
+        },
+        "enableOnlineLyrics": {
+          "type": "boolean",
+          "description": "Remote feature toggle for online synced lyrics fetching"
+        },
+        "enableUsbDacMode": {
+          "type": "boolean",
+          "description": "Remote feature toggle for USB DAC hardware control"
+        },
+        "enableEqualizer": {
+          "type": "boolean",
+          "description": "Remote feature toggle for Equalizer, PEQ & MSEB"
+        },
+        "enableUpdatePrompt": {
+          "type": "boolean",
+          "description": "Remote toggle enabling in-app update availability notifications"
+        },
+        "announcementBanner": {
+          "type": "string",
+          "description": "Optional notice banner shown on Home and Settings",
+          "maxLength": 280
+        },
+        "defaultThemeMode": {
+          "type": "string",
+          "enum": ["system", "dark", "amoled", "light"]
+        },
+        "defaultAppStyle": {
+          "type": "string",
+          "enum": ["mornye", "material"]
+        },
+        "defaultGlassClarityPct": {
+          "type": "integer",
+          "description": "Default glass clarity percentage (0..100)"
+        },
+        "defaultAccentColor": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "updatedByEmail": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when config was last published"
+        }
+      },
+      "required": [
+        "latestVersionName",
+        "latestVersionCode",
+        "apkDownloadUrl",
+        "releaseNotes",
+        "mandatoryUpdate",
+        "enableOnlineLyrics",
+        "enableUsbDacMode",
+        "enableEqualizer",
+        "enableUpdatePrompt",
+        "announcementBanner",
+        "defaultThemeMode",
+        "defaultAppStyle",
+        "defaultGlassClarityPct",
+        "defaultAccentColor",
+        "updatedByEmail",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/appConfig/{configId}": {
+      "schema": {
+        "$ref": "#/entities/AppPublicConfig"
+      },
+      "description": "Public singleton app configuration and APK update feed (document ID: public). Readable by all Vesper clients; writable exclusively by the verified owner admin."
+    }
+  }
+}

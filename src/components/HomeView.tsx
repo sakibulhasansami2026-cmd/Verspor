@@ -492,40 +492,36 @@ export function HomeView({
             <ChevronRight className="h-4 w-4 text-slate-400" aria-hidden="true" />
           </button>
 
-          {/* Tall Blurred-Fade Feature Cards (matching Mornye Home screenshot) */}
-          <div className="flex gap-3.5 overflow-x-auto no-scrollbar pb-1 sm:grid sm:grid-cols-3 lg:grid-cols-5 sm:overflow-visible">
-            {albums.slice(0, 5).map((alb) => (
+          {/* Compact Square Album Tiles (2-3 visible on mobile, 4-6 grid on desktop) */}
+          <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1 md:grid md:grid-cols-4 lg:grid-cols-6 md:overflow-visible">
+            {albums.slice(0, 6).map((alb) => (
               <button
                 key={alb.album}
                 type="button"
                 onClick={() => onPlayAlbum(alb.tracks)}
                 aria-label={`Play ${alb.album} by ${alb.artist}`}
-                className="group relative w-[68vw] max-w-[260px] shrink-0 sm:w-auto sm:max-w-none aspect-[3/4] overflow-hidden rounded-3xl text-left shadow-lg transition-transform hover:-translate-y-0.5 focus-visible:outline-2"
+                className="group relative w-[136px] sm:w-[152px] md:w-auto shrink-0 aspect-square overflow-hidden rounded-2xl text-left shadow-md transition-transform hover:-translate-y-0.5 focus-visible:outline-2"
                 style={{ backgroundColor: alb.dominantColor }}
               >
                 <AlbumCover
                   artUrl={alb.artUrl}
                   title={alb.album}
                   dominantColor={alb.dominantColor}
-                  size="lg"
+                  size="md"
                   className="h-full w-full rounded-none"
                 />
-                {/* Bottom scrim fade into rich gradient */}
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-x-0 bottom-0 h-[56%]"
+                  className="pointer-events-none absolute inset-x-0 bottom-0 h-[58%]"
                   style={{
-                    background: `linear-gradient(to top, rgba(8,10,16,0.92) 0%, ${alb.dominantColor}cc 52%, transparent 100%)`,
+                    background: `linear-gradient(to top, rgba(8,10,16,0.92) 0%, ${alb.dominantColor}bd 55%, transparent 100%)`,
                   }}
                 />
-                <div className="absolute inset-x-0 bottom-0 p-4 space-y-0.5 text-white">
-                  <div className="text-[11px] font-medium text-white/75">
-                    {alb.isHiRes ? 'Hi-Res Album' : 'Album'}
-                  </div>
-                  <div className="font-display text-base font-semibold leading-snug line-clamp-2 text-white">
+                <div className="absolute inset-x-0 bottom-0 p-2.5 space-y-0.5 text-white">
+                  <div className="font-display text-[13px] font-semibold leading-tight truncate text-white">
                     {alb.album}
                   </div>
-                  <div className="truncate text-xs text-white/80">
+                  <div className="truncate text-[11px] text-white/75">
                     {alb.artist}
                   </div>
                 </div>
@@ -713,6 +709,45 @@ export function HomeView({
               )}
               <span>{isScanning ? 'Scanning...' : 'Allow & Auto-Scan'}</span>
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Empty-State Quick Studio Card when no local tracks loaded yet */}
+      {tracks.length === 0 && (
+        <div className="vesper-glass rounded-3xl p-6 sm:p-8 text-center space-y-4">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-900/5 dark:bg-white/[0.08]">
+            <AudioLines className="h-7 w-7" style={{ color: accentColor }} aria-hidden="true" />
+          </div>
+          <div className="mx-auto max-w-md space-y-1.5">
+            <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-zinc-100">
+              Your Music Library Is Empty
+            </h2>
+            <p className="text-xs leading-relaxed text-slate-500 dark:text-zinc-400">
+              Grant storage access or select local FLAC, WAV, ALAC, or MP3 files above to build your offline collection.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+            {onOpenEqualizer && (
+              <button
+                type="button"
+                onClick={onOpenEqualizer}
+                className="vesper-glass-subtle inline-flex min-h-[40px] items-center gap-2 rounded-full px-4 text-xs font-semibold text-slate-800 dark:text-zinc-100 hover:bg-white dark:hover:bg-white/[0.12]"
+              >
+                <AudioLines className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
+                <span>Open 10-Band EQ</span>
+              </button>
+            )}
+            {onOpenDac && (
+              <button
+                type="button"
+                onClick={onOpenDac}
+                className="vesper-glass-subtle inline-flex min-h-[40px] items-center gap-2 rounded-full px-4 text-xs font-semibold text-slate-800 dark:text-zinc-100 hover:bg-white dark:hover:bg-white/[0.12]"
+              >
+                <Usb className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
+                <span>USB DAC Studio</span>
+              </button>
+            )}
           </div>
         </div>
       )}

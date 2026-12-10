@@ -150,23 +150,25 @@ export function EqualizerView({
     .join(' ');
 
   return (
-    <section className="space-y-6">
-      <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
-        <div className="space-y-2">
-          <button
-            type="button"
-            onClick={onBack}
-            className="inline-flex min-h-[34px] items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Back to Now Playing</span>
-          </button>
-          <h1 className="font-display text-2xl md:text-3xl font-semibold tracking-tight text-slate-900 dark:text-zinc-50">
-            MSEB, Parametric EQ & DSP
-          </h1>
-          <p className="text-sm text-slate-500 dark:text-zinc-400">
-            64-bit float tone shaping with MSEB tuner, 10-band Graphic EQ, unlimited Parametric EQ, and headphone crossfeed.
-          </p>
+    <section className="space-y-3.5 sm:space-y-5">
+      <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
+        <div className="flex items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <button
+              type="button"
+              onClick={onBack}
+              className="inline-flex min-h-[32px] items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Back</span>
+            </button>
+            <h1 className="font-display text-xl sm:text-2xl md:text-3xl font-semibold tracking-tight text-slate-900 dark:text-zinc-50">
+              Equalizer &amp; DSP
+            </h1>
+            <p className="hidden sm:block text-xs text-slate-500 dark:text-zinc-400">
+              10-band Graphic EQ, MSEB tonal shaping, unlimited Parametric EQ, and crossfeed.
+            </p>
+          </div>
         </div>
 
         {/* Pure Mode vs DSP Mode Toggle */}
@@ -179,60 +181,60 @@ export function EqualizerView({
             type="button"
             onClick={() => onChangeDsp({ pureMode: true })}
             style={dsp.pureMode ? { backgroundColor: accentColor, color: accentInkColor } : undefined}
-            className={`min-h-[40px] rounded-lg px-2.5 sm:px-4 py-1.5 text-[11px] sm:text-xs font-semibold text-center transition-colors ${
+            className={`min-h-[36px] rounded-lg px-2.5 sm:px-4 py-1 text-[11px] sm:text-xs font-semibold text-center whitespace-nowrap transition-colors ${
               dsp.pureMode ? '' : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100'
             }`}
           >
-            Pure Mode (Bit-Perfect)
+            Pure Bit-Perfect
           </button>
           <button
             type="button"
             onClick={() => onChangeDsp({ pureMode: false, eqEnabled: true })}
-            className={`min-h-[40px] rounded-lg px-2.5 sm:px-4 py-1.5 text-[11px] sm:text-xs font-semibold text-center transition-colors ${
+            className={`min-h-[36px] rounded-lg px-2.5 sm:px-4 py-1 text-[11px] sm:text-xs font-semibold text-center whitespace-nowrap transition-colors ${
               !dsp.pureMode
                 ? 'bg-slate-900 text-white dark:bg-zinc-100 dark:text-zinc-950'
                 : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100'
             }`}
           >
-            DSP Mode (EQ + MSEB)
+            DSP Active (EQ)
           </button>
         </div>
       </div>
 
       {isPureBypassed && (
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-amber-500/35 bg-amber-500/10 px-5 py-4 text-sm text-slate-800 dark:text-amber-200">
-          <div className="flex items-center gap-3">
-            <ShieldCheck className="h-5 w-5 shrink-0" style={{ color: accentColor }} aria-hidden="true" />
-            <span>
-              <strong>Pure Bit-Perfect Mode is active.</strong> MSEB, EQ, Crossfeed, and ReplayGain are bypassed for unmodified PCM streaming.
+        <div className="flex items-center justify-between gap-2.5 rounded-2xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-slate-800 dark:text-amber-200">
+          <div className="flex min-w-0 items-center gap-2">
+            <ShieldCheck className="h-4 w-4 shrink-0" style={{ color: accentColor }} aria-hidden="true" />
+            <span className="truncate">
+              <strong>Pure Mode active</strong> — EQ bypassed for bit-perfect PCM
             </span>
           </div>
           <button
             type="button"
             onClick={() => onChangeDsp({ pureMode: false, eqEnabled: true })}
             style={{ backgroundColor: accentColor, color: accentInkColor }}
-            className="min-h-[38px] rounded-xl px-4 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 hover:opacity-90"
+            className="min-h-[32px] rounded-lg px-3 py-1 text-[11px] font-semibold whitespace-nowrap shrink-0 hover:opacity-90"
           >
-            Switch to DSP Mode
+            Enable DSP
           </button>
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         {/* Left 8 Columns: MSEB / Graphic EQ / Parametric EQ */}
-        <div className="min-w-0 lg:col-span-8 rounded-3xl border border-slate-200 dark:border-white/[0.08] bg-white/85 dark:bg-[#11131b]/90 p-5 md:p-6 backdrop-blur-md space-y-5">
+        <div className="min-w-0 lg:col-span-8 rounded-3xl border border-slate-200 dark:border-white/[0.08] bg-white/85 dark:bg-[#11131b]/90 p-3.5 sm:p-5 md:p-6 backdrop-blur-md space-y-3.5">
           {/* Sub-Tabs */}
-          <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center justify-between gap-2">
             <div
               role="tablist"
               aria-label="Equalizer engines"
-              className="flex flex-wrap sm:inline-flex max-w-full rounded-xl border border-slate-200 dark:border-white/[0.08] bg-slate-100 dark:bg-black/30 p-1 gap-1"
+              className="grid flex-1 sm:flex-none grid-cols-3 rounded-xl border border-slate-200 dark:border-white/[0.08] bg-slate-100 dark:bg-black/30 p-1 gap-1"
             >
               {(
                 [
-                  { id: 'mseb', label: 'MSEB Tuner' },
-                  { id: 'graphic', label: '10-Band Graphic' },
-                  { id: 'parametric', label: 'Parametric EQ' },
+                  { id: 'mseb', label: 'MSEB' },
+                  { id: 'graphic', label: '10-Band' },
+                  { id: 'parametric', label: 'Parametric' },
                 ] as { id: EqSubTab; label: string }[]
               ).map((tab) => (
                 <button
@@ -248,7 +250,7 @@ export function EqualizerView({
                       onChangeDsp({ eqMode: 'parametric' });
                     }
                   }}
-                  className={`min-h-[36px] rounded-lg px-3.5 text-xs font-semibold whitespace-nowrap transition-colors ${
+                  className={`min-h-[34px] rounded-lg px-2 sm:px-3.5 text-[11px] sm:text-xs font-semibold whitespace-nowrap transition-colors ${
                     subTab === tab.id
                       ? 'bg-slate-900 text-white dark:bg-zinc-100 dark:text-zinc-950'
                       : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100'
@@ -274,13 +276,13 @@ export function EqualizerView({
                     ? { backgroundColor: `${accentColor}22`, borderColor: `${accentColor}66`, color: accentColor }
                     : undefined
                 }
-                className={`min-h-[36px] rounded-lg px-3 text-xs font-semibold border transition-colors ${
+                className={`min-h-[34px] shrink-0 rounded-lg px-2.5 sm:px-3 text-[11px] sm:text-xs font-semibold border whitespace-nowrap transition-colors ${
                   dsp.eqEnabled && !dsp.pureMode
                     ? ''
                     : 'bg-slate-100 dark:bg-white/[0.06] text-slate-600 dark:text-zinc-400 border-slate-200 dark:border-white/[0.08]'
                 }`}
               >
-                {dsp.eqEnabled && !dsp.pureMode ? 'EQ: Enabled' : 'EQ: Bypassed'}
+                {dsp.eqEnabled && !dsp.pureMode ? 'EQ On' : 'Bypassed'}
               </button>
             )}
           </div>
@@ -396,9 +398,9 @@ export function EqualizerView({
 
           {/* SUBTAB 2: 10-BAND GRAPHIC EQ */}
           {subTab === 'graphic' && (
-            <div className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
                   {presets.map((preset) => {
                     const active = dsp.activePresetId === preset.id;
                     return (
@@ -407,7 +409,7 @@ export function EqualizerView({
                         type="button"
                         onClick={() => onSelectPreset(preset)}
                         style={active ? { backgroundColor: accentColor, color: accentInkColor } : undefined}
-                        className={`min-h-[34px] rounded-lg px-3 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
+                        className={`min-h-[32px] shrink-0 rounded-lg px-2.5 py-1 text-[11px] sm:text-xs font-medium whitespace-nowrap transition-colors ${
                           active
                             ? ''
                             : 'bg-slate-100 dark:bg-white/[0.06] text-slate-700 dark:text-zinc-300 hover:bg-slate-200/70 dark:hover:bg-white/[0.1]'
@@ -427,54 +429,87 @@ export function EqualizerView({
                       bandGains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
                     })
                   }
-                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-white/[0.04] px-3 text-xs text-slate-700 dark:text-zinc-300"
+                  className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg border border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-white/[0.04] px-2.5 text-[11px] sm:text-xs text-slate-700 dark:text-zinc-300"
                 >
-                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <RotateCcw className="h-3 w-3" aria-hidden="true" />
                   <span>Flatten</span>
                 </button>
               </div>
 
-              <div className="rounded-2xl border border-slate-200 dark:border-white/[0.06] bg-slate-900 dark:bg-black/35 p-2.5">
-                <svg viewBox="0 0 600 100" className="h-16 w-full" aria-hidden="true">
-                  <line x1="0" y1="50" x2="600" y2="50" stroke="rgba(255,255,255,0.14)" strokeDasharray="4 4" />
-                  <polyline
-                    fill="none"
-                    stroke={isPureBypassed ? '#71717a' : accentColor}
-                    strokeWidth="2.5"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    points={curvePoints}
-                  />
-                </svg>
-              </div>
+              <div className="rounded-3xl border border-slate-200/80 dark:border-white/[0.1] bg-slate-950/95 dark:bg-black/45 p-3 sm:p-5 space-y-3 shadow-inner">
+                {/* Frequency Response Curve Console */}
+                <div className="relative rounded-2xl border border-white/[0.08] bg-black/50 px-2 py-2.5 overflow-hidden">
+                  <svg viewBox="0 0 600 100" className="h-16 sm:h-20 w-full" aria-hidden="true">
+                    <defs>
+                      <linearGradient id="vesper-eq-fill" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor={isPureBypassed ? '#71717a' : accentColor} stopOpacity="0.42" />
+                        <stop offset="100%" stopColor={isPureBypassed ? '#71717a' : accentColor} stopOpacity="0.02" />
+                      </linearGradient>
+                    </defs>
+                    <line x1="0" y1="18" x2="600" y2="18" stroke="rgba(255,255,255,0.06)" />
+                    <line x1="0" y1="50" x2="600" y2="50" stroke="rgba(255,255,255,0.16)" strokeDasharray="4 4" />
+                    <line x1="0" y1="82" x2="600" y2="82" stroke="rgba(255,255,255,0.06)" />
+                    <polygon
+                      fill="url(#vesper-eq-fill)"
+                      points={`0,100 ${curvePoints} 600,100`}
+                    />
+                    <polyline
+                      fill="none"
+                      stroke={isPureBypassed ? '#71717a' : accentColor}
+                      strokeWidth="2.8"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      points={curvePoints}
+                    />
+                  </svg>
+                  <div className="pointer-events-none absolute inset-y-2 right-2 flex flex-col justify-between font-mono text-[9px] text-white/35">
+                    <span>+12</span>
+                    <span>0 dB</span>
+                    <span>-12</span>
+                  </div>
+                </div>
 
-              <div className="grid grid-cols-5 sm:grid-cols-10 gap-3 pt-1">
-                {EQ_FREQUENCIES.map((freq, idx) => {
-                  const gain = dsp.bandGains[idx] ?? 0;
-                  return (
-                    <div key={freq} className="flex flex-col items-center gap-1.5">
-                      <span className="font-mono text-[11px] tabular-nums" style={{ color: accentColor }}>
-                        {gain > 0 ? `+${gain.toFixed(1)}` : gain.toFixed(1)}
-                      </span>
-                      <label htmlFor={`eq-band-${freq}`} className="sr-only">
-                        {freq} Hz band gain in dB
-                      </label>
-                      <input
-                        id={`eq-band-${freq}`}
-                        type="range"
-                        min={-12}
-                        max={12}
-                        step={0.5}
-                        value={gain}
-                        onChange={(e) => handleBandChange(idx, Number(e.target.value))}
-                        className="vesper-slider h-24 w-6 [writing-mode:vertical-lr] [direction:rtl]"
-                      />
-                      <span className="font-mono text-[11px] text-slate-500 dark:text-zinc-400">
-                        {formatFreqLabel(freq)}
-                      </span>
-                    </div>
-                  );
-                })}
+                {/* All 10 GEQ Faders in ONE Horizontal Row */}
+                <div
+                  data-testid="eq-10band-row"
+                  className="grid grid-cols-10 gap-0.5 sm:gap-2 pt-1"
+                >
+                  {EQ_FREQUENCIES.map((freq, idx) => {
+                    const gain = dsp.bandGains[idx] ?? 0;
+                    return (
+                      <div key={freq} className="min-w-0 flex flex-col items-center gap-1.5">
+                        <span
+                          className="font-mono text-[9px] sm:text-[11px] font-semibold tabular-nums leading-none"
+                          style={{ color: isPureBypassed ? '#a1a1aa' : accentColor }}
+                        >
+                          {gain > 0 ? `+${gain.toFixed(0)}` : gain.toFixed(0)}
+                        </span>
+                        <label htmlFor={`eq-band-${freq}`} className="sr-only">
+                          {freq} Hz band gain in dB
+                        </label>
+                        <div className="relative flex h-32 sm:h-36 w-full items-center justify-center rounded-xl bg-white/[0.03] py-1.5">
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-x-1 top-1/2 h-px bg-white/15"
+                          />
+                          <input
+                            id={`eq-band-${freq}`}
+                            type="range"
+                            min={-12}
+                            max={12}
+                            step={0.5}
+                            value={gain}
+                            onChange={(e) => handleBandChange(idx, Number(e.target.value))}
+                            className="vesper-slider relative z-10 h-28 sm:h-32 w-5 sm:w-6 [writing-mode:vertical-lr] [direction:rtl]"
+                          />
+                        </div>
+                        <span className="font-mono text-[9px] sm:text-[11px] font-medium text-zinc-400 whitespace-nowrap">
+                          {formatFreqLabel(freq)}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
 
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-t border-slate-200 dark:border-white/[0.06] pt-4">

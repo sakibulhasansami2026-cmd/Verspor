@@ -7,6 +7,7 @@ import type {
   FolderNode,
   LyricLine,
   LyricWordToken,
+  LyricsAnimationStyle,
   MsebSettings,
   NestedFolderNode,
   RepeatMode,
@@ -913,4 +914,149 @@ export function computeListeningStats(tracks: Track[]): ListeningStatsSummary {
     topGenre,
   };
 }
+
+export function clampSeekSec(seconds: number, durationSec: number | null | undefined): number {
+  if (!Number.isFinite(seconds) || seconds <= 0) return 0;
+  if (durationSec && Number.isFinite(durationSec) && durationSec > 0.2) {
+    return Math.min(seconds, Math.max(0, durationSec - 0.05));
+  }
+  return seconds;
+}
+
+export function shouldUseHardwareVolume(
+  dac: Pick<DacDeviceProfile, 'hasHardwareVolume' | 'usbExclusiveMode' | 'connectionType'>,
+  hasNativeVolumeBridge: boolean
+): boolean {
+  if (hasNativeVolumeBridge) return true;
+  if (!dac.hasHardwareVolume) return false;
+  return dac.usbExclusiveMode || dac.connectionType === 'USB-C OTG';
+}
+
+export interface GlassSurfaceTokens {
+  topRgba: string;
+  midRgba: string;
+  bottomRgba: string;
+  subtleRgba: string;
+  surfaceAlpha: number;
+  blurPx: number;
+  outlineAlpha: number;
+}
+
+export function computeGlassSurfaceTokens(params: {
+  clarityPct: number;
+  mode: 'light' | 'dark' | 'amoled';
+  alwaysUseBlur: boolean;
+  glassOutlines: boolean;
+}): GlassSurfaceTokens {
+  const clamped = Math.max(0, Math.min(100, Number.isFinite(params.clarityPct) ? params.clarityPct : 82));
+  const clarity = clamped / 100;
+  const blurPx = params.alwaysUseBlur ? Math.round(8 + clarity * 8) : 0;
+
+  if (params.mode === 'light') {
+    const surfaceAlpha = Math.round((0.88 - clarity * 0.78) * 1000) / 1000;
+    const midAlpha = Math.round(Math.max(0.03, surfaceAlpha - 0.06) * 1000) / 1000;
+    const botAlpha = Math.round(Math.max(0.06, surfaceAlpha - 0.02) * 1000) / 1000;
+    const subtleAlpha = Math.round(Math.max(0.08, surfaceAlpha - 0.04) * 1000) / 1000;
+    const outlineAlpha = params.glassOutlines
+      ? Math.round((0.1 + clarity * 0.05) * 1000) / 1000
+      : 0;
+
+    return {
+      topRgba: `rgba(255, 255, 255, ${surfaceAlpha.toFixed(3)})`,
+      midRgba: `rgba(255, 255, 255, ${midAlpha.toFixed(3)})`,
+      bottomRgba: `rgba(255, 255, 255, ${botAlpha.toFixed(3)})`,
+      subtleRgba: `rgba(255, 255, 255, ${subtleAlpha.toFixed(3)})`,
+      surfaceAlpha,
+      blurPx,
+      outlineAlpha,
+    };
+  }
+
+  // Dark & AMOLED: fade neutral dark charcoal tint strictly from 0.86 (frosted) -> 0.00 (pure clear)
+  // without injecting white brightness wash.
+  const surfaceAlpha = Math.round(0.86 * Math.pow(1 - clarity, 1.35) * 1000) / 1000;
+  const midAlpha = Math.round(surfaceAlpha * 0.92 * 1000) / 1000;
+  const botAlpha = Math.round(surfaceAlpha * 0.98 * 1000) / 1000;
+  const subtleAlpha = Math.round((surfaceAlpha * 0.86 + 0.02) * 1000) / 1000;
+  const outlineAlpha = params.glassOutlines
+    ? Math.round((0.12 + clarity * 0.07) * 1000) / 1000
+    : 0;
+
+  return {
+    topRgba: `rgba(15, 18, 25, ${surfaceAlpha.toFixed(3)})`,
+    midRgba: `rgba(15, 18, 25, ${midAlpha.toFixed(3)})`,
+    bottomRgba: `rgba(15, 18, 25, ${botAlpha.toFixed(3)})`,
+    subtleRgba: `rgba(15, 18, 25, ${subtleAlpha.toFixed(3)})`,
+    surfaceAlpha,
+    blurPx,
+    outlineAlpha,
+  };
+}
+
+export interface LyricsAnimationOption {
+  id: LyricsAnimationStyle;
+  label: string;
+  description: string;
+}
+
+export const LYRICS_ANIMATION_OPTIONS: LyricsAnimationOption[] = [
+  {
+    id: 'apple-flow',
+    label: 'Apple Flow',
+    description: 'Fluid vertical flow with soft depth blur on distant lines',
+  },
+  {
+    id: 'smooth-fade',
+    label: 'Smooth Fade',
+    description: 'Silky opacity crossfade with steady line placement',
+  },
+  {
+    id: 'gentle-lift',
+    label: 'Gentle Lift',
+    description: 'Soft upward glide as each active lyric settles in',
+  },
+  {
+    id: 'focus-scale',
+    label: 'Focus Scale',
+    description: 'Smooth focal magnification on the active lyric line',
+  },
+  {
+    id: 'instant',
+    label: 'Instant',
+    description: 'Zero-delay crisp line switching without motion',
+  },
+];
+
+export type LyricLineVisualState =
+  | 'active'
+  | 'near-past'
+  | 'near-upcoming'
+  | 'past'
+  | 'upcoming';
+
+export function resolveLyricsAnimationStyle(style: string | undefined | null): LyricsAnimationStyle {
+  if (
+    style === 'apple-flow' ||
+    style === 'smooth-fade' ||
+    style === 'gentle-lift' ||
+    style === 'focus-scale' ||
+    style === 'instant'
+  ) {
+    return style;
+  }
+  return 'apple-flow';
+}
+
+export function getLyricLineVisualState(
+  lineIndex: number,
+  activeIndex: number
+): LyricLineVisualState {
+  if (activeIndex < 0) return 'upcoming';
+  if (lineIndex === activeIndex) return 'active';
+  const diff = lineIndex - activeIndex;
+  if (diff === -1) return 'near-past';
+  if (diff === 1) return 'near-upcoming';
+  return diff < 0 ? 'past' : 'upcoming';
+}
+
 

@@ -293,10 +293,10 @@ export function AppearanceSettingsPage({
             </div>
 
             <div
-              className="grid grid-cols-3 rounded-full p-1 border"
+              className="grid grid-cols-3 rounded-full p-1 border backdrop-blur-md"
               style={{
-                backgroundColor: `rgba(255, 255, 255, ${(0.04 + (1 - clarityFraction) * 0.08).toFixed(2)})`,
-                borderColor: theme.glassOutlines ? 'rgba(255, 255, 255, 0.14)' : 'transparent',
+                backgroundColor: `rgba(255, 255, 255, ${(0.03 + (1 - clarityFraction) * 0.09).toFixed(3)})`,
+                borderColor: theme.glassOutlines ? 'rgba(255, 255, 255, 0.18)' : 'transparent',
               }}
             >
               <div className="flex flex-col items-center justify-center py-2 text-[10px] text-slate-500 dark:text-zinc-400">
@@ -426,27 +426,35 @@ export function AppearanceSettingsPage({
               />
             </div>
 
-            {/* Glass Clarity Preview Pill & Slider (Mornye Glass only) */}
+            {/* Glass Transparency Live Preview & Slider */}
             <div className="space-y-3 border-t border-slate-200/70 dark:border-white/[0.06] pt-4">
               <div>
-                <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">Glass clarity</div>
+                <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                  Glass transparency
+                </div>
                 <p className="text-xs text-slate-500 dark:text-zinc-400">
-                  Adjust transparency in glass menus and navigation. Text contrast is preserved.
+                  Control panel opacity from frosted tint to pure clear crystal without changing screen brightness.
                 </p>
               </div>
 
               <div
-                className="relative overflow-hidden rounded-full p-1.5"
+                className="relative overflow-hidden rounded-2xl p-2"
                 style={{
-                  background: `linear-gradient(90deg, ${accentColor} 0%, #2dd4bf 55%, #d99b52 100%)`,
+                  background: `linear-gradient(120deg, ${accentColor} 0%, #0f766e 50%, #9333ea 100%)`,
                 }}
               >
                 <div
-                  className="flex items-center justify-between rounded-full px-4 py-2 text-white"
+                  className="flex items-center justify-between rounded-xl px-4 py-2.5 text-white transition-colors duration-150"
                   style={{
-                    backgroundColor: `rgba(12, 16, 28, ${(0.55 - clarityFraction * 0.42).toFixed(2)})`,
-                    border: theme.glassOutlines ? '1px solid rgba(255, 255, 255, 0.35)' : '1px solid transparent',
-                    backdropFilter: theme.alwaysUseBlur ? 'blur(12px)' : 'none',
+                    backgroundColor: `rgba(15, 18, 25, ${(
+                      0.86 * Math.pow(1 - theme.glassClarityPct / 100, 1.35)
+                    ).toFixed(3)})`,
+                    border: theme.glassOutlines
+                      ? `1px solid rgba(255, 255, 255, ${(0.18 + (theme.glassClarityPct / 100) * 0.26).toFixed(3)})`
+                      : '1px solid transparent',
+                    backdropFilter: theme.alwaysUseBlur
+                      ? `blur(${Math.round(8 + (theme.glassClarityPct / 100) * 8)}px)`
+                      : 'none',
                   }}
                 >
                   <span className="text-sm font-medium">Vesper Glass</span>
@@ -457,20 +465,20 @@ export function AppearanceSettingsPage({
               <div className="space-y-1">
                 <input
                   type="range"
-                  aria-label="Glass clarity"
+                  aria-label="Glass transparency"
                   min={0}
                   max={100}
                   step={2}
                   value={theme.glassClarityPct}
                   onChange={(e) => {
                     const val = Number(e.target.value);
-                    onUpdateTheme({ glassClarityPct: val, glassIntensityPct: Math.max(25, val) });
+                    onUpdateTheme({ glassClarityPct: val });
                   }}
                   className="vesper-slider w-full"
                 />
                 <div className="flex justify-between text-[11px] text-slate-500 dark:text-zinc-400">
-                  <span>Tinted</span>
-                  <span>Clear</span>
+                  <span>Frosted (0%)</span>
+                  <span>Pure Clear (100%)</span>
                 </div>
               </div>
             </div>

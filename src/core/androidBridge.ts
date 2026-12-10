@@ -34,13 +34,40 @@ export interface NativeAndroidUsbDac {
   hasHardwareVolume?: boolean;
 }
 
+export interface NativePlaybackSnapshot {
+  nativeActive: boolean;
+  trackId: string | null;
+  positionSec: number;
+  durationSec: number;
+  isPlaying: boolean;
+}
+
 export interface VesperAndroidBridgeApi {
   hasAudioPermission?: () => boolean;
   requestAudioPermission?: () => Promise<boolean> | boolean;
   scanAllDeviceAudio?: () => Promise<string | NativeAndroidTrackRecord[]> | string | NativeAndroidTrackRecord[];
   getConnectedUsbDacs?: () => Promise<string | NativeAndroidUsbDac[]> | string | NativeAndroidUsbDac[];
   updateMediaNotification?: (payloadJson: string) => void;
+  setHardwareVolume?: (step100: number, vendorId: number, productId: number) => number;
+  getHardwareVolume?: () => number;
+  requestUsbHardwareAccess?: () => boolean;
+  playNativeQueue?: (
+    queueJson: string,
+    startIndex: IntOrNum,
+    startSec: number,
+    speed: number,
+    pureMode: boolean,
+    bandGainsJson: string,
+    repeatMode: string,
+    shuffle: boolean
+  ) => boolean;
+  controlNativePlayback?: (action: string, value: number, extraJson: string) => boolean;
+  getNativePlaybackSnapshot?: () => string;
+  getAppVersionInfo?: () => string;
+  downloadAndInstallApk?: (apkUrl: string, versionName: string) => boolean;
 }
+
+type IntOrNum = number;
 
 export type PlatformScanMode = 'native-android-apk' | 'desktop-directory-picker' | 'mobile-web-picker';
 
@@ -64,6 +91,15 @@ export function getPlatformScanMode(): PlatformScanMode {
     return 'desktop-directory-picker';
   }
   return 'mobile-web-picker';
+}
+
+export function hasNativePlaybackEngine(): boolean {
+  return Boolean(getAndroidBridge()?.playNativeQueue);
+}
+
+export function isNativeAndroidMediaUri(uri: string | null | undefined): boolean {
+  if (!uri) return false;
+  return uri.includes('/vesper-media/') || uri.startsWith('content://');
 }
 
 export function checkNativeAudioPermission(): boolean | null {
@@ -184,6 +220,117 @@ export async function getNativeAndroidUsbDacs(): Promise<NativeAndroidUsbDac[]> 
   }
 }
 
+export function setNativeHardwareVolume(
+  step100: number,
+  vendorId = 0,
+  productId = 0
+): number | null {
+  const bridge = getAndroidBridge();
+  if (!bridge?.setHardwareVolume) return null;
+  try {
+    return bridge.setHardwareVolume(
+      Math.max(0, Math.min(100, Math.round(step100))),
+      vendorId || 0,
+      productId || 0
+    );
+  } catch {
+    return null;
+  }
+}
+
+export function getNativeHardwareVolume(): number | null {
+  const bridge = getAndroidBridge();
+  if (!bridge?.getHardwareVolume) return null;
+  try {
+    return bridge.getHardwareVolume();
+  } catch {
+    return null;
+  }
+}
+
+export function requestNativeUsbHardwareAccess(): boolean {
+  const bridge = getAndroidBridge();
+  if (!bridge?.requestUsbHardwareAccess) return false;
+  try {
+    return Boolean(bridge.requestUsbHardwareAccess());
+  } catch {
+    return false;
+  }
+}
+
+export function playNativeQueueOnAndroid(params: {
+  queue: Track[];
+  startIndex: number;
+  startSec: number;
+  speed: number;
+  pureMode: boolean;
+  bandGains: number[];
+  repeatMode: string;
+  shuffle: boolean;
+}): boolean {
+  const bridge = getAndroidBridge();
+  if (!bridge?.playNativeQueue || params.queue.length === 0) return false;
+  try {
+    const payload = params.queue
+      .filter((t) => isNativeAndroidMediaUri(t.objectUrl))
+      .map((t) => ({
+        id: t.id,
+        uri: t.objectUrl,
+        title: t.title,
+        artist: t.artist,
+        album: t.album,
+        artUrl: t.artUrl ?? '',
+        durationSec: t.durationSec,
+      }));
+    if (payload.length === 0) return false;
+    const startTrack = params.queue[params.startIndex];
+    const mappedIndex = Math.max(
+      0,
+      payload.findIndex((item) => item.id === startTrack?.id)
+    );
+    return Boolean(
+      bridge.playNativeQueue(
+        JSON.stringify(payload),
+        mappedIndex,
+        params.startSec,
+        params.speed,
+        params.pureMode,
+        JSON.stringify(params.bandGains),
+        params.repeatMode,
+        params.shuffle
+      )
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function controlNativePlaybackOnAndroid(
+  action: 'play' | 'pause' | 'toggle' | 'seek' | 'next' | 'prev' | 'speed' | 'dsp' | 'stop',
+  value = 0,
+  extra?: Record<string, unknown>
+): boolean {
+  const bridge = getAndroidBridge();
+  if (!bridge?.controlNativePlayback) return false;
+  try {
+    return Boolean(bridge.controlNativePlayback(action, value, extra ? JSON.stringify(extra) : '{}'));
+  } catch {
+    return false;
+  }
+}
+
+export function getNativePlaybackSnapshot(): NativePlaybackSnapshot | null {
+  const bridge = getAndroidBridge();
+  if (!bridge?.getNativePlaybackSnapshot) return null;
+  try {
+    const raw = bridge.getNativePlaybackSnapshot();
+    const parsed = JSON.parse(raw) as NativePlaybackSnapshot;
+    return parsed && typeof parsed.nativeActive === 'boolean' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 export function notifyNativePlaybackState(params: {
   track: Track | null;
   isPlaying: boolean;
@@ -206,5 +353,40 @@ export function notifyNativePlaybackState(params: {
     );
   } catch {
     // Ignore native bridge notification errors
+  }
+}
+
+export interface NativeAppVersionPayload {
+  versionName: string;
+  versionCode: number;
+  packageName: string;
+}
+
+export function getNativeAppVersionInfo(): NativeAppVersionPayload | null {
+  const bridge = getAndroidBridge();
+  if (!bridge?.getAppVersionInfo) return null;
+  try {
+    const raw = bridge.getAppVersionInfo();
+    const parsed = JSON.parse(raw) as Partial<NativeAppVersionPayload>;
+    if (typeof parsed.versionName === 'string' && typeof parsed.versionCode === 'number') {
+      return {
+        versionName: parsed.versionName,
+        versionCode: parsed.versionCode,
+        packageName: parsed.packageName || 'com.vesper.hifi',
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function triggerNativeApkUpdate(apkUrl: string, versionName: string): boolean {
+  const bridge = getAndroidBridge();
+  if (!bridge?.downloadAndInstallApk) return false;
+  try {
+    return Boolean(bridge.downloadAndInstallApk(apkUrl, versionName));
+  } catch {
+    return false;
   }
 }

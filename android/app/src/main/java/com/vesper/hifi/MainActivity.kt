@@ -2,6 +2,7 @@ package com.vesper.hifi
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.ContentUris
@@ -9,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.ServiceConnection
+import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
@@ -20,7 +22,9 @@ import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.provider.MediaStore
+import android.provider.Settings
 import android.util.Size
+import android.view.KeyEvent
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -31,14 +35,22 @@ import android.webkit.WebViewClient
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.webkit.WebViewAssetLoader
 import com.vesper.hifi.bridge.VesperAndroidBridge
 import com.vesper.hifi.media.VesperMediaService
+import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
 
@@ -47,6 +59,7 @@ class MainActivity : AppCompatActivity() {
   private var mediaService: VesperMediaService? = null
   private var serviceBound = false
   private var filePathCallback: ValueCallback<Array<Uri>>? = null
+  private var pendingInstallApkFile: File? = null
 
   private val permissionLauncher =
     registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
@@ -70,9 +83,28 @@ class MainActivity : AppCompatActivity() {
       filePathCallback = null
     }
 
+  private val unknownSourcesLauncher =
+    registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+      val apkFile = pendingInstallApkFile ?: return@registerForActivityResult
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()) {
+        pendingInstallApkFile = null
+        launchApkInstallerIntent(apkFile)
+      } else {
+        notifyApkUpdateProgress(100, "permission_required", "Please allow installing updates from Vesper in Android Settings.")
+      }
+    }
+
   private val usbReceiver = object : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
       notifyUsbChanged()
+    }
+  }
+
+  private val volumeReceiver = object : BroadcastReceiver() {
+    override fun onReceive(context: Context?, intent: Intent?) {
+      if (intent?.action == "android.media.VOLUME_CHANGED_ACTION") {
+        notifyHardwareVolumeChanged()
+      }
     }
   }
 
@@ -93,8 +125,18 @@ class MainActivity : AppCompatActivity() {
             )
           }
         }
+        onNativeStateChanged = { snapshotJson ->
+          webView.post {
+            val quoted = JSONObject.quote(snapshotJson)
+            webView.evaluateJavascript(
+              "window.__vesperSyncNativePlaybackState && window.__vesperSyncNativePlaybackState($quoted);",
+              null
+            )
+          }
+        }
       }
       serviceBound = true
+      syncActiveServiceSnapshotToWeb()
     }
 
     override fun onServiceDisconnected(name: ComponentName?) {
@@ -130,8 +172,71 @@ class MainActivity : AppCompatActivity() {
       onRequestPermission = { runOnUiThread { requestStorageAndNotificationPermissions() } },
       onUpdateMediaNotification = { payload ->
         runOnUiThread {
+          if (payload.optBoolean("isPlaying", false)) {
+            startForegroundMediaServiceCompat()
+          }
           mediaService?.updateFromWebPayload(payload)
         }
+      },
+      onPlayNativeQueue = { queueJson, startIndex, startSec, speed, pureMode, bandGainsJson, repeatMode, shuffle ->
+        startForegroundMediaServiceCompat()
+        val result = BooleanArray(1)
+        val latch = java.util.concurrent.CountDownLatch(1)
+        runOnUiThread {
+          try {
+            result[0] = mediaService?.startNativeQueue(
+              queueJson,
+              startIndex,
+              startSec,
+              speed,
+              pureMode,
+              bandGainsJson,
+              repeatMode,
+              shuffle
+            ) ?: false
+          } finally {
+            latch.countDown()
+          }
+        }
+        try {
+          latch.await(1500, java.util.concurrent.TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+        }
+        result[0]
+      },
+      onControlNativePlayback = { action, value, extraJson ->
+        val result = BooleanArray(1)
+        val latch = java.util.concurrent.CountDownLatch(1)
+        runOnUiThread {
+          try {
+            result[0] = mediaService?.controlNativePlayback(action, value, extraJson) ?: false
+          } finally {
+            latch.countDown()
+          }
+        }
+        try {
+          latch.await(1000, java.util.concurrent.TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+        }
+        result[0]
+      },
+      onGetNativeSnapshot = {
+        mediaService?.getPlaybackSnapshotJson() ?: "{}"
+      },
+      onRequestUsbPermission = { usbDevice ->
+        runOnUiThread {
+          val usbMgr = getSystemService(Context.USB_SERVICE) as UsbManager
+          val pi = PendingIntent.getBroadcast(
+            this,
+            901,
+            Intent(ACTION_USB_PERMISSION),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+          )
+          usbMgr.requestPermission(usbDevice, pi)
+        }
+      },
+      onDownloadAndInstallApk = { apkUrl, versionName ->
+        startApkUpdateDownload(apkUrl, versionName)
       }
     )
     webView.addJavascriptInterface(bridge, "VesperAndroidBridge")
@@ -151,6 +256,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     webView.webViewClient = object : WebViewClient() {
+      override fun onPageFinished(view: WebView?, url: String?) {
+        super.onPageFinished(view, url)
+        syncActiveServiceSnapshotToWeb()
+        notifyHardwareVolumeChanged()
+      }
+
       override fun shouldInterceptRequest(
         view: WebView?,
         request: WebResourceRequest
@@ -176,32 +287,80 @@ class MainActivity : AppCompatActivity() {
       }
     }
 
-    // Bind Foreground Media Service for Notification Panel + Lock Screen Controls
+    // Start + Bind Foreground Media Service so audio survives app swipe/kill from Recents
     val serviceIntent = Intent(this, VesperMediaService::class.java)
+    startService(serviceIntent)
     bindService(serviceIntent, serviceConnection, Context.BIND_AUTO_CREATE)
 
-    // Register USB OTG DAC hotplug listeners
+    // Register USB OTG DAC + hardware volume receivers
     val audioMgr = getSystemService(Context.AUDIO_SERVICE) as AudioManager
     audioMgr.registerAudioDeviceCallback(audioDeviceCallback, null)
+
     val usbFilter = IntentFilter().apply {
       addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
       addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+      addAction(ACTION_USB_PERMISSION)
     }
+    val volFilter = IntentFilter("android.media.VOLUME_CHANGED_ACTION")
+
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
       registerReceiver(usbReceiver, usbFilter, Context.RECEIVER_NOT_EXPORTED)
+      registerReceiver(volumeReceiver, volFilter, Context.RECEIVER_NOT_EXPORTED)
     } else {
       registerReceiver(usbReceiver, usbFilter)
+      registerReceiver(volumeReceiver, volFilter)
     }
 
     requestPlaybackAudioFocus(audioMgr)
 
+    // Handle Back button strictly inside SPA first; at root screen move task to back (NEVER finish/stop music!)
     onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
       override fun handleOnBackPressed() {
-        if (webView.canGoBack()) webView.goBack() else finish()
+        webView.evaluateJavascript("Boolean(window.__vesperHandleBack && window.__vesperHandleBack());") { result ->
+          if (result != "true") {
+            moveTaskToBack(true)
+          }
+        }
       }
     })
 
     webView.loadUrl("https://appassets.androidplatform.net/index.html")
+  }
+
+  override fun onResume() {
+    super.onResume()
+    syncActiveServiceSnapshotToWeb()
+    notifyHardwareVolumeChanged()
+  }
+
+  override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    if (event.action == KeyEvent.ACTION_DOWN &&
+      (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
+    ) {
+      webView.postDelayed({ notifyHardwareVolumeChanged() }, 60L)
+    }
+    return super.dispatchKeyEvent(event)
+  }
+
+  private fun startForegroundMediaServiceCompat() {
+    val serviceIntent = Intent(this, VesperMediaService::class.java)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      ContextCompat.startForegroundService(this, serviceIntent)
+    } else {
+      startService(serviceIntent)
+    }
+  }
+
+  private fun syncActiveServiceSnapshotToWeb() {
+    val svc = mediaService ?: return
+    val json = svc.getPlaybackSnapshotJson()
+    webView.post {
+      val quoted = JSONObject.quote(json)
+      webView.evaluateJavascript(
+        "window.__vesperSyncNativePlaybackState && window.__vesperSyncNativePlaybackState($quoted);",
+        null
+      )
+    }
   }
 
   private fun requestStorageAndNotificationPermissions() {
@@ -219,6 +378,25 @@ class MainActivity : AppCompatActivity() {
     webView.post {
       webView.evaluateJavascript(
         "window.__vesperOnUsbDacChanged && window.__vesperOnUsbDacChanged();",
+        null
+      )
+    }
+  }
+
+  private fun notifyHardwareVolumeChanged() {
+    val audioMgr = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    val minVol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      audioMgr.getStreamMinVolume(AudioManager.STREAM_MUSIC)
+    } else {
+      0
+    }
+    val maxVol = audioMgr.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+    val cur = audioMgr.getStreamVolume(AudioManager.STREAM_MUSIC)
+    val span = (maxVol - minVol).coerceAtLeast(1)
+    val step100 = (((cur - minVol).toDouble() / span.toDouble()) * 100.0).roundToInt().coerceIn(0, 100)
+    webView.post {
+      webView.evaluateJavascript(
+        "window.__vesperOnHardwareVolumeChanged && window.__vesperOnHardwareVolumeChanged($step100);",
         null
       )
     }
@@ -316,9 +494,130 @@ class MainActivity : AppCompatActivity() {
     }
   }
 
+  private fun startApkUpdateDownload(apkUrl: String, versionName: String): Boolean {
+    if (!apkUrl.startsWith("https://")) {
+      notifyApkUpdateProgress(0, "error", "Update URL must start with https://")
+      return false
+    }
+    Thread {
+      var conn: HttpURLConnection? = null
+      try {
+        notifyApkUpdateProgress(4, "downloading", "Connecting to update server...")
+        var currentUrl = apkUrl
+        var redirects = 0
+        while (redirects < 6) {
+          val opened = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = false
+            connectTimeout = 15000
+            readTimeout = 30000
+            requestMethod = "GET"
+          }
+          val code = opened.responseCode
+          if (code in 300..399) {
+            val loc = opened.getHeaderField("Location")
+            opened.disconnect()
+            if (loc.isNullOrBlank() || !loc.startsWith("https://")) {
+              throw IllegalStateException("Redirect target must use HTTPS")
+            }
+            currentUrl = loc
+            redirects++
+          } else {
+            conn = opened
+            break
+          }
+        }
+        val activeConn = conn ?: throw IllegalStateException("Too many redirects")
+        if (activeConn.responseCode !in 200..299) {
+          throw IllegalStateException("Download failed (HTTP ${activeConn.responseCode})")
+        }
+        val updatesDir = File(cacheDir, "updates").apply { mkdirs() }
+        val targetApk = File(updatesDir, "vesper-hifi-update.apk")
+        val totalBytes = activeConn.contentLengthLong
+        var downloaded = 0L
+        var lastPct = -1
+
+        activeConn.inputStream.use { input ->
+          FileOutputStream(targetApk).use { output ->
+            val buf = ByteArray(16384)
+            while (true) {
+              val read = input.read(buf)
+              if (read <= 0) break
+              output.write(buf, 0, read)
+              downloaded += read
+              if (totalBytes > 0) {
+                val pct = ((downloaded * 100L) / totalBytes).toInt().coerceIn(5, 99)
+                if (pct != lastPct && (pct % 5 == 0 || pct == 99)) {
+                  lastPct = pct
+                  notifyApkUpdateProgress(pct, "downloading", "Downloading v$versionName ($pct%)...")
+                }
+              }
+            }
+            output.flush()
+          }
+        }
+
+        notifyApkUpdateProgress(100, "installing", "Opening Android package installer...")
+        runOnUiThread {
+          installApkOrRequestPermission(targetApk)
+        }
+      } catch (e: Exception) {
+        notifyApkUpdateProgress(0, "error", e.message ?: "Failed to download APK update.")
+      } finally {
+        try {
+          conn?.disconnect()
+        } catch (_: Exception) {
+        }
+      }
+    }.start()
+    return true
+  }
+
+  private fun installApkOrRequestPermission(apkFile: File) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+      pendingInstallApkFile = apkFile
+      notifyApkUpdateProgress(
+        100,
+        "permission_required",
+        "Enable 'Install unknown apps' for Vesper Hi-Fi to finish updating."
+      )
+      val intent = Intent(
+        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+        Uri.parse("package:$packageName")
+      )
+      unknownSourcesLauncher.launch(intent)
+      return
+    }
+    launchApkInstallerIntent(apkFile)
+  }
+
+  private fun launchApkInstallerIntent(apkFile: File) {
+    val contentUri = FileProvider.getUriForFile(this, "$packageName.fileprovider", apkFile)
+    val installIntent = Intent(Intent.ACTION_VIEW).apply {
+      setDataAndType(contentUri, "application/vnd.android.package-archive")
+      addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    startActivity(installIntent)
+  }
+
+  private fun notifyApkUpdateProgress(percent: Int, phase: String, message: String) {
+    webView.post {
+      val qPhase = JSONObject.quote(phase)
+      val qMsg = JSONObject.quote(message)
+      webView.evaluateJavascript(
+        "window.__vesperOnApkUpdateProgress && window.__vesperOnApkUpdateProgress($percent, $qPhase, $qMsg);",
+        null
+      )
+    }
+  }
+
   override fun onDestroy() {
     try {
       unregisterReceiver(usbReceiver)
+    } catch (_: Exception) {
+    }
+    try {
+      unregisterReceiver(volumeReceiver)
     } catch (_: Exception) {
     }
     val audioMgr = getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -328,5 +627,9 @@ class MainActivity : AppCompatActivity() {
       serviceBound = false
     }
     super.onDestroy()
+  }
+
+  companion object {
+    const val ACTION_USB_PERMISSION = "com.vesper.hifi.USB_PERMISSION"
   }
 }

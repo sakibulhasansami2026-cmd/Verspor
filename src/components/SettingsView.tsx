@@ -21,6 +21,11 @@ import {
   X,
 } from 'lucide-react';
 import { getPlatformScanMode } from '../core/androidBridge';
+import {
+  isNewerAppVersion,
+  type AppRemoteConfig,
+  type InstalledAppVersion,
+} from '../core/appUpdates';
 import type {
   DacDeviceProfile,
   DiagnosticLogEntry,
@@ -32,8 +37,12 @@ import type {
 import { ListeningStatsView } from './ListeningStatsView';
 import { AppearanceSettingsPage } from './settings/AppearanceSettingsPage';
 import { PlaybackSettingsPage } from './settings/PlaybackSettingsPage';
+import {
+  UpdatesSettingsPage,
+  type ApkUpdateProgressState,
+} from './settings/UpdatesSettingsPage';
 
-export type SettingsSubPage = 'hub' | 'appearance' | 'playback' | 'storage' | 'stats' | 'backup';
+export type SettingsSubPage = 'hub' | 'appearance' | 'playback' | 'storage' | 'stats' | 'updates' | 'backup';
 
 interface SettingsViewProps {
   settings: LibrarySettings;
@@ -62,6 +71,14 @@ interface SettingsViewProps {
   onOpenEqualizer: () => void;
   onOpenDac: () => void;
   onPlayTrack: (track: Track, queue?: Track[]) => void;
+  installedVersion: InstalledAppVersion;
+  remoteConfig: AppRemoteConfig;
+  checkingUpdate: boolean;
+  updateCheckError: string | null;
+  lastUpdateCheckAt: string | null;
+  apkDownloadProgress: ApkUpdateProgressState;
+  onCheckUpdates: () => void;
+  onInstallUpdate: () => void;
 }
 
 export function SettingsView({
@@ -91,6 +108,14 @@ export function SettingsView({
   onOpenEqualizer,
   onOpenDac,
   onPlayTrack,
+  installedVersion,
+  remoteConfig,
+  checkingUpdate,
+  updateCheckError,
+  lastUpdateCheckAt,
+  apkDownloadProgress,
+  onCheckUpdates,
+  onInstallUpdate,
 }: SettingsViewProps) {
   const [internalSubPage, setInternalSubPage] = useState<SettingsSubPage>('hub');
   const subPage = activeSubPage ?? internalSubPage;
@@ -118,6 +143,13 @@ export function SettingsView({
       .sort((a, b) => a.path.localeCompare(b.path));
   }, [allRawTracks]);
 
+  const hasPendingUpdate = isNewerAppVersion(
+    installedVersion.versionCode,
+    installedVersion.versionName,
+    remoteConfig.latestVersionCode,
+    remoteConfig.latestVersionName
+  );
+
   const hubRows = useMemo(
     () => [
       {
@@ -126,7 +158,7 @@ export function SettingsView({
         title: 'Appearance',
         subtitle: isMaterial
           ? 'Material You palettes, dynamic color & layout'
-          : `Vesper Glass · Clarity ${settings.theme.glassClarityPct}% · Layout & Edit Home`,
+          : `Vesper Glass · Transparency ${settings.theme.glassClarityPct}% · Layout & Edit Home`,
         icon: Palette,
         onClick: () => setSubPage('appearance'),
       },
@@ -138,24 +170,32 @@ export function SettingsView({
         icon: Disc3,
         onClick: () => setSubPage('playback'),
       },
-      {
-        id: 'eq',
-        group: 2,
-        title: 'Equalizer, MSEB & Parametric EQ',
-        subtitle: dsp.pureMode
-          ? 'Bypassed (Pure Bit-Perfect Mode)'
-          : '10-band GEQ, 12-band PEQ & MSEB active',
-        icon: Sliders,
-        onClick: onOpenEqualizer,
-      },
-      {
-        id: 'dac',
-        group: 2,
-        title: 'USB DAC & Hardware Volume',
-        subtitle: `${activeDac.name} · Step ${activeDac.volumeStep}/100 (${activeDac.currentDb} dB)`,
-        icon: Usb,
-        onClick: onOpenDac,
-      },
+      ...(remoteConfig.enableEqualizer
+        ? [
+            {
+              id: 'eq',
+              group: 2,
+              title: 'Equalizer, MSEB & Parametric EQ',
+              subtitle: dsp.pureMode
+                ? 'Bypassed (Pure Bit-Perfect Mode)'
+                : '10-band GEQ, 12-band PEQ & MSEB active',
+              icon: Sliders,
+              onClick: onOpenEqualizer,
+            },
+          ]
+        : []),
+      ...(remoteConfig.enableUsbDacMode
+        ? [
+            {
+              id: 'dac',
+              group: 2,
+              title: 'USB DAC & Hardware Volume',
+              subtitle: `${activeDac.name} · Step ${activeDac.volumeStep}/100 (${activeDac.currentDb} dB)`,
+              icon: Usb,
+              onClick: onOpenDac,
+            },
+          ]
+        : []),
       {
         id: 'storage',
         group: 3,
@@ -173,6 +213,16 @@ export function SettingsView({
         onClick: () => setSubPage('stats'),
       },
       {
+        id: 'updates',
+        group: 3,
+        title: 'App Updates',
+        subtitle: hasPendingUpdate
+          ? `Update v${remoteConfig.latestVersionName} available · Tap to install`
+          : `Installed v${installedVersion.versionName} (Build ${installedVersion.versionCode}) · Up to date`,
+        icon: Download,
+        onClick: () => setSubPage('updates'),
+      },
+      {
         id: 'backup',
         group: 3,
         title: 'Backup, Diagnostics & Reset',
@@ -185,6 +235,12 @@ export function SettingsView({
       isMaterial,
       settings.theme.glassClarityPct,
       settings.excludedFolders.length,
+      remoteConfig.enableEqualizer,
+      remoteConfig.enableUsbDacMode,
+      remoteConfig.latestVersionName,
+      hasPendingUpdate,
+      installedVersion.versionName,
+      installedVersion.versionCode,
       dsp.pureMode,
       activeDac.name,
       activeDac.volumeStep,
@@ -239,6 +295,24 @@ export function SettingsView({
         accentColor={accentColor}
         onUpdateSettings={onUpdateSettings}
         onUpdateTheme={onUpdateTheme}
+        onBack={() => setSubPage('hub')}
+      />
+    );
+  }
+
+  if (subPage === 'updates') {
+    return (
+      <UpdatesSettingsPage
+        installedVersion={installedVersion}
+        remoteConfig={remoteConfig}
+        checkingUpdate={checkingUpdate}
+        checkError={updateCheckError}
+        lastCheckedAt={lastUpdateCheckAt}
+        downloadProgress={apkDownloadProgress}
+        accentColor={accentColor}
+        accentInkColor={accentInkColor}
+        onCheckUpdates={onCheckUpdates}
+        onInstallUpdate={onInstallUpdate}
         onBack={() => setSubPage('hub')}
       />
     );
@@ -389,29 +463,6 @@ export function SettingsView({
                 className="min-h-[38px] min-w-[82px] shrink-0 rounded-full px-3.5 text-xs font-semibold bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-zinc-300"
               >
                 {settings.storagePermissionGranted ? 'Granted' : 'Allow'}
-              </button>
-            </div>
-
-            <div className="flex items-center justify-between py-3.5 gap-3">
-              <div className="min-w-0">
-                <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
-                  Show Built-in Reference Tracks
-                </div>
-                <div className="text-xs text-slate-500 dark:text-zinc-400">
-                  Turn off to display only your own device FLAC/audio tracks
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => onUpdateSettings({ showDemoLibrary: !settings.showDemoLibrary })}
-                style={
-                  settings.showDemoLibrary
-                    ? { backgroundColor: accentColor, color: accentInkColor }
-                    : undefined
-                }
-                className="min-h-[38px] min-w-[82px] shrink-0 rounded-full px-3.5 text-xs font-semibold bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-zinc-300"
-              >
-                {settings.showDemoLibrary ? 'Shown' : 'Hidden'}
               </button>
             </div>
 

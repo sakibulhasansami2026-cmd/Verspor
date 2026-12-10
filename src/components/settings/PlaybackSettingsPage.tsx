@@ -1,4 +1,8 @@
 import { ArrowLeft, Check, ChevronRight } from 'lucide-react';
+import {
+  LYRICS_ANIMATION_OPTIONS,
+  resolveLyricsAnimationStyle,
+} from '../../core/libraryEngine';
 import type {
   CoverArtStyle,
   DacDeviceProfile,
@@ -482,6 +486,43 @@ export function PlaybackSettingsPage({
                     }`}
                   >
                     {len}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="pt-4 space-y-2.5">
+            <div>
+              <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                Lyrics animation style
+              </div>
+              <div className="text-xs text-slate-500 dark:text-zinc-400">
+                Choose how synced lyric lines enter and leave focus during playback
+              </div>
+            </div>
+            <div className="space-y-1">
+              {LYRICS_ANIMATION_OPTIONS.map((opt) => {
+                const active = resolveLyricsAnimationStyle(settings.lyricsAnimationStyle) === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => onUpdateSettings({ lyricsAnimationStyle: opt.id })}
+                    className="flex w-full min-h-[44px] items-center justify-between gap-3 rounded-xl px-2.5 py-2 text-left hover:bg-slate-100/70 dark:hover:bg-white/[0.05] transition-colors"
+                  >
+                    <div className="min-w-0">
+                      <div
+                        className="text-sm font-medium"
+                        style={active ? { color: accentColor } : undefined}
+                      >
+                        {opt.label}
+                      </div>
+                      <div className="text-xs text-slate-500 dark:text-zinc-400">
+                        {opt.description}
+                      </div>
+                    </div>
+                    {active && <Check className="h-4 w-4 shrink-0" style={{ color: accentColor }} aria-hidden="true" />}
                   </button>
                 );
               })}

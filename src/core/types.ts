@@ -178,6 +178,12 @@ export type HistoryViewMode = 'list' | 'grid';
 export type HomeSectionId = 'continue' | 'topPicks' | 'recent' | 'recommended';
 export type CoverArtStyle = 'card' | 'fullscreen';
 export type LyricsPreviewLength = 'short' | 'medium' | 'long';
+export type LyricsAnimationStyle =
+  | 'apple-flow'
+  | 'smooth-fade'
+  | 'gentle-lift'
+  | 'focus-scale'
+  | 'instant';
 export type HeadphoneAutoPlayMode = 'off' | 'reconnect' | 'always';
 export type AppLanguage = 'system' | 'en' | 'bn';
 
@@ -223,6 +229,7 @@ export interface LibrarySettings {
   wholeCoverInFullscreen: boolean;
   albumArtBesideLyrics: boolean;
   lyricsPreviewLength: LyricsPreviewLength;
+  lyricsAnimationStyle: LyricsAnimationStyle;
   autoFullscreenLyrics: boolean;
   compactPlayerWithLyrics: boolean;
   animatedArtwork: boolean;
