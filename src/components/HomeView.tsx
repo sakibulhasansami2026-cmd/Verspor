@@ -215,7 +215,7 @@ export function HomeView({
               Continue listening
             </div>
             <div
-              className="rounded-[28px] p-4 flex items-center gap-4 shadow-sm"
+              className="rounded-[24px] p-4 flex items-center gap-4 border border-[var(--mat-border)]"
               style={{
                 backgroundColor: 'var(--mat-container)',
                 color: 'var(--mat-on-container)',
@@ -232,7 +232,7 @@ export function HomeView({
                   title={currentTrack.album}
                   dominantColor={currentTrack.dominantColor}
                   size="md"
-                  className="h-16 w-16 sm:h-20 sm:w-20 rounded-2xl shadow-md"
+                  className="h-16 w-16 sm:h-20 sm:w-20 rounded-2xl border border-black/10 dark:border-white/10"
                 />
               </button>
 
@@ -263,7 +263,7 @@ export function HomeView({
                 onClick={onTogglePlay}
                 aria-label={isPlaying ? 'Pause' : 'Resume'}
                 style={{ backgroundColor: accentColor, color: accentInkColor }}
-                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full shadow-md transition-transform hover:opacity-95 active:scale-95"
+                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full transition-transform hover:opacity-95 active:scale-95"
               >
                 {isPlaying ? (
                   <Pause className="h-5 w-5 fill-current" aria-hidden="true" />
@@ -295,7 +295,7 @@ export function HomeView({
                 backgroundColor: 'var(--mat-container)',
                 color: 'var(--mat-on-container)',
               }}
-              className="flex min-h-[112px] flex-col justify-between rounded-[24px] p-4 text-left transition-transform hover:-translate-y-0.5 active:scale-[0.98]"
+              className="flex min-h-[112px] flex-col justify-between rounded-[24px] border border-[var(--mat-border-strong)] p-4 text-left transition-transform hover:-translate-y-0.5 active:scale-[0.98]"
             >
               <span
                 className="flex h-10 w-10 items-center justify-center rounded-full"
@@ -303,7 +303,7 @@ export function HomeView({
               >
                 <Shuffle className="h-4 w-4" aria-hidden="true" />
               </span>
-              <span className="font-display text-sm sm:text-base font-medium">
+              <span className="font-display text-sm sm:text-base font-semibold">
                 Shuffle library
               </span>
             </button>
@@ -314,8 +314,8 @@ export function HomeView({
               className="vesper-glass flex min-h-[112px] flex-col justify-between rounded-[24px] p-4 text-left transition-transform hover:-translate-y-0.5 active:scale-[0.98]"
             >
               <span
-                className="flex h-10 w-10 items-center justify-center rounded-full"
-                style={{ backgroundColor: 'var(--mat-card-alt)', color: accentColor }}
+                className="flex h-10 w-10 items-center justify-center rounded-full border border-[var(--mat-border)]"
+                style={{ backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }}
               >
                 <AudioLines className="h-4 w-4" aria-hidden="true" />
               </span>
@@ -330,8 +330,8 @@ export function HomeView({
               className="vesper-glass flex min-h-[112px] flex-col justify-between rounded-[24px] p-4 text-left transition-transform hover:-translate-y-0.5 active:scale-[0.98]"
             >
               <span
-                className="flex h-10 w-10 items-center justify-center rounded-full"
-                style={{ backgroundColor: 'var(--mat-card-alt)', color: accentColor }}
+                className="flex h-10 w-10 items-center justify-center rounded-full border border-[var(--mat-border)]"
+                style={{ backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }}
               >
                 <TrendingUp className="h-4 w-4" aria-hidden="true" />
               </span>
@@ -346,8 +346,8 @@ export function HomeView({
               className="vesper-glass flex min-h-[112px] flex-col justify-between rounded-[24px] p-4 text-left transition-transform hover:-translate-y-0.5 active:scale-[0.98]"
             >
               <span
-                className="flex h-10 w-10 items-center justify-center rounded-full"
-                style={{ backgroundColor: 'var(--mat-card-alt)', color: accentColor }}
+                className="flex h-10 w-10 items-center justify-center rounded-full border border-[var(--mat-border)]"
+                style={{ backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }}
               >
                 <Usb className="h-4 w-4" aria-hidden="true" />
               </span>
@@ -357,6 +357,47 @@ export function HomeView({
             </button>
           </div>
         </div>
+
+        {/* Compact Top Picks in Material You */}
+        {settings.showTopPicks && albums.length > 0 && (
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => onOpenLibrarySection('albums')}
+                className="inline-flex items-center gap-1 text-base font-semibold text-slate-900 dark:text-zinc-100 hover:opacity-80"
+              >
+                <span>Top Picks for You</span>
+                <ChevronRight className="h-4 w-4 text-slate-400" aria-hidden="true" />
+              </button>
+            </div>
+            <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1 md:grid md:grid-cols-4 lg:grid-cols-6 md:overflow-visible">
+              {albums.slice(0, 6).map((alb) => (
+                <button
+                  key={alb.album}
+                  type="button"
+                  onClick={() => onPlayAlbum(alb.tracks)}
+                  aria-label={`Play ${alb.album} by ${alb.artist}`}
+                  className="vesper-glass group w-[132px] sm:w-[144px] md:w-auto shrink-0 rounded-2xl p-2 text-left transition-transform hover:-translate-y-0.5"
+                >
+                  <AlbumCover
+                    artUrl={alb.artUrl}
+                    title={alb.album}
+                    dominantColor={alb.dominantColor}
+                    size="md"
+                    className="aspect-square w-full rounded-xl"
+                  />
+                  <div className="mt-2 truncate font-display text-xs font-semibold text-slate-900 dark:text-zinc-100">
+                    {alb.album}
+                  </div>
+                  <div className="truncate text-[11px] text-slate-500 dark:text-zinc-400">
+                    {alb.artist}
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Quick Play 3-Column Square Grid */}
         {quickPlayTracks.length > 0 && (
@@ -382,7 +423,7 @@ export function HomeView({
                   type="button"
                   onClick={() => onPlayTrack(t, tracks)}
                   aria-label={`Quick play ${t.title} by ${t.artist}`}
-                  className="group relative aspect-square overflow-hidden rounded-2xl text-left shadow-sm transition-transform hover:-translate-y-0.5 focus-visible:outline-2"
+                  className="group relative aspect-square overflow-hidden rounded-2xl border border-[var(--mat-border)] text-left transition-transform hover:-translate-y-0.5 focus-visible:outline-2"
                 >
                   <AlbumCover
                     artUrl={t.artUrl}
@@ -552,7 +593,7 @@ export function HomeView({
                   key={t.id}
                   type="button"
                   onClick={() => onPlayTrack(t, recentPlayedItems)}
-                  className="group text-left rounded-2xl border border-slate-200/80 dark:border-white/[0.08] bg-white/80 dark:bg-[#14151a] p-2.5 transition-colors hover:bg-white dark:hover:bg-white/[0.08]"
+                  className="vesper-glass group text-left rounded-2xl p-2.5 transition-transform hover:-translate-y-0.5"
                 >
                   <AlbumCover
                     artUrl={t.artUrl}
@@ -623,7 +664,7 @@ export function HomeView({
                 key={t.id}
                 type="button"
                 onClick={() => onPlayTrack(t, recommendedTracks)}
-                className="group text-left rounded-2xl border border-slate-200/80 dark:border-white/[0.08] bg-white/80 dark:bg-[#14151a] p-2.5 transition-colors hover:bg-white dark:hover:bg-white/[0.08]"
+                className="vesper-glass group text-left rounded-2xl p-2.5 transition-transform hover:-translate-y-0.5"
               >
                 <AlbumCover
                   artUrl={t.artUrl}

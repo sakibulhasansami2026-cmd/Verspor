@@ -10,12 +10,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.ServiceConnection
+import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
-import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
-import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
@@ -90,27 +89,69 @@ class MainActivity : AppCompatActivity() {
         pendingInstallApkFile = null
         launchApkInstallerIntent(apkFile)
       } else {
-        notifyApkUpdateProgress(100, "permission_required", "Please allow installing updates from Vesper in Android Settings.")
+        notifyApkUpdateProgress(
+          100,
+          "permission_required",
+          "Please allow installing updates from Verspor in Android Settings."
+        )
       }
     }
 
   private val usbReceiver = object : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
-      notifyUsbChanged()
+      when (intent?.action) {
+        UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
+          val dev: UsbDevice? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
+          } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(UsbManager.EXTRA_DEVICE)
+          }
+          if (dev != null && isUsbAudioDevice(dev)) {
+            val usbMgr = getSystemService(Context.USB_SERVICE) as UsbManager
+            if (!usbMgr.hasPermission(dev)) {
+              requestUsbPermission(dev)
+            } else {
+              mediaService?.onUsbAudioDevicesChanged()
+            }
+          }
+          notifyUsbChanged()
+        }
+        ACTION_USB_PERMISSION -> {
+          mediaService?.onUsbAudioDevicesChanged()
+          notifyUsbChanged()
+        }
+        UsbManager.ACTION_USB_DEVICE_DETACHED -> {
+          mediaService?.onUsbDeviceDetached()
+          notifyUsbChanged()
+        }
+        else -> {
+          notifyUsbChanged()
+        }
+      }
     }
   }
 
   private val volumeReceiver = object : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
       if (intent?.action == "android.media.VOLUME_CHANGED_ACTION") {
-        notifyHardwareVolumeChanged()
+        if (mediaService?.shouldInterceptHardwareVolumeKeys() != true) {
+          notifyHardwareVolumeChanged()
+        }
       }
     }
   }
 
   private val audioDeviceCallback = object : AudioDeviceCallback() {
-    override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) = notifyUsbChanged()
-    override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) = notifyUsbChanged()
+    override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+      mediaService?.onUsbAudioDevicesChanged()
+      notifyUsbChanged()
+    }
+
+    override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+      mediaService?.onUsbAudioDevicesChanged()
+      notifyUsbChanged()
+    }
   }
 
   private val serviceConnection = object : ServiceConnection {
@@ -134,8 +175,12 @@ class MainActivity : AppCompatActivity() {
             )
           }
         }
+        onHardwareVolumeChanged = { step100, showHud ->
+          notifyHardwareVolumeStep(step100, showHud)
+        }
       }
       serviceBound = true
+      mediaService?.onUsbAudioDevicesChanged()
       syncActiveServiceSnapshotToWeb()
     }
 
@@ -178,7 +223,7 @@ class MainActivity : AppCompatActivity() {
           mediaService?.updateFromWebPayload(payload)
         }
       },
-      onPlayNativeQueue = { queueJson, startIndex, startSec, speed, pureMode, bandGainsJson, repeatMode, shuffle ->
+      onPlayNativeQueueFull = { queueJson, startIndex, startSec, speed, pureMode, bandGainsJson, repeatMode, shuffle, fullDspJson ->
         startForegroundMediaServiceCompat()
         val result = BooleanArray(1)
         val latch = java.util.concurrent.CountDownLatch(1)
@@ -192,7 +237,8 @@ class MainActivity : AppCompatActivity() {
               pureMode,
               bandGainsJson,
               repeatMode,
-              shuffle
+              shuffle,
+              fullDspJson
             ) ?: false
           } finally {
             latch.countDown()
@@ -225,18 +271,26 @@ class MainActivity : AppCompatActivity() {
       },
       onRequestUsbPermission = { usbDevice ->
         runOnUiThread {
-          val usbMgr = getSystemService(Context.USB_SERVICE) as UsbManager
-          val pi = PendingIntent.getBroadcast(
-            this,
-            901,
-            Intent(ACTION_USB_PERMISSION),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-          )
-          usbMgr.requestPermission(usbDevice, pi)
+          requestUsbPermission(usbDevice)
         }
       },
       onDownloadAndInstallApk = { apkUrl, versionName ->
         startApkUpdateDownload(apkUrl, versionName)
+      },
+      onSetHardwareVolume = { step100, vendorId, productId, exclusive ->
+        mediaService?.setHardwareVolumeFromNative(step100, vendorId, productId, exclusive, showHud = false)
+          ?: step100.coerceIn(0, 100)
+      },
+      onGetHardwareVolume = {
+        mediaService?.getHardwareVolumeStep() ?: readSystemStreamStep()
+      },
+      onGetUsbHardwareStatus = {
+        mediaService?.getUsbHardwareStatusJson() ?: "{}"
+      },
+      onSetVolumeInterceptEnabled = { enabled ->
+        runOnUiThread {
+          mediaService?.setVolumeInterceptEnabled(enabled)
+        }
       }
     )
     webView.addJavascriptInterface(bridge, "VesperAndroidBridge")
@@ -292,7 +346,7 @@ class MainActivity : AppCompatActivity() {
     startService(serviceIntent)
     bindService(serviceIntent, serviceConnection, Context.BIND_AUTO_CREATE)
 
-    // Register USB OTG DAC + hardware volume receivers
+    // Register USB OTG DAC + hardware volume receivers (do NOT grab audio focus until user plays!)
     val audioMgr = getSystemService(Context.AUDIO_SERVICE) as AudioManager
     audioMgr.registerAudioDeviceCallback(audioDeviceCallback, null)
 
@@ -304,14 +358,12 @@ class MainActivity : AppCompatActivity() {
     val volFilter = IntentFilter("android.media.VOLUME_CHANGED_ACTION")
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-      registerReceiver(usbReceiver, usbFilter, Context.RECEIVER_NOT_EXPORTED)
+      registerReceiver(usbReceiver, usbFilter, Context.RECEIVER_EXPORTED)
       registerReceiver(volumeReceiver, volFilter, Context.RECEIVER_NOT_EXPORTED)
     } else {
       registerReceiver(usbReceiver, usbFilter)
       registerReceiver(volumeReceiver, volFilter)
     }
-
-    requestPlaybackAudioFocus(audioMgr)
 
     // Handle Back button strictly inside SPA first; at root screen move task to back (NEVER finish/stop music!)
     onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -334,12 +386,39 @@ class MainActivity : AppCompatActivity() {
   }
 
   override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-    if (event.action == KeyEvent.ACTION_DOWN &&
-      (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
-    ) {
-      webView.postDelayed({ notifyHardwareVolumeChanged() }, 60L)
+    if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+      val svc = mediaService
+      if (svc != null && svc.shouldInterceptHardwareVolumeKeys()) {
+        if (event.action == KeyEvent.ACTION_DOWN) {
+          val delta = if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP) 2 else -2
+          svc.stepHardwareVolume(delta, showHud = true)
+        }
+        // Consume both ACTION_DOWN and ACTION_UP to suppress Android system volume UI completely
+        return true
+      }
+      if (event.action == KeyEvent.ACTION_DOWN) {
+        webView.postDelayed({ notifyHardwareVolumeChanged() }, 60L)
+      }
     }
     return super.dispatchKeyEvent(event)
+  }
+
+  private fun isUsbAudioDevice(udev: UsbDevice): Boolean {
+    return (0 until udev.interfaceCount).any { idx ->
+      udev.getInterface(idx).interfaceClass == UsbConstants.USB_CLASS_AUDIO
+    }
+  }
+
+  private fun requestUsbPermission(usbDevice: UsbDevice) {
+    val usbMgr = getSystemService(Context.USB_SERVICE) as UsbManager
+    val permIntent = Intent(ACTION_USB_PERMISSION).setPackage(packageName)
+    val pi = PendingIntent.getBroadcast(
+      this,
+      901,
+      permIntent,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+    )
+    usbMgr.requestPermission(usbDevice, pi)
   }
 
   private fun startForegroundMediaServiceCompat() {
@@ -383,7 +462,7 @@ class MainActivity : AppCompatActivity() {
     }
   }
 
-  private fun notifyHardwareVolumeChanged() {
+  private fun readSystemStreamStep(): Int {
     val audioMgr = getSystemService(Context.AUDIO_SERVICE) as AudioManager
     val minVol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
       audioMgr.getStreamMinVolume(AudioManager.STREAM_MUSIC)
@@ -393,26 +472,20 @@ class MainActivity : AppCompatActivity() {
     val maxVol = audioMgr.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
     val cur = audioMgr.getStreamVolume(AudioManager.STREAM_MUSIC)
     val span = (maxVol - minVol).coerceAtLeast(1)
-    val step100 = (((cur - minVol).toDouble() / span.toDouble()) * 100.0).roundToInt().coerceIn(0, 100)
-    webView.post {
-      webView.evaluateJavascript(
-        "window.__vesperOnHardwareVolumeChanged && window.__vesperOnHardwareVolumeChanged($step100);",
-        null
-      )
-    }
+    return (((cur - minVol).toDouble() / span.toDouble()) * 100.0).roundToInt().coerceIn(0, 100)
   }
 
-  private fun requestPlaybackAudioFocus(audioMgr: AudioManager) {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-      val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-        .setAudioAttributes(
-          AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_MEDIA)
-            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-            .build()
-        )
-        .build()
-      audioMgr.requestAudioFocus(req)
+  private fun notifyHardwareVolumeChanged() {
+    val step100 = mediaService?.getHardwareVolumeStep() ?: readSystemStreamStep()
+    notifyHardwareVolumeStep(step100, showHud = false)
+  }
+
+  private fun notifyHardwareVolumeStep(step100: Int, showHud: Boolean) {
+    webView.post {
+      webView.evaluateJavascript(
+        "window.__vesperOnHardwareVolumeChanged && window.__vesperOnHardwareVolumeChanged($step100, $showHud);",
+        null
+      )
     }
   }
 
@@ -578,7 +651,7 @@ class MainActivity : AppCompatActivity() {
       notifyApkUpdateProgress(
         100,
         "permission_required",
-        "Enable 'Install unknown apps' for Vesper Hi-Fi to finish updating."
+        "Enable 'Install unknown apps' for Verspor Hi-Fi to finish updating."
       )
       val intent = Intent(
         Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,

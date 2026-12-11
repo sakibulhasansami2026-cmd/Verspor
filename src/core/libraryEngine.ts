@@ -1,5 +1,6 @@
 import type {
   AudioCodec,
+  BpmBandFilter,
   CodecFilter,
   CueChapter,
   DacDeviceProfile,
@@ -97,6 +98,31 @@ export function filterActiveLibrary(
 export function isHiResTrack(track: Track): boolean {
   if (track.codec === 'DSD') return true;
   return track.bitDepth >= 24 || track.sampleRateHz > 48000;
+}
+
+export function resolveTrackBpm(track: Track): number | null {
+  if (typeof track.bpm === 'number' && Number.isFinite(track.bpm) && track.bpm > 0) {
+    return Math.round(track.bpm);
+  }
+  if (
+    track.synthProfile &&
+    Number.isFinite(track.synthProfile.tempoBpm) &&
+    track.synthProfile.tempoBpm > 0
+  ) {
+    return Math.round(track.synthProfile.tempoBpm);
+  }
+  return null;
+}
+
+export function filterTracksByBpmBand(tracks: Track[], band: BpmBandFilter): Track[] {
+  if (band === 'all') return tracks;
+  return tracks.filter((t) => {
+    const bpm = resolveTrackBpm(t);
+    if (bpm === null) return false;
+    if (band === 'chill') return bpm < 95;
+    if (band === 'groove') return bpm >= 95 && bpm < 125;
+    return bpm >= 125;
+  });
 }
 
 export function searchTracks(
@@ -443,6 +469,9 @@ export interface EffectiveDspChain {
   effectiveReplayGainDb: number;
   effectivePreampDb: number;
   effectiveCrossfeedPct: number;
+  effectiveVirtualizerPct: number;
+  loudnessEnabled: boolean;
+  limiterEnabled: boolean;
   msebFilters: MsebBiquadBand[];
   channelSwap: boolean;
   monoMode: boolean;
@@ -466,6 +495,9 @@ export function resolveEffectiveDsp(
       effectiveReplayGainDb: 0,
       effectivePreampDb: 0,
       effectiveCrossfeedPct: 0,
+      effectiveVirtualizerPct: 0,
+      loudnessEnabled: false,
+      limiterEnabled: true,
       msebFilters: [],
       channelSwap: false,
       monoMode: false,
@@ -493,6 +525,9 @@ export function resolveEffectiveDsp(
     effectiveReplayGainDb: rgDb + gainBoostFactor,
     effectivePreampDb: effectivePreamp,
     effectiveCrossfeedPct: Math.max(dsp.crossfeedPct, dsp.mseb.enabled ? dsp.mseb.soundstage : 0),
+    effectiveVirtualizerPct: dsp.virtualizerPct ?? 0,
+    loudnessEnabled: dsp.loudnessEnabled,
+    limiterEnabled: dsp.limiterEnabled,
     msebFilters: computeMsebFilters(dsp.mseb),
     channelSwap: dsp.channelSwap,
     monoMode: dsp.monoMode,
@@ -500,8 +535,71 @@ export function resolveEffectiveDsp(
   };
 }
 
-export function parseLrc(lrcContent: string, offsetMs = 0): LyricLine[] {
-  if (!lrcContent.trim()) return [];
+export interface NativeDspPayload {
+  pureMode: boolean;
+  speed: number;
+  preampDb: number;
+  replayGainDb: number;
+  eqEnabled: boolean;
+  eqMode: 'graphic' | 'parametric';
+  bandGains: number[];
+  parametricBands: DspSettings['parametricBands'];
+  msebFilters: MsebBiquadBand[];
+  bassBoostDb: number;
+  virtualizerPct: number;
+  crossfeedPct: number;
+  monoMode: boolean;
+  channelSwap: boolean;
+  balance: number;
+  loudnessEnabled: boolean;
+  limiterEnabled: boolean;
+  digitalGainLinear: number;
+  usbExclusiveMode: boolean;
+  repeatMode?: string;
+  shuffle?: boolean;
+}
+
+export function buildNativeDspPayload(params: {
+  track: Track | null;
+  dsp: DspSettings;
+  dac: DacDeviceProfile;
+  useHardwareVolume: boolean;
+  repeatMode?: string;
+  shuffle?: boolean;
+}): NativeDspPayload {
+  const { track, dsp, dac, useHardwareVolume, repeatMode, shuffle } = params;
+  const effective = resolveEffectiveDsp(track, dsp, dac);
+  const digitalGainLinear = useHardwareVolume
+    ? 1.0
+    : Math.min(1.0, Math.max(0.02, dbToLinearGain(dac.currentDb)));
+
+  return {
+    pureMode: effective.isBitPerfectPath,
+    speed: dsp.playbackSpeed,
+    preampDb: effective.effectivePreampDb,
+    replayGainDb: effective.effectiveReplayGainDb,
+    eqEnabled: effective.eqActive,
+    eqMode: effective.eqMode,
+    bandGains: effective.effectiveBandGains,
+    parametricBands: dsp.parametricBands,
+    msebFilters: effective.msebFilters,
+    bassBoostDb: effective.effectiveBassBoostDb,
+    virtualizerPct: effective.effectiveVirtualizerPct,
+    crossfeedPct: effective.effectiveCrossfeedPct,
+    monoMode: effective.monoMode,
+    channelSwap: effective.channelSwap,
+    balance: effective.effectiveBalance,
+    loudnessEnabled: effective.loudnessEnabled,
+    limiterEnabled: effective.limiterEnabled,
+    digitalGainLinear,
+    usbExclusiveMode: dac.usbExclusiveMode,
+    ...(repeatMode ? { repeatMode } : {}),
+    ...(shuffle !== undefined ? { shuffle } : {}),
+  };
+}
+
+export function parseLrc(lrcContent: string | undefined | null, offsetMs = 0): LyricLine[] {
+  if (!lrcContent || !lrcContent.trim()) return [];
   const lines: LyricLine[] = [];
   const lineRegex = /\[(\d{2}):(\d{2})(?:\.(\d{2,3}))?\](.*)/;
   const wordRegex = /<(\d{2}):(\d{2})(?:\.(\d{2,3}))?>([^<]*)/g;
@@ -605,7 +703,13 @@ export function parseCueSheet(cueContent: string): { albumTitle: string; albumPe
   return { albumTitle, albumPerformer, chapters };
 }
 
-export type SmartPlaylistId = 'most-played' | 'recently-added' | 'never-played' | 'hires-flac';
+export type SmartPlaylistId =
+  | 'most-played'
+  | 'recently-added'
+  | 'never-played'
+  | 'hires-flac'
+  | 'upbeat-bpm'
+  | 'chill-tempo';
 
 export function getSmartPlaylistTracks(tracks: Track[], id: SmartPlaylistId): Track[] {
   switch (id) {
@@ -617,6 +721,17 @@ export function getSmartPlaylistTracks(tracks: Track[], id: SmartPlaylistId): Tr
       return tracks.filter((t) => t.playCount === 0);
     case 'hires-flac':
       return tracks.filter((t) => (t.codec === 'FLAC' || t.codec === 'DSD') && isHiResTrack(t));
+    case 'upbeat-bpm':
+      return [...tracks]
+        .filter((t) => (resolveTrackBpm(t) ?? 0) >= 120)
+        .sort((a, b) => (resolveTrackBpm(b) ?? 0) - (resolveTrackBpm(a) ?? 0));
+    case 'chill-tempo':
+      return [...tracks]
+        .filter((t) => {
+          const bpm = resolveTrackBpm(t);
+          return bpm !== null && bpm < 95;
+        })
+        .sort((a, b) => (resolveTrackBpm(a) ?? 999) - (resolveTrackBpm(b) ?? 999));
   }
 }
 
@@ -950,15 +1065,15 @@ export function computeGlassSurfaceTokens(params: {
 }): GlassSurfaceTokens {
   const clamped = Math.max(0, Math.min(100, Number.isFinite(params.clarityPct) ? params.clarityPct : 82));
   const clarity = clamped / 100;
-  const blurPx = params.alwaysUseBlur ? Math.round(8 + clarity * 8) : 0;
+  const blurPx = params.alwaysUseBlur ? Math.round(7 + clarity * 8) : 0;
 
   if (params.mode === 'light') {
-    const surfaceAlpha = Math.round((0.88 - clarity * 0.78) * 1000) / 1000;
-    const midAlpha = Math.round(Math.max(0.03, surfaceAlpha - 0.06) * 1000) / 1000;
-    const botAlpha = Math.round(Math.max(0.06, surfaceAlpha - 0.02) * 1000) / 1000;
-    const subtleAlpha = Math.round(Math.max(0.08, surfaceAlpha - 0.04) * 1000) / 1000;
+    const surfaceAlpha = Math.round(0.72 * Math.pow(1 - clarity, 1.45) * 1000) / 1000;
+    const midAlpha = Math.round(surfaceAlpha * 0.84 * 1000) / 1000;
+    const botAlpha = Math.round(surfaceAlpha * 0.92 * 1000) / 1000;
+    const subtleAlpha = Math.round((surfaceAlpha * 0.72 + 0.03) * 1000) / 1000;
     const outlineAlpha = params.glassOutlines
-      ? Math.round((0.1 + clarity * 0.05) * 1000) / 1000
+      ? Math.round((0.12 + clarity * 0.07) * 1000) / 1000
       : 0;
 
     return {
@@ -972,21 +1087,21 @@ export function computeGlassSurfaceTokens(params: {
     };
   }
 
-  // Dark & AMOLED: fade neutral dark charcoal tint strictly from 0.86 (frosted) -> 0.00 (pure clear)
-  // without injecting white brightness wash.
-  const surfaceAlpha = Math.round(0.86 * Math.pow(1 - clarity, 1.35) * 1000) / 1000;
-  const midAlpha = Math.round(surfaceAlpha * 0.92 * 1000) / 1000;
-  const botAlpha = Math.round(surfaceAlpha * 0.98 * 1000) / 1000;
-  const subtleAlpha = Math.round((surfaceAlpha * 0.86 + 0.02) * 1000) / 1000;
+  // Dark & AMOLED: crystal-clear tint strictly from 0.78 (frosted) -> 0.00 (pure clear)
+  // with crisp edge reflection and zero milky wash.
+  const surfaceAlpha = Math.round(0.78 * Math.pow(1 - clarity, 1.5) * 1000) / 1000;
+  const midAlpha = Math.round(surfaceAlpha * 0.88 * 1000) / 1000;
+  const botAlpha = Math.round(surfaceAlpha * 0.96 * 1000) / 1000;
+  const subtleAlpha = Math.round((surfaceAlpha * 0.76 + 0.015) * 1000) / 1000;
   const outlineAlpha = params.glassOutlines
-    ? Math.round((0.12 + clarity * 0.07) * 1000) / 1000
+    ? Math.round((0.14 + clarity * 0.08) * 1000) / 1000
     : 0;
 
   return {
-    topRgba: `rgba(15, 18, 25, ${surfaceAlpha.toFixed(3)})`,
-    midRgba: `rgba(15, 18, 25, ${midAlpha.toFixed(3)})`,
-    bottomRgba: `rgba(15, 18, 25, ${botAlpha.toFixed(3)})`,
-    subtleRgba: `rgba(15, 18, 25, ${subtleAlpha.toFixed(3)})`,
+    topRgba: `rgba(12, 15, 22, ${surfaceAlpha.toFixed(3)})`,
+    midRgba: `rgba(12, 15, 22, ${midAlpha.toFixed(3)})`,
+    bottomRgba: `rgba(12, 15, 22, ${botAlpha.toFixed(3)})`,
+    subtleRgba: `rgba(12, 15, 22, ${subtleAlpha.toFixed(3)})`,
     surfaceAlpha,
     blurPx,
     outlineAlpha,
@@ -1059,4 +1174,13 @@ export function getLyricLineVisualState(
   return diff < 0 ? 'past' : 'upcoming';
 }
 
-
+export function shouldScrollMarqueeTitle(
+  scrollWidth: number,
+  clientWidth: number,
+  tolerancePx = 4
+): boolean {
+  if (!Number.isFinite(scrollWidth) || !Number.isFinite(clientWidth) || clientWidth <= 0) {
+    return false;
+  }
+  return scrollWidth - clientWidth > tolerancePx;
+}

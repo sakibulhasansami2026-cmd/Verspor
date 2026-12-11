@@ -108,7 +108,7 @@ export function PlaybackSettingsPage({
             <div className="min-w-0">
               <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">Built-in player</div>
               <div className="text-xs text-slate-500 dark:text-zinc-400">
-                Play your lossless tracks directly inside Vesper
+                Play your lossless tracks directly inside Verspor
               </div>
             </div>
             <Check className="h-4 w-4 shrink-0" style={{ color: accentColor }} aria-hidden="true" />

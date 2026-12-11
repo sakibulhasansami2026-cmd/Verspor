@@ -192,7 +192,7 @@ export function UpdatesSettingsPage({
           ) : (
             <div className="inline-flex items-center gap-2 text-xs text-slate-500 dark:text-zinc-400">
               <ShieldCheck className="h-4 w-4 text-emerald-500" aria-hidden="true" />
-              <span>You are running the latest Vesper Hi-Fi release.</span>
+              <span>You are running the latest Verspor Hi-Fi release.</span>
             </div>
           )}
         </div>

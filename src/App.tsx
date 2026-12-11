@@ -10,6 +10,7 @@ import { MiniPlayer } from './components/MiniPlayer';
 import { NowPlayingView } from './components/NowPlayingView';
 import { SearchView } from './components/SearchView';
 import { SettingsView, type SettingsSubPage } from './components/SettingsView';
+import { SplashScreen } from './components/SplashScreen';
 import { TagEditorModal } from './components/TagEditorModal';
 import { TopBar } from './components/TopBar';
 import { UsbDacView } from './components/UsbDacView';
@@ -24,6 +25,7 @@ import {
   requestNativeUsbHardwareAccess,
   scanAllNativeDeviceAudio,
   setNativeHardwareVolume,
+  setNativeVolumeInterceptEnabled,
   triggerNativeApkUpdate,
   type NativePlaybackSnapshot,
 } from './core/androidBridge';
@@ -179,6 +181,7 @@ export default function App() {
   const [fullLyricsOpen, setFullLyricsOpen] = useState(false);
   const [editingTrack, setEditingTrack] = useState<Track | null>(null);
   const [volumeOverlayVisible, setVolumeOverlayVisible] = useState(false);
+  const [splashVisible, setSplashVisible] = useState(() => !detectIsAdminRoute());
 
   const volumeTimerRef = useRef<number | null>(null);
   const loudConfirmedThisSessionRef = useRef(false);
@@ -378,20 +381,20 @@ export default function App() {
     root.style.setProperty('--vesper-accent', effectiveAccent);
 
     const isLightMat = effectiveThemeMode === 'light';
-    const matBg =
-      effectiveThemeMode === 'amoled'
-        ? '#000000'
-        : isLightMat
-        ? activeMaterialPalette.lightBg
-        : activeMaterialPalette.darkBg;
+    const isAmoledMat = effectiveThemeMode === 'amoled';
+    const matBg = isAmoledMat
+      ? '#000000'
+      : isLightMat
+      ? activeMaterialPalette.lightBg
+      : activeMaterialPalette.darkBg;
     root.style.setProperty('--mat-bg', matBg);
     root.style.setProperty(
       '--mat-card',
-      isLightMat ? activeMaterialPalette.lightCard : activeMaterialPalette.darkCard
+      isAmoledMat ? '#0d1015' : isLightMat ? activeMaterialPalette.lightCard : activeMaterialPalette.darkCard
     );
     root.style.setProperty(
       '--mat-card-alt',
-      isLightMat ? activeMaterialPalette.lightCardAlt : activeMaterialPalette.darkCardAlt
+      isAmoledMat ? '#161b22' : isLightMat ? activeMaterialPalette.lightCardAlt : activeMaterialPalette.darkCardAlt
     );
     root.style.setProperty(
       '--mat-container',
@@ -400,6 +403,14 @@ export default function App() {
     root.style.setProperty(
       '--mat-on-container',
       isLightMat ? activeMaterialPalette.lightOnContainer : activeMaterialPalette.onPrimaryContainer
+    );
+    root.style.setProperty(
+      '--mat-border',
+      isLightMat ? 'rgba(15, 23, 42, 0.09)' : isAmoledMat ? 'rgba(255, 255, 255, 0.11)' : 'rgba(255, 255, 255, 0.08)'
+    );
+    root.style.setProperty(
+      '--mat-border-strong',
+      isLightMat ? 'rgba(15, 23, 42, 0.16)' : isAmoledMat ? 'rgba(255, 255, 255, 0.18)' : 'rgba(255, 255, 255, 0.14)'
     );
 
     const glassTokens = computeGlassSurfaceTokens({
@@ -471,6 +482,16 @@ export default function App() {
     });
   }, [currentTrack, persisted.dsp, activeDac, persisted.repeatMode, shuffle]);
 
+  // Keep Android hardware volume key interception synced with active USB Exclusive DAC state
+  useEffect(() => {
+    setNativeVolumeInterceptEnabled(
+      Boolean(
+        activeDac.isDetectedLive ||
+          (activeDac.hasHardwareVolume && activeDac.usbExclusiveMode)
+      )
+    );
+  }, [activeDac.isDetectedLive, activeDac.hasHardwareVolume, activeDac.usbExclusiveMode]);
+
   const activateDetectedUsbDac = useCallback(
     (detected: DetectedUsbDac, showBanner = true) => {
       setPersisted((prev) => {
@@ -538,7 +559,13 @@ export default function App() {
             d.isDetectedLive ? { ...d, isDetectedLive: false } : d
           ),
         }));
-        appendLog('DAC', 'External USB DAC disconnected; reverted to saved output profile.');
+        if (isPlayingRef.current) {
+          setIsPlaying(false);
+          vesperAudio.setPlayingState(false, currentTrackRef.current, dspRef.current, activeDacRef.current);
+          appendLog('PLAYBACK', 'External USB DAC disconnected; playback paused.');
+        } else {
+          appendLog('DAC', 'External USB DAC disconnected; reverted to saved output profile.');
+        }
       }
     };
 
@@ -694,7 +721,7 @@ export default function App() {
     if (!currentTrack || !persisted.librarySettings.autoFetchOnlineLyrics || !remoteConfig.enableOnlineLyrics) {
       return;
     }
-    if (currentTrack.lrcLyrics.trim() || currentTrack.plainLyrics?.trim()) {
+    if (currentTrack.lrcLyrics?.trim() || currentTrack.plainLyrics?.trim()) {
       setOnlineLookupError(null);
       return;
     }
@@ -876,6 +903,8 @@ export default function App() {
   const handleTogglePlayRef = useRef(handleTogglePlay);
   const handleSeekRef = useRef(handleSeek);
   const currentTrackRef = useRef(currentTrack);
+  const isPlayingRef = useRef(isPlaying);
+  const showVolumeOverlayRef = useRef(showVolumeOverlay);
   const sleepAfterTrackRef = useRef(persisted.librarySettings.sleepAfterCurrentTrack);
   const dspRef = useRef(persisted.dsp);
   const activeDacRef = useRef(activeDac);
@@ -886,6 +915,8 @@ export default function App() {
     handleTogglePlayRef.current = handleTogglePlay;
     handleSeekRef.current = handleSeek;
     currentTrackRef.current = currentTrack;
+    isPlayingRef.current = isPlaying;
+    showVolumeOverlayRef.current = showVolumeOverlay;
     sleepAfterTrackRef.current = persisted.librarySettings.sleepAfterCurrentTrack;
     dspRef.current = persisted.dsp;
     activeDacRef.current = activeDac;
@@ -895,6 +926,8 @@ export default function App() {
     handleTogglePlay,
     handleSeek,
     currentTrack,
+    isPlaying,
+    showVolumeOverlay,
     persisted.librarySettings.sleepAfterCurrentTrack,
     persisted.dsp,
     activeDac,
@@ -999,7 +1032,10 @@ export default function App() {
 
     win.__vesperMediaAction = (action: string, seekSec?: number) => {
       if (action === 'play') onPlay();
-      else if (action === 'pause' || action === 'stop') onPause();
+      else if (action === 'pause_noisy') {
+        onPause();
+        appendLog('PLAYBACK', 'Audio output disconnected; playback paused.');
+      } else if (action === 'pause' || action === 'stop') onPause();
       else if (action === 'toggle') handleTogglePlayRef.current();
       else if (action === 'next') handleNextRef.current();
       else if (action === 'prev') handlePrevRef.current();
@@ -1019,13 +1055,13 @@ export default function App() {
       unregister();
       delete win.__vesperMediaAction;
     };
-  }, [persisted.librarySettings.enableLockScreenControls]);
+  }, [persisted.librarySettings.enableLockScreenControls, appendLog]);
 
   // Sync Native Foreground VesperMediaService playback + OS Hardware Volume + Android Back Button
   useEffect(() => {
     const win = window as unknown as {
       __vesperSyncNativePlaybackState?: (snapshotJson: string) => void;
-      __vesperOnHardwareVolumeChanged?: (step100: number) => void;
+      __vesperOnHardwareVolumeChanged?: (step100: number, showHud?: boolean) => void;
     };
 
     win.__vesperSyncNativePlaybackState = (snapshotJson: string) => {
@@ -1047,7 +1083,7 @@ export default function App() {
       }
     };
 
-    win.__vesperOnHardwareVolumeChanged = (step100: number) => {
+    win.__vesperOnHardwareVolumeChanged = (step100: number, showHud?: boolean) => {
       const clamped = clampVolumeStep(step100);
       setPersisted((prev) => ({
         ...prev,
@@ -1057,6 +1093,9 @@ export default function App() {
             : d
         ),
       }));
+      if (showHud) {
+        showVolumeOverlayRef.current();
+      }
     };
 
     return () => {
@@ -1203,7 +1242,12 @@ export default function App() {
 
   const applyValidatedVolumeStep = useCallback(
     (clampedStep: number) => {
-      setNativeHardwareVolume(clampedStep, activeDac.usbVendorId ?? 0, activeDac.usbProductId ?? 0);
+      setNativeHardwareVolume(
+        clampedStep,
+        activeDac.usbVendorId ?? 0,
+        activeDac.usbProductId ?? 0,
+        activeDac.usbExclusiveMode
+      );
       setPersisted((prev) => ({
         ...prev,
         dacProfiles: prev.dacProfiles.map((d) =>
@@ -1422,7 +1466,7 @@ export default function App() {
     // 3. Mobile Browser / WebView fallback: cannot silently auto-scan OS storage without native APK wrapper
     if (isAndroidUserAgent()) {
       setScanStatusNotice(
-        'Mobile browsers cannot grant background full-device storage access. Select your songs below via "Select Audio Files" (cached offline after picking), or build the Android APK using android-bridge/VesperAndroidBridge.kt for one-tap full MediaStore scan.'
+        'Mobile browsers cannot grant background full-device storage access. Select your songs below via "Select Audio Files" (cached offline after picking), or use the Verspor Hi-Fi Android APK for one-tap full MediaStore scan.'
       );
       audioFilesInputRef.current?.click();
     } else {
@@ -1702,7 +1746,7 @@ export default function App() {
 
   const handleExportDiagnostics = () => {
     const header = [
-      `Vesper Hi-Fi Diagnostic Log — ${new Date().toISOString()}`,
+      `Verspor Hi-Fi Diagnostic Log — ${new Date().toISOString()}`,
       `Active DAC: ${activeDac.name} (${activeDac.chipset}) · Step ${activeDac.volumeStep}/100 (${activeDac.currentDb} dB)`,
       `DSP: ${persisted.dsp.pureMode ? 'Pure Bit-Perfect' : 'DSP Active'} · Speed=${persisted.dsp.playbackSpeed}x`,
       `Theme: ${theme.mode} · Accent=${effectiveAccent}`,
@@ -1740,7 +1784,7 @@ export default function App() {
         active: true,
         percent: 5,
         phase: 'downloading',
-        message: `Downloading Vesper Hi-Fi v${remoteConfig.latestVersionName}...`,
+        message: `Downloading Verspor Hi-Fi v${remoteConfig.latestVersionName}...`,
       });
       const started = triggerNativeApkUpdate(url, remoteConfig.latestVersionName);
       if (!started) {
@@ -1757,7 +1801,7 @@ export default function App() {
     anchor.href = url;
     anchor.target = '_blank';
     anchor.rel = 'noreferrer';
-    anchor.download = `Vesper-HiFi-v${remoteConfig.latestVersionName}.apk`;
+    anchor.download = `Verspor-HiFi-v${remoteConfig.latestVersionName}.apk`;
     anchor.click();
   }, [installedVersion.isNativeApk, remoteConfig.apkDownloadUrl, remoteConfig.latestVersionName]);
 
@@ -1841,6 +1885,8 @@ export default function App() {
       className={`relative min-h-screen overflow-x-hidden transition-colors duration-200 ${rootSurfaceClass}`}
       style={isMaterial ? { backgroundColor: 'var(--mat-bg)' } : undefined}
     >
+      {splashVisible && <SplashScreen onComplete={() => setSplashVisible(false)} />}
+
       {/* Ultra-clear Frosted Crystal Ambient Color Glow (active in Light, Dark & AMOLED) */}
       {!isMaterial && (
         <div
@@ -1849,10 +1895,10 @@ export default function App() {
           style={{
             background:
               effectiveThemeMode === 'light'
-                ? `radial-gradient(circle 540px at 18% 16%, ${currentTrack?.dominantColor ?? effectiveAccent}38, transparent 72%), radial-gradient(circle 480px at 84% 78%, ${effectiveAccent}2c, transparent 72%)`
+                ? `radial-gradient(circle 560px at 18% 16%, ${currentTrack?.dominantColor ?? effectiveAccent}52, transparent 70%), radial-gradient(circle 500px at 84% 78%, ${effectiveAccent}42, transparent 70%), radial-gradient(circle 400px at 52% 46%, ${currentTrack?.dominantColor ?? effectiveAccent}24, transparent 75%)`
                 : effectiveThemeMode === 'amoled'
-                ? `radial-gradient(circle 560px at 18% 14%, ${currentTrack?.dominantColor ?? effectiveAccent}30, transparent 72%), radial-gradient(circle 500px at 85% 82%, ${effectiveAccent}24, transparent 72%), radial-gradient(circle 380px at 50% 45%, ${effectiveAccent}12, transparent 76%)`
-                : `radial-gradient(circle 620px at 16% 16%, ${currentTrack?.dominantColor ?? effectiveAccent}48, transparent 70%), radial-gradient(circle 560px at 84% 80%, ${effectiveAccent}34, transparent 70%), radial-gradient(circle 420px at 50% 45%, ${currentTrack?.dominantColor ?? effectiveAccent}1e, transparent 75%)`,
+                ? `radial-gradient(circle 580px at 18% 14%, ${currentTrack?.dominantColor ?? effectiveAccent}44, transparent 70%), radial-gradient(circle 520px at 85% 82%, ${effectiveAccent}34, transparent 70%), radial-gradient(circle 400px at 50% 45%, ${effectiveAccent}1a, transparent 76%)`
+                : `radial-gradient(circle 640px at 16% 16%, ${currentTrack?.dominantColor ?? effectiveAccent}5c, transparent 70%), radial-gradient(circle 580px at 84% 80%, ${effectiveAccent}46, transparent 70%), radial-gradient(circle 440px at 50% 45%, ${currentTrack?.dominantColor ?? effectiveAccent}28, transparent 75%)`,
           }}
         />
       )}
@@ -1924,7 +1970,7 @@ export default function App() {
                 <Download className="h-4 w-4 shrink-0" style={{ color: effectiveAccent }} aria-hidden="true" />
                 <div className="min-w-0">
                   <span className="font-semibold text-slate-900 dark:text-zinc-100">
-                    Vesper Hi-Fi v{remoteConfig.latestVersionName} available
+                    Verspor Hi-Fi v{remoteConfig.latestVersionName} available
                   </span>
                   <span className="ml-2 text-slate-500 dark:text-zinc-400">
                     Build {remoteConfig.latestVersionCode}

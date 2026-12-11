@@ -173,7 +173,7 @@ export function AppearanceSettingsPage({
               },
               {
                 id: 'mornye',
-                label: 'Vesper Glass',
+                label: 'Verspor Glass',
                 note: 'Frosted glass blur & floating bar',
                 icon: Music,
               },
@@ -288,7 +288,7 @@ export function AppearanceSettingsPage({
               </div>
               <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-zinc-300">
                 <Library className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
-                <span>Vesper Glass</span>
+                <span>Verspor Glass</span>
               </div>
             </div>
 
@@ -457,7 +457,7 @@ export function AppearanceSettingsPage({
                       : 'none',
                   }}
                 >
-                  <span className="text-sm font-medium">Vesper Glass</span>
+                  <span className="text-sm font-medium">Verspor Glass</span>
                   <span className="font-mono text-xs tabular-nums">{theme.glassClarityPct}%</span>
                 </div>
               </div>
@@ -487,7 +487,7 @@ export function AppearanceSettingsPage({
               <div className="min-w-0">
                 <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">Glass outlines</div>
                 <div className="text-xs text-slate-500 dark:text-zinc-400">
-                  Show subtle rim edges around Vesper liquid glass. Turning off keeps blur.
+                  Show subtle rim edges around Verspor liquid glass. Turning off keeps blur.
                 </div>
               </div>
               <GreenSwitch

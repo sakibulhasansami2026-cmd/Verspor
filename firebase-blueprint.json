@@ -2,7 +2,7 @@
   "entities": {
     "AppPublicConfig": {
       "title": "AppPublicConfig",
-      "description": "Public remote configuration and latest Android APK release metadata published from /admin.",
+      "description": "Public remote configuration, Developer Credit metadata, and latest Android APK release metadata published from /admin.",
       "type": "object",
       "properties": {
         "latestVersionName": {
@@ -68,6 +68,67 @@
           "maxLength": 16,
           "pattern": "^#[0-9a-fA-F]{6}$"
         },
+        "devName": {
+          "type": "string",
+          "description": "Developer display name in Settings -> Developer Credit",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "devRole": {
+          "type": "string",
+          "description": "Developer role badge subtitle",
+          "maxLength": 80
+        },
+        "devStudio": {
+          "type": "string",
+          "description": "Studio or collective name",
+          "maxLength": 80
+        },
+        "devBio": {
+          "type": "string",
+          "description": "Developer bio summary",
+          "maxLength": 400
+        },
+        "devAvatarUrl": {
+          "type": "string",
+          "description": "HTTPS URL or local /assets/ path to developer portrait photo",
+          "maxLength": 1024
+        },
+        "devBannerUrl": {
+          "type": "string",
+          "description": "HTTPS URL or local /assets/ path to developer cover banner photo",
+          "maxLength": 1024
+        },
+        "devWebsiteUrl": {
+          "type": "string",
+          "description": "HTTPS URL to developer or studio website",
+          "maxLength": 1024
+        },
+        "devInstagram": {
+          "type": "string",
+          "description": "Instagram handle or HTTPS profile URL",
+          "maxLength": 120
+        },
+        "devFacebook": {
+          "type": "string",
+          "description": "Facebook handle or HTTPS profile URL",
+          "maxLength": 120
+        },
+        "devGithub": {
+          "type": "string",
+          "description": "GitHub username or HTTPS profile URL",
+          "maxLength": 120
+        },
+        "devEmail": {
+          "type": "string",
+          "description": "Developer contact email address",
+          "maxLength": 160
+        },
+        "devFooterLabel": {
+          "type": "string",
+          "description": "Footer platform badge label in Developer Credit modal",
+          "maxLength": 80
+        },
         "updatedByEmail": {
           "type": "string",
           "maxLength": 160
@@ -93,6 +154,18 @@
         "defaultAppStyle",
         "defaultGlassClarityPct",
         "defaultAccentColor",
+        "devName",
+        "devRole",
+        "devStudio",
+        "devBio",
+        "devAvatarUrl",
+        "devBannerUrl",
+        "devWebsiteUrl",
+        "devInstagram",
+        "devFacebook",
+        "devGithub",
+        "devEmail",
+        "devFooterLabel",
         "updatedByEmail",
         "updatedAt"
       ]
@@ -103,7 +176,7 @@
       "schema": {
         "$ref": "#/entities/AppPublicConfig"
       },
-      "description": "Public singleton app configuration and APK update feed (document ID: public). Readable by all Vesper clients; writable exclusively by the verified owner admin."
+      "description": "Public singleton app configuration, Developer Credit details, and APK update feed (document ID: public). Readable by all Vesper clients; writable exclusively by the verified owner admin."
     }
   }
 }

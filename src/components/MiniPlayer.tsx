@@ -42,7 +42,7 @@ export function MiniPlayer({
       aria-label="Mini player"
       className={
         isMaterial
-          ? 'fixed bottom-[68px] md:bottom-4 left-0 right-0 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 overflow-hidden border-t border-slate-200/80 dark:border-white/[0.08] md:border md:rounded-2xl bg-[var(--mat-card-alt)] shadow-md'
+          ? 'fixed bottom-[68px] md:bottom-4 left-0 right-0 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 overflow-hidden border-t border-[var(--mat-border)] md:border md:rounded-2xl bg-[var(--mat-card)]'
           : 'vesper-glass fixed bottom-[76px] md:bottom-4 left-3 right-3 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 overflow-hidden rounded-[26px] md:rounded-full'
       }
     >
@@ -89,7 +89,11 @@ export function MiniPlayer({
             type="button"
             onClick={onOpenDac}
             aria-label={`DAC volume step ${dac.volumeStep} of 100`}
-            className="hidden lg:inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-slate-200 dark:border-white/[0.1] bg-slate-100/80 dark:bg-white/[0.06] px-3 font-mono text-xs tabular-nums text-slate-800 dark:text-zinc-100 hover:bg-slate-200/70 dark:hover:bg-white/[0.12]"
+            className={`hidden lg:inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3 font-mono text-xs tabular-nums text-slate-800 dark:text-zinc-100 ${
+              isMaterial
+                ? 'border border-[var(--mat-border)] bg-[var(--mat-card-alt)] hover:opacity-90'
+                : 'border border-slate-200 dark:border-white/[0.1] bg-slate-100/80 dark:bg-white/[0.06] hover:bg-slate-200/70 dark:hover:bg-white/[0.12]'
+            }`}
           >
             <Volume2 className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
             <span>{dac.volumeStep}/100</span>
@@ -101,11 +105,11 @@ export function MiniPlayer({
             aria-label={isPlaying ? 'Pause' : 'Play'}
             style={
               isMaterial
-                ? { color: 'var(--vesper-accent)' }
+                ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
                 : { backgroundColor: accentColor, color: accentInkColor }
             }
             className={`flex h-9 w-9 md:h-10 md:w-10 items-center justify-center rounded-full transition-opacity hover:opacity-90 ${
-              isMaterial ? 'hover:bg-white/[0.08]' : ''
+              isMaterial ? 'border border-[var(--mat-border)]' : ''
             }`}
           >
             {isPlaying ? (

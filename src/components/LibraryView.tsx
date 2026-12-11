@@ -250,7 +250,7 @@ export function LibraryView({
     const label =
       SMART_PLAYLIST_DEFS.find((p) => p.id === selectedPlaylistId)?.title ||
       customPlaylists.find((p) => p.id === selectedPlaylistId)?.name ||
-      'Vesper Playlist';
+      'Verspor Playlist';
     const content = exportToM3u(label, activePlaylistTracks);
     const blob = new Blob([content], { type: 'audio/x-mpegurl' });
     const url = URL.createObjectURL(blob);
@@ -310,7 +310,7 @@ export function LibraryView({
             {storagePermissionGranted ? 'No Local Music Found Yet' : 'Load Your Device Music'}
           </h1>
           <p className="text-sm leading-relaxed text-slate-600 dark:text-zinc-300">
-            Grant audio storage access once so Vesper indexes all your device folders, album art, and synced lyrics automatically.
+            Grant audio storage access once so Verspor indexes all your device folders, album art, and synced lyrics automatically.
           </p>
           {scanStatusNotice && (
             <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-slate-700 dark:text-amber-200 text-left">
@@ -357,7 +357,7 @@ export function LibraryView({
 
   return (
     <section className="space-y-5">
-      {/* Header & Tabs: Material You vs Vesper Glass Hub */}
+      {/* Header & Tabs: Material You vs Verspor Glass Hub */}
       {isMaterial ? (
         <div className="space-y-4">
           {/* Material Library Header */}
@@ -464,7 +464,7 @@ export function LibraryView({
                 if (effectiveTab !== 'songs') onChangeTab('songs');
               }}
               placeholder="Search your library"
-              className="h-12 w-full rounded-full pl-11 pr-11 text-sm text-slate-900 dark:text-zinc-100 placeholder:text-slate-500 dark:placeholder:text-zinc-400 border border-slate-200/70 dark:border-white/[0.06] focus:outline-2"
+              className="h-12 w-full rounded-full pl-11 pr-11 text-sm text-slate-900 dark:text-zinc-100 placeholder:text-slate-500 dark:placeholder:text-zinc-400 border border-[var(--mat-border)] focus:outline-2"
               style={{ backgroundColor: 'var(--mat-card)' }}
             />
             {inlineQuery && (
@@ -482,7 +482,7 @@ export function LibraryView({
           {/* Horizontal Underline Category Tabs */}
           <nav
             aria-label="Library categories"
-            className="flex items-center gap-5 overflow-x-auto no-scrollbar border-b border-slate-200/70 dark:border-white/[0.08]"
+            className="flex items-center gap-5 overflow-x-auto no-scrollbar border-b border-[var(--mat-border)]"
           >
             {MATERIAL_TAB_ORDER.map((tab) => {
               const active = effectiveTab === tab.id;
@@ -776,7 +776,7 @@ export function LibraryView({
                   key={alb.album}
                   type="button"
                   onClick={() => onPlayTrack(alb.tracks[0], alb.tracks)}
-                  className="group text-left rounded-2xl border border-slate-200/80 dark:border-white/[0.08] bg-white/80 dark:bg-[#14151a] p-2.5 transition-colors hover:bg-white dark:hover:bg-white/[0.08]"
+                  className="vesper-glass group text-left rounded-2xl p-2.5 transition-transform hover:-translate-y-0.5"
                 >
                   <AlbumCover
                     artUrl={alb.artUrl}
@@ -1238,88 +1238,125 @@ export function LibraryView({
         </div>
       )}
 
-      {/* SUB-VIEW 4: ALBUMS */}
+      {/* SUB-VIEW 4: ALBUMS GRID (2×2 on mobile in both Material & Verspor Glass) */}
       {effectiveTab === 'albums' && (
         <div className="space-y-6">
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          <div
+            data-testid="albums-grid"
+            data-album-grid-cols="2"
+            className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 lg:grid-cols-4"
+          >
             {albums.map((alb) => {
-              const first = alb.tracks[0];
               const isOpen = selectedAlbum === alb.album;
               return (
                 <div
                   key={alb.album}
-                  className={`vesper-glass rounded-2xl transition-colors p-4 ${
-                    isOpen ? 'ring-2 ring-white/25' : ''
-                  }`}
+                  style={isOpen ? { borderColor: accentColor, boxShadow: `0 0 0 1px ${accentColor}` } : undefined}
+                  className="vesper-glass group relative flex flex-col rounded-2xl p-2.5 sm:p-3 transition-transform hover:-translate-y-0.5"
                 >
+                  <div className="relative aspect-square w-full overflow-hidden rounded-xl">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedAlbum(isOpen ? null : alb.album)}
+                      aria-label={`View album ${alb.album} by ${alb.artist}`}
+                      className="block h-full w-full text-left focus-visible:outline-2"
+                    >
+                      <AlbumCover
+                        artUrl={alb.artUrl}
+                        title={alb.album}
+                        dominantColor={alb.dominantColor}
+                        size="md"
+                        className="h-full w-full rounded-none"
+                      />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onPlayTrack(alb.tracks[0], alb.tracks);
+                      }}
+                      style={
+                        isMaterial
+                          ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
+                          : { backgroundColor: accentColor, color: accentInkColor }
+                      }
+                      aria-label={`Play album ${alb.album}`}
+                      className="absolute bottom-2 right-2 flex h-9 w-9 items-center justify-center rounded-full shadow-md transition-transform hover:scale-105 active:scale-95"
+                    >
+                      <Play className="h-4 w-4 fill-current ml-0.5" aria-hidden="true" />
+                    </button>
+                  </div>
+
                   <button
                     type="button"
                     onClick={() => setSelectedAlbum(isOpen ? null : alb.album)}
-                    className="w-full text-left"
+                    className="mt-2.5 w-full text-left min-w-0 px-0.5"
                   >
-                    <AlbumCover
-                      artUrl={alb.artUrl}
-                      title={alb.album}
-                      dominantColor={alb.dominantColor}
-                      className="aspect-square w-full rounded-xl"
-                    />
-                    <div className="mt-3">
-                      <div className="truncate font-display text-base font-semibold text-slate-900 dark:text-zinc-100">
-                        {alb.album}
-                      </div>
-                      <div className="mt-0.5 truncate text-xs text-slate-500 dark:text-zinc-400">
-                        {alb.artist} · {alb.year} · {alb.tracks.length} tracks
-                      </div>
-                      <div className="mt-1 truncate font-mono text-xs tabular-nums text-slate-400 dark:text-zinc-500">
-                        {first.codec} · {first.bitDepth}bit / {formatSampleRate(first.sampleRateHz)}
-                      </div>
+                    <div className="truncate font-display text-xs sm:text-sm font-semibold leading-tight text-slate-900 dark:text-zinc-100">
+                      {alb.album}
+                    </div>
+                    <div className="mt-0.5 truncate text-[11px] sm:text-xs text-slate-500 dark:text-zinc-400">
+                      {alb.artist}
                     </div>
                   </button>
-                  <div className="mt-3 flex items-center justify-end border-t border-slate-200/70 dark:border-white/[0.06] pt-3">
-                    <button
-                      type="button"
-                      onClick={() => onPlayTrack(alb.tracks[0], alb.tracks)}
-                      style={{ backgroundColor: accentColor, color: accentInkColor }}
-                      aria-label={`Play album ${alb.album}`}
-                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold hover:opacity-90"
-                    >
-                      <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-                      <span>Play Album</span>
-                    </button>
-                  </div>
                 </div>
               );
             })}
           </div>
 
-          {selectedAlbum && (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-zinc-100">
-                  {selectedAlbum}
-                </h2>
-                <button
-                  type="button"
-                  onClick={() => setSelectedAlbum(null)}
-                  className="text-xs text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200"
-                >
-                  Close album tracks
-                </button>
+          {selectedAlbum && (() => {
+            const activeAlbumObj = albums.find((a) => a.album === selectedAlbum);
+            if (!activeAlbumObj) return null;
+            const first = activeAlbumObj.tracks[0];
+            return (
+              <div className="space-y-3">
+                <div className="vesper-glass flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3">
+                  <div className="min-w-0">
+                    <h2 className="truncate font-display text-base sm:text-lg font-semibold text-slate-900 dark:text-zinc-100">
+                      {activeAlbumObj.album}
+                    </h2>
+                    <div className="truncate font-mono text-[11px] text-slate-500 dark:text-zinc-400">
+                      {activeAlbumObj.artist} · {activeAlbumObj.year} · {activeAlbumObj.tracks.length} tracks ·{' '}
+                      {first.codec} {first.bitDepth}bit/{formatSampleRate(first.sampleRateHz)}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => onPlayTrack(activeAlbumObj.tracks[0], activeAlbumObj.tracks)}
+                      style={
+                        isMaterial
+                          ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
+                          : { backgroundColor: accentColor, color: accentInkColor }
+                      }
+                      className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold hover:opacity-90"
+                    >
+                      <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                      <span>Play Album</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedAlbum(null)}
+                      className="rounded-full px-2.5 py-1.5 text-xs text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200"
+                    >
+                      Close
+                    </button>
+                  </div>
+                </div>
+                <TrackListTable
+                  tracks={activeAlbumObj.tracks}
+                  activeTrackId={activeTrackId}
+                  isPlaying={isPlaying}
+                  accentColor={accentColor}
+                  onPlayTrack={(t) => onPlayTrack(t, activeAlbumObj.tracks)}
+                  onAddToQueueNext={onAddToQueueNext}
+                  onEditTags={onEditTags}
+                  emptyMessage=""
+                />
               </div>
-              <TrackListTable
-                tracks={albums.find((a) => a.album === selectedAlbum)?.tracks ?? []}
-                activeTrackId={activeTrackId}
-                isPlaying={isPlaying}
-                accentColor={accentColor}
-                onPlayTrack={(t) =>
-                  onPlayTrack(t, albums.find((a) => a.album === selectedAlbum)?.tracks ?? [])
-                }
-                onAddToQueueNext={onAddToQueueNext}
-                onEditTags={onEditTags}
-                emptyMessage=""
-              />
-            </div>
-          )}
+            );
+          })()}
         </div>
       )}
 

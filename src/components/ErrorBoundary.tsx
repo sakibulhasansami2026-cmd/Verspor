@@ -30,7 +30,7 @@ export class ErrorBoundary extends Component<Props, State> {
           <div className="vesper-glass max-w-md w-full rounded-3xl p-6 space-y-4 text-center">
             <h1 className="font-display text-xl font-semibold">Something went wrong</h1>
             <p className="text-xs text-zinc-400 break-words">
-              Vesper Hi-Fi encountered an unexpected error. You can safely reload the app to recover.
+              Verspor Hi-Fi encountered an unexpected error. You can safely reload the app to recover.
             </p>
             <button
               type="button"

@@ -754,6 +754,25 @@ export function EqualizerView({
 
           <div className="space-y-2">
             <div className="flex justify-between text-xs">
+              <label htmlFor="virtualizer-slider" className="text-slate-700 dark:text-zinc-300">
+                Stereo Virtualizer Width
+              </label>
+              <span className="font-mono tabular-nums text-slate-800 dark:text-zinc-200">{dsp.virtualizerPct}%</span>
+            </div>
+            <input
+              id="virtualizer-slider"
+              type="range"
+              min={0}
+              max={100}
+              step={5}
+              value={dsp.virtualizerPct}
+              onChange={(e) => onChangeDsp({ pureMode: false, virtualizerPct: Number(e.target.value) })}
+              className="vesper-slider w-full"
+            />
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex justify-between text-xs">
               <label htmlFor="bass-boost-slider" className="text-slate-700 dark:text-zinc-300">
                 Bass Boost Shelf
               </label>
@@ -921,6 +940,21 @@ export function EqualizerView({
               }`}
             >
               Loudness
+            </button>
+            <button
+              type="button"
+              aria-pressed={dsp.limiterEnabled}
+              onClick={() => onChangeDsp({ pureMode: false, limiterEnabled: !dsp.limiterEnabled })}
+              style={
+                dsp.limiterEnabled ? { backgroundColor: accentColor, color: accentInkColor } : undefined
+              }
+              className={`min-h-[34px] flex-1 rounded-lg px-2.5 text-xs font-medium ${
+                dsp.limiterEnabled
+                  ? ''
+                  : 'bg-slate-100 dark:bg-white/[0.06] text-slate-700 dark:text-zinc-300'
+              }`}
+            >
+              Limiter
             </button>
           </div>
         </div>

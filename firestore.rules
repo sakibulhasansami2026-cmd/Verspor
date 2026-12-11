@@ -24,6 +24,22 @@ service cloud.firestore {
         && request.auth.token.email == 'sakibulhasansami2026@gmail.com';
     }
 
+    function isValidMediaOrAssetUrl(url) {
+      return url is string
+        && url.size() <= 1024
+        && (
+          url == ''
+          || url.matches('^https://.+')
+          || (url.matches('^/assets/[a-zA-Z0-9_\\-./]+$') && !url.matches('.*\\.\\..*'))
+        );
+    }
+
+    function isValidSocialValue(val) {
+      return val is string
+        && val.size() <= 120
+        && !val.lower().matches('^(javascript|data|vbscript):.*');
+    }
+
     function isValidAppConfig(data) {
       return data.keys().hasAll([
           'latestVersionName',
@@ -40,6 +56,18 @@ service cloud.firestore {
           'defaultAppStyle',
           'defaultGlassClarityPct',
           'defaultAccentColor',
+          'devName',
+          'devRole',
+          'devStudio',
+          'devBio',
+          'devAvatarUrl',
+          'devBannerUrl',
+          'devWebsiteUrl',
+          'devInstagram',
+          'devFacebook',
+          'devGithub',
+          'devEmail',
+          'devFooterLabel',
           'updatedByEmail',
           'updatedAt'
         ])
@@ -58,6 +86,18 @@ service cloud.firestore {
           'defaultAppStyle',
           'defaultGlassClarityPct',
           'defaultAccentColor',
+          'devName',
+          'devRole',
+          'devStudio',
+          'devBio',
+          'devAvatarUrl',
+          'devBannerUrl',
+          'devWebsiteUrl',
+          'devInstagram',
+          'devFacebook',
+          'devGithub',
+          'devEmail',
+          'devFooterLabel',
           'updatedByEmail',
           'updatedAt'
         ])
@@ -90,6 +130,27 @@ service cloud.firestore {
         && data.defaultAccentColor is string
         && data.defaultAccentColor.size() == 7
         && data.defaultAccentColor.matches('^#[0-9a-fA-F]{6}$')
+        && data.devName is string
+        && data.devName.size() >= 1
+        && data.devName.size() <= 80
+        && data.devRole is string
+        && data.devRole.size() <= 80
+        && data.devStudio is string
+        && data.devStudio.size() <= 80
+        && data.devBio is string
+        && data.devBio.size() <= 400
+        && isValidMediaOrAssetUrl(data.devAvatarUrl)
+        && isValidMediaOrAssetUrl(data.devBannerUrl)
+        && data.devWebsiteUrl is string
+        && data.devWebsiteUrl.size() <= 1024
+        && (data.devWebsiteUrl == '' || data.devWebsiteUrl.matches('^https://.+'))
+        && isValidSocialValue(data.devInstagram)
+        && isValidSocialValue(data.devFacebook)
+        && isValidSocialValue(data.devGithub)
+        && data.devEmail is string
+        && data.devEmail.size() <= 160
+        && data.devFooterLabel is string
+        && data.devFooterLabel.size() <= 80
         && data.updatedByEmail is string
         && data.updatedByEmail.size() <= 160
         && data.updatedByEmail == request.auth.token.email
@@ -124,6 +185,18 @@ service cloud.firestore {
           'defaultAppStyle',
           'defaultGlassClarityPct',
           'defaultAccentColor',
+          'devName',
+          'devRole',
+          'devStudio',
+          'devBio',
+          'devAvatarUrl',
+          'devBannerUrl',
+          'devWebsiteUrl',
+          'devInstagram',
+          'devFacebook',
+          'devGithub',
+          'devEmail',
+          'devFooterLabel',
           'updatedByEmail',
           'updatedAt'
         ]);

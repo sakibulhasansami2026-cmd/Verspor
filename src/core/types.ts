@@ -292,8 +292,18 @@ export interface LyricLine {
 export type AppSection = 'home' | 'library' | 'search' | 'settings' | 'playing' | 'equalizer' | 'dac';
 export type LibraryTab = 'hub' | 'songs' | 'folders' | 'albums' | 'artists' | 'genres' | 'playlists';
 export type CodecFilter = 'all' | 'flac' | 'hires' | 'dsd';
+export type BpmBandFilter = 'all' | 'chill' | 'groove' | 'upbeat';
 export type SortField = 'title' | 'artist' | 'sampleRate' | 'addedAt';
 export type RepeatMode = 'folder' | 'all' | 'one' | 'once' | 'off';
+
+export interface PlayHistoryEntry {
+  id: string;
+  trackId: string;
+  title: string;
+  artist: string;
+  album: string;
+  playedAt: number;
+}
 
 export interface DiagnosticLogEntry {
   timestamp: string;

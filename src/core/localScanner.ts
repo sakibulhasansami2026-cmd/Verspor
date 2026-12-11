@@ -43,9 +43,13 @@ function getFolderAndBase(relPath: string, fallbackName: string): {
   return { folderSegments, hasExplicitDirectory, fileName, sidecarKey };
 }
 
+const SUPPORTED_COVER_STEMS = new Set(['cover', 'folder', 'front', 'album', 'albumart', 'artwork']);
+const SUPPORTED_IMAGE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'webp']);
+
 export async function scanLocalEntries(entries: ScannedFileEntry[]): Promise<Track[]> {
   const lrcSidecars = new Map<string, File>();
   const lrcByFileStem = new Map<string, File>();
+  const folderCovers = new Map<string, File>();
   const audioEntries: ScannedFileEntry[] = [];
 
   for (const entry of entries) {
@@ -54,6 +58,15 @@ export async function scanLocalEntries(entries: ScannedFileEntry[]): Promise<Tra
       const { sidecarKey, fileName } = getFolderAndBase(entry.relativePath, entry.file.name);
       lrcSidecars.set(sidecarKey, entry.file);
       lrcByFileStem.set(stripExtension(fileName).toLowerCase(), entry.file);
+    } else if (SUPPORTED_IMAGE_EXTENSIONS.has(ext)) {
+      const { folderSegments, fileName } = getFolderAndBase(entry.relativePath, entry.file.name);
+      const stem = stripExtension(fileName).toLowerCase();
+      if (SUPPORTED_COVER_STEMS.has(stem) || !folderCovers.has(folderSegments.toLowerCase())) {
+        const key = folderSegments.toLowerCase();
+        if (SUPPORTED_COVER_STEMS.has(stem) || !folderCovers.has(key)) {
+          folderCovers.set(key, entry.file);
+        }
+      }
     } else if (SUPPORTED_AUDIO_EXTENSIONS.has(ext)) {
       audioEntries.push(entry);
     }
@@ -112,6 +125,12 @@ export async function scanLocalEntries(entries: ScannedFileEntry[]): Promise<Tra
       } catch {
         artBlob = null;
         artUrl = null;
+      }
+    } else {
+      const folderCover = folderCovers.get(folderSegments.toLowerCase());
+      if (folderCover) {
+        artBlob = folderCover;
+        artUrl = URL.createObjectURL(folderCover);
       }
     }
 

@@ -4,6 +4,7 @@ import {
   addTrackNextInQueue,
   buildFolderTree,
   buildGenreGroups,
+  buildNativeDspPayload,
   buildNestedFolderTree,
   clampDacVolumeDb,
   clampSeekSec,
@@ -35,6 +36,7 @@ import {
   resolveNextPlaybackAction,
   searchTracks,
   shouldConfirmLoudVolume,
+  shouldScrollMarqueeTitle,
   shouldUseHardwareVolume,
   stepDacVolume100,
   volumeStepToDb,
@@ -233,6 +235,8 @@ test('formatTrackSpec and formatOutputRoute include USB Exclusive and DSD mode',
 });
 
 test('parseLrc supports word-level karaoke tokens, timing offset, and binary search', () => {
+  assert.deepEqual(parseLrc(undefined), []);
+  assert.deepEqual(parseLrc(null), []);
   const lines = parseLrc(SEED_TRACKS[0].lrcLyrics, 500);
   assert.equal(lines.length, 7);
   assert.ok(lines[0].words && lines[0].words.length >= 5);
@@ -423,6 +427,7 @@ test('computeGlassSurfaceTokens scales transparency monotonically from frosted 0
     glassOutlines: false,
   });
   assert.ok(frostedLight.surfaceAlpha > clearLight.surfaceAlpha);
+  assert.equal(clearLight.surfaceAlpha, 0);
   assert.equal(frostedLight.outlineAlpha, 0);
 });
 
@@ -442,6 +447,73 @@ test('lyrics animation options include all 5 presets and compute line states cle
   assert.equal(getLyricLineVisualState(0, -1), 'upcoming');
 });
 
+test('shouldScrollMarqueeTitle activates only when title overflows container beyond tolerance', () => {
+  assert.equal(shouldScrollMarqueeTitle(200, 200), false);
+  assert.equal(shouldScrollMarqueeTitle(203, 200), false);
+  assert.equal(shouldScrollMarqueeTitle(205, 200), true);
+  assert.equal(shouldScrollMarqueeTitle(360, 240), true);
+  assert.equal(shouldScrollMarqueeTitle(180, 0), false);
+});
 
+test('resolveEffectiveDsp and buildNativeDspPayload forward Mono, Swap, Balance, Virtualizer, Loudness, Limiter, and hardware volume bypass', () => {
+  const track = SEED_TRACKS[0];
+  const dac = { ...SEED_DAC_DEVICES[0], usbExclusiveMode: true, currentDb: -18 };
+  const customDsp: DspSettings = {
+    ...baseDsp,
+    pureMode: false,
+    monoMode: true,
+    channelSwap: true,
+    balance: 0.45,
+    virtualizerPct: 60,
+    loudnessEnabled: true,
+    limiterEnabled: false,
+    playbackSpeed: 1.15,
+    mseb: { ...baseDsp.mseb, enabled: true, bass: 3, air: 2, soundstage: 10 },
+  };
 
+  const eff = resolveEffectiveDsp(track, customDsp, dac);
+  assert.equal(eff.monoMode, true);
+  assert.equal(eff.channelSwap, true);
+  assert.equal(eff.effectiveBalance, 0.45);
+  assert.equal(eff.effectiveVirtualizerPct, 60);
+  assert.equal(eff.loudnessEnabled, true);
+  assert.equal(eff.limiterEnabled, false);
 
+  const pureEff = resolveEffectiveDsp(track, { ...customDsp, pureMode: true }, dac);
+  assert.equal(pureEff.isBitPerfectPath, true);
+  assert.equal(pureEff.monoMode, false);
+  assert.equal(pureEff.channelSwap, false);
+  assert.equal(pureEff.effectiveBalance, 0);
+  assert.equal(pureEff.effectiveVirtualizerPct, 0);
+  assert.equal(pureEff.loudnessEnabled, false);
+
+  const hwPayload = buildNativeDspPayload({
+    track,
+    dsp: customDsp,
+    dac,
+    useHardwareVolume: true,
+    repeatMode: 'folder',
+    shuffle: true,
+  });
+  assert.equal(hwPayload.digitalGainLinear, 1.0);
+  assert.equal(hwPayload.usbExclusiveMode, true);
+  assert.equal(hwPayload.monoMode, true);
+  assert.equal(hwPayload.channelSwap, true);
+  assert.equal(hwPayload.balance, 0.45);
+  assert.equal(hwPayload.virtualizerPct, 60);
+  assert.equal(hwPayload.loudnessEnabled, true);
+  assert.equal(hwPayload.limiterEnabled, false);
+  assert.equal(hwPayload.speed, 1.15);
+  assert.equal(hwPayload.parametricBands.length, customDsp.parametricBands.length);
+  assert.equal(hwPayload.msebFilters.length, 5);
+  assert.equal(hwPayload.repeatMode, 'folder');
+  assert.equal(hwPayload.shuffle, true);
+
+  const swPayload = buildNativeDspPayload({
+    track,
+    dsp: customDsp,
+    dac,
+    useHardwareVolume: false,
+  });
+  assert.ok(swPayload.digitalGainLinear < 0.2);
+});

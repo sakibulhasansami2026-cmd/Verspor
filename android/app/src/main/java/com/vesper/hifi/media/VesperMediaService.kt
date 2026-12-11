@@ -5,13 +5,21 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.bluetooth.BluetoothA2dp
+import android.bluetooth.BluetoothHeadset
+import android.bluetooth.BluetoothProfile
+import android.content.BroadcastReceiver
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.hardware.usb.UsbManager
 import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
@@ -31,9 +39,11 @@ import android.support.v4.media.session.PlaybackStateCompat
 import android.util.Base64
 import android.util.Size
 import androidx.core.app.NotificationCompat
+import androidx.media.VolumeProviderCompat
 import androidx.media.app.NotificationCompat.MediaStyle
 import com.vesper.hifi.MainActivity
 import com.vesper.hifi.R
+import com.vesper.hifi.usb.UsbUacHardwareController
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executors
@@ -41,9 +51,12 @@ import kotlin.random.Random
 
 /**
  * Standalone Android Foreground Media Playback Service:
- * - Owns native MediaPlayer + queue + 10-band AudioEffect Equalizer + MediaSessionCompat
- * - Continues playing seamlessly on Back button, Screen Off, and App Removal from Recents (stopWithTask="false")
- * - Drives Notification Panel MediaStyle card + Lock Screen popup/controls 2-way with WebView
+ * - Primary VesperPcmDspEngine (AudioTrack + 64-bit DSP: GEQ, PEQ, MSEB, Bass Boost,
+ *   Virtualizer, Crossfeed, Mono, Channel Swap, Balance, Loudness, Limiter, Speed, Pure Bypass)
+ *   with automatic MediaPlayer fallback
+ * - HiBy-style USB UAC1/UAC2 hardware volume control & VolumeProviderCompat routing
+ * - Immediate auto-pause on Bluetooth/wired earbuds/USB DAC disconnect (BECOMING_NOISY)
+ * - Clean AudioFocus lifecycle so paused playback NEVER auto-resumes on app reopen
  */
 class VesperMediaService : Service() {
 
@@ -67,11 +80,14 @@ class VesperMediaService : Service() {
   private lateinit var mediaSession: MediaSessionCompat
   private lateinit var notificationManager: NotificationManager
   private lateinit var audioManager: AudioManager
+  private lateinit var usbUacController: UsbUacHardwareController
+  private lateinit var dspEngine: VesperPcmDspEngine
   private var wakeLock: PowerManager.WakeLock? = null
   private var audioFocusRequest: AudioFocusRequest? = null
 
   private var mediaPlayer: MediaPlayer? = null
   private var equalizer: Equalizer? = null
+  private var usingDspEngine = true
   private var nativePlaybackActive = false
   private var isPrepared = false
 
@@ -82,16 +98,115 @@ class VesperMediaService : Service() {
   private var playbackSpeed: Float = 1.0f
   private var pureMode: Boolean = true
   private var bandGainsDb: DoubleArray = DoubleArray(10) { 0.0 }
+  private var currentDspConfig = VesperPcmDspEngine.DspConfig()
+  private var usbExclusiveMode: Boolean = true
+  private var volumeInterceptEnabled: Boolean = false
   private var pendingSeekMs: Int = 0
   private var desiredPlaying: Boolean = false
+  private var userPausedExplicitly: Boolean = false
+  private var pausedByTransientFocus: Boolean = false
+  private var audioFocusGranted: Boolean = false
+
+  private var volumeProvider: VolumeProviderCompat? = null
+  private var remoteVolumeRoutingActive: Boolean = false
 
   var onMediaAction: ((action: String, seekSec: Double?) -> Unit)? = null
   var onNativeStateChanged: ((snapshotJson: String) -> Unit)? = null
+  var onHardwareVolumeChanged: ((step100: Int, showHud: Boolean) -> Unit)? = null
 
   private var lastTrackId: String? = null
   private var lastArtUrl: String? = null
   private var cachedBitmap: Bitmap? = null
   private var isForegroundStarted = false
+
+  private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+    when (focusChange) {
+      AudioManager.AUDIOFOCUS_LOSS -> {
+        audioFocusGranted = false
+        mainHandler.post {
+          pausedByTransientFocus = false
+          if (nativePlaybackActive && desiredPlaying) {
+            pauseNative(userInitiated = true)
+          } else if (!nativePlaybackActive) {
+            onMediaAction?.invoke("pause_noisy", null)
+          }
+        }
+      }
+      AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
+      AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+        mainHandler.post {
+          if (nativePlaybackActive && desiredPlaying) {
+            pausedByTransientFocus = true
+            pauseNative(userInitiated = false)
+          }
+        }
+      }
+      AudioManager.AUDIOFOCUS_GAIN -> {
+        audioFocusGranted = true
+        mainHandler.post {
+          if (nativePlaybackActive && pausedByTransientFocus && !userPausedExplicitly && currentTrack() != null) {
+            pausedByTransientFocus = false
+            resumeNative()
+          }
+        }
+      }
+    }
+  }
+
+  private val noisyAndOutputReceiver = object : BroadcastReceiver() {
+    override fun onReceive(context: Context?, intent: Intent?) {
+      when (intent?.action) {
+        AudioManager.ACTION_AUDIO_BECOMING_NOISY -> {
+          handleBecomingNoisy("becoming_noisy")
+        }
+        Intent.ACTION_HEADSET_PLUG -> {
+          val state = intent.getIntExtra("state", -1)
+          if (state == 0) {
+            handleBecomingNoisy("wired_headset_unplugged")
+          }
+        }
+        BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED,
+        BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED -> {
+          val state = intent.getIntExtra(BluetoothProfile.EXTRA_STATE, -1)
+          if (state == BluetoothProfile.STATE_DISCONNECTED || state == BluetoothProfile.STATE_DISCONNECTING) {
+            handleBecomingNoisy("bluetooth_disconnected")
+          }
+        }
+        UsbManager.ACTION_USB_DEVICE_DETACHED -> {
+          onUsbDeviceDetached()
+        }
+      }
+    }
+  }
+
+  private val outputDeviceCallback = object : AudioDeviceCallback() {
+    override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+      onUsbAudioDevicesChanged()
+    }
+
+    override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+      val removed = removedDevices ?: return
+      val externalRemoved = removed.any { dev ->
+        when (dev.type) {
+          AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+          AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+          AudioDeviceInfo.TYPE_WIRED_HEADSET,
+          AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+          AudioDeviceInfo.TYPE_USB_DEVICE,
+          AudioDeviceInfo.TYPE_USB_HEADSET,
+          AudioDeviceInfo.TYPE_HEARING_AID -> true
+          else -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && (
+            dev.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+              dev.type == AudioDeviceInfo.TYPE_BLE_SPEAKER
+            )
+        }
+      }
+      if (externalRemoved) {
+        handleBecomingNoisy("audio_device_removed")
+      }
+      onUsbAudioDevicesChanged()
+    }
+  }
 
   private val positionSyncRunnable = object : Runnable {
     override fun run() {
@@ -99,7 +214,7 @@ class VesperMediaService : Service() {
         publishCurrentNativeState(notifyUi = true)
       }
       if (nativePlaybackActive && desiredPlaying) {
-        mainHandler.postDelayed(this, 500L)
+        mainHandler.postDelayed(this, 200L)
       }
     }
   }
@@ -108,20 +223,31 @@ class VesperMediaService : Service() {
     super.onCreate()
     notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    usbUacController = UsbUacHardwareController(applicationContext)
+    dspEngine = VesperPcmDspEngine(applicationContext)
+
     val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-    wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "VesperHiFi::PlaybackWakeLock").apply {
+    wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "VersporHiFi::PlaybackWakeLock").apply {
       setReferenceCounted(false)
     }
     ensureChannel()
 
-    mediaSession = MediaSessionCompat(this, "VesperHiFiSession").apply {
+    mediaSession = MediaSessionCompat(this, "VersporHiFiSession").apply {
       setCallback(object : MediaSessionCompat.Callback() {
         override fun onPlay() {
-          if (nativePlaybackActive) resumeNative() else onMediaAction?.invoke("play", null)
+          if (nativePlaybackActive && currentTrack() != null) {
+            resumeNative()
+          } else if (lastTrackId != null) {
+            onMediaAction?.invoke("play", null)
+          }
         }
 
         override fun onPause() {
-          if (nativePlaybackActive) pauseNative() else onMediaAction?.invoke("pause", null)
+          if (nativePlaybackActive) {
+            pauseNative(userInitiated = true)
+          } else {
+            onMediaAction?.invoke("pause", null)
+          }
         }
 
         override fun onSkipToNext() {
@@ -138,7 +264,7 @@ class VesperMediaService : Service() {
 
         override fun onStop() {
           if (nativePlaybackActive) {
-            pauseNative()
+            pauseNative(userInitiated = true)
             stopForegroundCompat()
           } else {
             onMediaAction?.invoke("pause", null)
@@ -146,8 +272,23 @@ class VesperMediaService : Service() {
           }
         }
       })
-      isActive = true
+      // Stay inactive until real playback begins so reopening app never triggers phantom BT/OS play
+      isActive = false
     }
+
+    val noisyFilter = IntentFilter().apply {
+      addAction(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+      addAction(Intent.ACTION_HEADSET_PLUG)
+      addAction(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED)
+      addAction(BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED)
+      addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      registerReceiver(noisyAndOutputReceiver, noisyFilter, Context.RECEIVER_EXPORTED)
+    } else {
+      registerReceiver(noisyAndOutputReceiver, noisyFilter)
+    }
+    audioManager.registerAudioDeviceCallback(outputDeviceCallback, mainHandler)
   }
 
   override fun onBind(intent: Intent?): IBinder = binder
@@ -164,7 +305,7 @@ class VesperMediaService : Service() {
         if (nativePlaybackActive) skipNextNative(fromUser = true) else onMediaAction?.invoke("next", null)
       }
       ACTION_STOP -> {
-        if (nativePlaybackActive) pauseNative() else onMediaAction?.invoke("pause", null)
+        if (nativePlaybackActive) pauseNative(userInitiated = true) else onMediaAction?.invoke("pause", null)
         stopForegroundCompat()
       }
     }
@@ -172,7 +313,7 @@ class VesperMediaService : Service() {
   }
 
   override fun onTaskRemoved(rootIntent: Intent?) {
-    // Keep foreground music service alive when user removes app from Recents!
+    // Keep foreground music service alive when user removes app from Recents ONLY while playing
     if (desiredPlaying && nativePlaybackActive) {
       val track = currentTrack()
       if (track != null) {
@@ -191,7 +332,18 @@ class VesperMediaService : Service() {
 
   override fun onDestroy() {
     mainHandler.removeCallbacks(positionSyncRunnable)
-    releasePlayerAndEq()
+    try {
+      unregisterReceiver(noisyAndOutputReceiver)
+    } catch (_: Exception) {
+    }
+    try {
+      audioManager.unregisterAudioDeviceCallback(outputDeviceCallback)
+    } catch (_: Exception) {
+    }
+    dspEngine.release()
+    releaseMediaPlayerFallback()
+    usbUacController.release()
+    abandonAudioFocusCompat()
     releaseWakeLock()
     artExecutor.shutdownNow()
     mediaSession.isActive = false
@@ -207,7 +359,8 @@ class VesperMediaService : Service() {
     isPureMode: Boolean,
     bandGainsJson: String,
     mode: String,
-    shuffle: Boolean
+    shuffle: Boolean,
+    fullDspJson: String = "{}"
   ): Boolean {
     val parsedQueue = mutableListOf<NativeTrack>()
     try {
@@ -243,9 +396,13 @@ class VesperMediaService : Service() {
     pureMode = isPureMode
     parseBandGains(bandGainsJson)
 
+    currentDspConfig = parseMergedDspConfig(fullDspJson)
+
     nativePlaybackActive = true
     pendingSeekMs = (startSec * 1000.0).toInt().coerceAtLeast(0)
     desiredPlaying = true
+    userPausedExplicitly = false
+    pausedByTransientFocus = false
     return prepareAndStartCurrentTrack()
   }
 
@@ -254,13 +411,15 @@ class VesperMediaService : Service() {
       "play" -> {
         if (!nativePlaybackActive && queue.isNotEmpty()) {
           desiredPlaying = true
+          userPausedExplicitly = false
+          pausedByTransientFocus = false
           return prepareAndStartCurrentTrack()
         }
         resumeNative()
         return true
       }
       "pause" -> {
-        pauseNative()
+        pauseNative(userInitiated = true)
         return true
       }
       "toggle" -> {
@@ -281,14 +440,15 @@ class VesperMediaService : Service() {
       }
       "speed" -> {
         playbackSpeed = value.toFloat().coerceIn(0.5f, 2.0f)
-        applyPlaybackParams()
+        currentDspConfig = currentDspConfig.copy(speed = playbackSpeed)
+        applyActiveDspAndParams()
         publishCurrentNativeState(notifyUi = false)
         return true
       }
       "dsp" -> {
         try {
           val obj = JSONObject(extraJson)
-          pureMode = obj.optBoolean("pureMode", true)
+          pureMode = obj.optBoolean("pureMode", pureMode)
           playbackSpeed = obj.optDouble("speed", playbackSpeed.toDouble()).toFloat().coerceIn(0.5f, 2.0f)
           if (obj.has("bandGains")) {
             parseBandGains(obj.getJSONArray("bandGains").toString())
@@ -299,18 +459,33 @@ class VesperMediaService : Service() {
           if (obj.has("shuffle")) {
             shuffleEnabled = obj.optBoolean("shuffle", shuffleEnabled)
           }
+          if (obj.has("usbExclusiveMode")) {
+            usbExclusiveMode = obj.optBoolean("usbExclusiveMode", usbExclusiveMode)
+          }
+          currentDspConfig = VesperPcmDspEngine.parseDspConfig(obj).copy(
+            pureMode = pureMode,
+            speed = playbackSpeed
+          )
         } catch (_: Exception) {
         }
-        applyPlaybackParams()
-        applyNativeEqualizer()
+        applyActiveDspAndParams()
+        usbUacController.syncUnityLockForPlayback(desiredPlaying, usbExclusiveMode)
+        updateMediaSessionVolumeRouting()
         publishCurrentNativeState(notifyUi = false)
         return true
       }
       "stop" -> {
         desiredPlaying = false
+        userPausedExplicitly = true
+        pausedByTransientFocus = false
         nativePlaybackActive = false
-        releasePlayerAndEq()
+        dspEngine.release()
+        releaseMediaPlayerFallback()
+        usbUacController.syncUnityLockForPlayback(false, usbExclusiveMode)
+        abandonAudioFocusCompat()
         releaseWakeLock()
+        mediaSession.isActive = false
+        updateMediaSessionVolumeRouting()
         stopForegroundCompat()
         return true
       }
@@ -318,40 +493,142 @@ class VesperMediaService : Service() {
     return false
   }
 
+  fun setHardwareVolumeFromNative(
+    step100: Int,
+    vendorId: Int = 0,
+    productId: Int = 0,
+    exclusive: Boolean = usbExclusiveMode,
+    showHud: Boolean = false
+  ): Int {
+    usbExclusiveMode = exclusive
+    val status = usbUacController.setHardwareVolume(step100, vendorId, productId, usbExclusiveMode)
+    volumeProvider?.let { vp ->
+      if (vp.currentVolume != status.step100) {
+        vp.currentVolume = status.step100
+      }
+    }
+    updateMediaSessionVolumeRouting()
+    onHardwareVolumeChanged?.invoke(status.step100, showHud)
+    return status.step100
+  }
+
+  fun stepHardwareVolume(delta: Int, showHud: Boolean = true): Int {
+    val cur = usbUacController.getCurrentStep()
+    val next = (cur + delta).coerceIn(0, 100)
+    return setHardwareVolumeFromNative(next, 0, 0, usbExclusiveMode, showHud)
+  }
+
+  fun getHardwareVolumeStep(): Int {
+    return if (shouldInterceptHardwareVolumeKeys()) {
+      usbUacController.getCurrentStep()
+    } else {
+      val minVol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        audioManager.getStreamMinVolume(AudioManager.STREAM_MUSIC)
+      } else {
+        0
+      }
+      val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+      val cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+      val span = (maxVol - minVol).coerceAtLeast(1)
+      (((cur - minVol).toDouble() / span.toDouble()) * 100.0).toInt().coerceIn(0, 100)
+    }
+  }
+
+  fun setVolumeInterceptEnabled(enabled: Boolean) {
+    volumeInterceptEnabled = enabled
+    updateMediaSessionVolumeRouting()
+  }
+
+  fun shouldInterceptHardwareVolumeKeys(): Boolean {
+    return volumeInterceptEnabled ||
+      (usbExclusiveMode && usbUacController.hasConnectedUsbDac()) ||
+      (usbExclusiveMode && usbUacController.isUacHardwareVolumeVerified())
+  }
+
+  fun getUsbHardwareStatusJson(): String {
+    return usbUacController.getStatusJson(usbExclusiveMode)
+  }
+
+  fun onUsbAudioDevicesChanged() {
+    val preferred = usbUacController.findPreferredUsbOutputDeviceInfo()
+    dspEngine.setPreferredDevice(preferred)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      try {
+        mediaPlayer?.setPreferredDevice(preferred)
+      } catch (_: Exception) {
+      }
+    }
+    usbUacController.syncUnityLockForPlayback(desiredPlaying, usbExclusiveMode)
+    updateMediaSessionVolumeRouting()
+  }
+
+  fun onUsbDeviceDetached() {
+    handleBecomingNoisy("usb_detached")
+    usbUacController.onUsbDetached()
+    dspEngine.setPreferredDevice(null)
+    updateMediaSessionVolumeRouting()
+  }
+
+  private fun handleBecomingNoisy(reason: String) {
+    mainHandler.post {
+      if (nativePlaybackActive && desiredPlaying) {
+        pauseNative(userInitiated = true)
+      }
+      // Always notify WebView too so WebAudio / <audio> sessions also pause immediately
+      onMediaAction?.invoke("pause_noisy", null)
+    }
+  }
+
   fun getPlaybackSnapshotJson(): String {
     val track = currentTrack()
     val posSec = if (nativePlaybackActive && isPrepared) {
-      try {
-        (mediaPlayer?.currentPosition ?: pendingSeekMs).coerceAtLeast(0) / 1000.0
-      } catch (_: Exception) {
-        pendingSeekMs / 1000.0
+      if (usingDspEngine) {
+        dspEngine.getCurrentPositionMs().coerceAtLeast(0L) / 1000.0
+      } else {
+        try {
+          (mediaPlayer?.currentPosition ?: pendingSeekMs).coerceAtLeast(0) / 1000.0
+        } catch (_: Exception) {
+          pendingSeekMs / 1000.0
+        }
       }
     } else {
       pendingSeekMs / 1000.0
     }
     val durSec = if (track != null) currentDurationMs(track) / 1000.0 else 0.0
+    val telemetry = if (usingDspEngine && isPrepared) dspEngine.getStreamTelemetry() else null
+    val rms = if (usingDspEngine && isPrepared) dspEngine.getStereoRms() else Pair(0.0, 0.0)
     return JSONObject()
       .put("nativeActive", nativePlaybackActive)
       .put("trackId", track?.id ?: JSONObject.NULL)
       .put("positionSec", posSec)
       .put("durationSec", durSec)
       .put("isPlaying", desiredPlaying && nativePlaybackActive)
+      .put("sampleRateHz", telemetry?.sampleRateHz ?: JSONObject.NULL)
+      .put("bitDepth", telemetry?.bitDepth ?: JSONObject.NULL)
+      .put("bitrateKbps", telemetry?.bitrateKbps ?: JSONObject.NULL)
+      .put("channels", telemetry?.channels ?: JSONObject.NULL)
+      .put("rmsL", rms.first)
+      .put("rmsR", rms.second)
       .toString()
   }
 
   private fun currentTrack(): NativeTrack? = queue.getOrNull(currentIndex)
 
   private fun currentDurationMs(track: NativeTrack): Long {
-    val mpDur = if (isPrepared) {
-      try {
-        mediaPlayer?.duration ?: 0
-      } catch (_: Exception) {
-        0
+    val rawDur = if (isPrepared) {
+      if (usingDspEngine) {
+        dspEngine.getDurationMs()
+      } else {
+        try {
+          (mediaPlayer?.duration ?: 0).toLong()
+        } catch (_: Exception) {
+          0L
+        }
       }
     } else {
-      0
+      0L
     }
-    return if (mpDur > 500) mpDur.toLong() else (track.durationSec * 1000.0).toLong().coerceAtLeast(1000L)
+    return if (rawDur > 500L) rawDur else (track.durationSec * 1000.0).toLong().coerceAtLeast(1000L)
   }
 
   private fun resolvePlaybackUri(rawUri: String): Uri {
@@ -364,12 +641,95 @@ class VesperMediaService : Service() {
     return Uri.parse(rawUri)
   }
 
-  private fun prepareAndStartCurrentTrack(): Boolean {
+  private fun parseMergedDspConfig(fullDspJson: String): VesperPcmDspEngine.DspConfig {
+    return try {
+      val obj = if (fullDspJson.isNotBlank()) JSONObject(fullDspJson) else JSONObject()
+      if (obj.has("usbExclusiveMode")) {
+        usbExclusiveMode = obj.optBoolean("usbExclusiveMode", usbExclusiveMode)
+      }
+      val parsed = VesperPcmDspEngine.parseDspConfig(obj)
+      val hasAnyBandGain = obj.has("bandGains")
+      parsed.copy(
+        pureMode = if (obj.has("pureMode")) parsed.pureMode else pureMode,
+        speed = if (obj.has("speed")) parsed.speed else playbackSpeed,
+        bandGains = if (hasAnyBandGain) parsed.bandGains else bandGainsDb.copyOf()
+      )
+    } catch (_: Exception) {
+      VesperPcmDspEngine.DspConfig(
+        pureMode = pureMode,
+        speed = playbackSpeed,
+        bandGains = bandGainsDb.copyOf()
+      )
+    }
+  }
+
+  private fun prepareAndStartCurrentTrack(preserveAudioTrack: Boolean = false): Boolean {
     val track = currentTrack() ?: return false
     isPrepared = false
-    releasePlayerAndEq()
-    requestAudioFocus()
-    acquireWakeLock()
+    usingDspEngine = true
+    if (!preserveAudioTrack) {
+      dspEngine.release()
+    }
+    releaseMediaPlayerFallback()
+
+    if (desiredPlaying) {
+      requestAudioFocus()
+      acquireWakeLock()
+      mediaSession.isActive = true
+    } else {
+      releaseWakeLock()
+    }
+
+    val resolvedUri = resolvePlaybackUri(track.uri)
+    val preferredOut = usbUacController.findPreferredUsbOutputDeviceInfo()
+    val startAtMs = pendingSeekMs.toLong().coerceAtLeast(0L)
+
+    usbUacController.syncUnityLockForPlayback(desiredPlaying, usbExclusiveMode)
+    updateMediaSessionVolumeRouting()
+    publishTrackMetadataQuick(track)
+
+    dspEngine.start(
+      uri = resolvedUri,
+      startAtMs = startAtMs,
+      playOnPrepare = desiredPlaying,
+      initialDsp = currentDspConfig,
+      outputDevice = preferredOut,
+      preserveAudioTrack = preserveAudioTrack,
+      onPrepared = {
+        mainHandler.post {
+          if (!nativePlaybackActive || !usingDspEngine) return@post
+          isPrepared = true
+          pendingSeekMs = 0
+          if (desiredPlaying) {
+            startPositionLoop()
+          }
+          publishCurrentNativeState(notifyUi = true)
+        }
+      },
+      onCompletion = {
+        mainHandler.post {
+          if (nativePlaybackActive && usingDspEngine) {
+            handleNativeTrackCompletion()
+          }
+        }
+      },
+      onError = {
+        mainHandler.post {
+          if (nativePlaybackActive && usingDspEngine) {
+            prepareWithMediaPlayerFallback()
+          }
+        }
+      }
+    )
+    return true
+  }
+
+  private fun prepareWithMediaPlayerFallback(): Boolean {
+    val track = currentTrack() ?: return false
+    usingDspEngine = false
+    isPrepared = false
+    dspEngine.release()
+    releaseMediaPlayerFallback()
 
     val mp = MediaPlayer()
     mediaPlayer = mp
@@ -379,8 +739,14 @@ class VesperMediaService : Service() {
         .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
         .build()
     )
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      try {
+        mp.setPreferredDevice(usbUacController.findPreferredUsbOutputDeviceInfo())
+      } catch (_: Exception) {
+      }
+    }
 
-    try {
+    return try {
       val resolvedUri = resolvePlaybackUri(track.uri)
       mp.setDataSource(applicationContext, resolvedUri)
       mp.setOnPreparedListener { preparedMp ->
@@ -390,8 +756,7 @@ class VesperMediaService : Service() {
           preparedMp.seekTo(pendingSeekMs.coerceIn(0, maxMs))
         }
         pendingSeekMs = 0
-        applyPlaybackParams()
-        setupEqualizer(preparedMp.audioSessionId)
+        applyMediaPlayerParamsAndEq(preparedMp)
         if (desiredPlaying) {
           preparedMp.start()
           startPositionLoop()
@@ -405,57 +770,91 @@ class VesperMediaService : Service() {
         isPrepared = false
         desiredPlaying = false
         releaseWakeLock()
+        abandonAudioFocusCompat()
+        mediaSession.isActive = false
         publishCurrentNativeState(notifyUi = true)
         true
       }
       mp.prepareAsync()
-      publishTrackMetadataQuick(track)
-      return true
+      true
     } catch (_: Exception) {
-      releasePlayerAndEq()
+      releaseMediaPlayerFallback()
       releaseWakeLock()
-      return false
+      false
     }
   }
 
   private fun toggleNative() {
-    if (desiredPlaying) pauseNative() else resumeNative()
+    if (desiredPlaying) pauseNative(userInitiated = true) else resumeNative()
   }
 
   private fun resumeNative() {
     val track = currentTrack() ?: return
     desiredPlaying = true
+    userPausedExplicitly = false
+    pausedByTransientFocus = false
     requestAudioFocus()
     acquireWakeLock()
+    mediaSession.isActive = true
+    usbUacController.syncUnityLockForPlayback(true, usbExclusiveMode)
+    updateMediaSessionVolumeRouting()
+
+    if (usingDspEngine) {
+      if (dspEngine.isPrepared()) {
+        dspEngine.resume()
+        startPositionLoop()
+        publishCurrentNativeState(notifyUi = true)
+      } else {
+        prepareAndStartCurrentTrack()
+      }
+      return
+    }
+
     val mp = mediaPlayer
     if (mp != null && isPrepared) {
       try {
         if (!mp.isPlaying) {
-          applyPlaybackParams()
+          applyMediaPlayerParamsAndEq(mp)
           mp.start()
         }
         startPositionLoop()
         publishCurrentNativeState(notifyUi = true)
       } catch (_: Exception) {
-        prepareAndStartCurrentTrack()
+        prepareWithMediaPlayerFallback()
       }
     } else if (mp == null) {
-      prepareAndStartCurrentTrack()
+      prepareWithMediaPlayerFallback()
     } else {
       publishTrackMetadataQuick(track)
     }
   }
 
-  private fun pauseNative() {
+  private fun pauseNative(userInitiated: Boolean) {
     desiredPlaying = false
+    if (userInitiated) {
+      userPausedExplicitly = true
+      pausedByTransientFocus = false
+    }
     mainHandler.removeCallbacks(positionSyncRunnable)
-    val mp = mediaPlayer
-    if (mp != null && isPrepared) {
-      try {
-        if (mp.isPlaying) mp.pause()
-      } catch (_: Exception) {
+
+    if (usingDspEngine) {
+      dspEngine.pause()
+    } else {
+      val mp = mediaPlayer
+      if (mp != null && isPrepared) {
+        try {
+          if (mp.isPlaying) mp.pause()
+        } catch (_: Exception) {
+        }
       }
     }
+
+    usbUacController.syncUnityLockForPlayback(false, usbExclusiveMode)
+    if (userInitiated) {
+      abandonAudioFocusCompat()
+      mediaSession.isActive = false
+    }
+    updateMediaSessionVolumeRouting()
     releaseWakeLock()
     publishCurrentNativeState(notifyUi = true)
   }
@@ -465,11 +864,22 @@ class VesperMediaService : Service() {
     val durMs = currentDurationMs(track).toInt().coerceAtLeast(1000)
     val clamped = targetMs.coerceIn(0, (durMs - 150).coerceAtLeast(0))
     pendingSeekMs = clamped
+
+    if (usingDspEngine) {
+      if (dspEngine.isPrepared()) {
+        dspEngine.seekTo(clamped.toLong())
+        if (desiredPlaying) {
+          dspEngine.resume()
+        }
+      }
+      publishCurrentNativeState(notifyUi = true)
+      return
+    }
+
     val mp = mediaPlayer
     if (mp != null && isPrepared) {
       try {
         mp.seekTo(clamped)
-        // Guarantee seeking to 0:00 never stalls or pauses an active playback session
         if (desiredPlaying && !mp.isPlaying) {
           mp.start()
         }
@@ -487,7 +897,7 @@ class VesperMediaService : Service() {
       return
     }
     if (!fromUser && repeatMode == "once") {
-      pauseNative()
+      pauseNative(userInitiated = true)
       seekNativeMs(0)
       return
     }
@@ -500,22 +910,28 @@ class VesperMediaService : Service() {
     } else if (repeatMode == "all" || repeatMode == "folder" || fromUser) {
       currentIndex = 0
     } else {
-      pauseNative()
+      pauseNative(userInitiated = true)
       seekNativeMs(0)
       return
     }
     pendingSeekMs = 0
     desiredPlaying = true
-    prepareAndStartCurrentTrack()
+    userPausedExplicitly = false
+    pausedByTransientFocus = false
+    prepareAndStartCurrentTrack(preserveAudioTrack = !fromUser)
   }
 
   private fun skipPrevNative() {
     if (queue.isEmpty()) return
     val posMs = if (isPrepared) {
-      try {
-        mediaPlayer?.currentPosition ?: 0
-      } catch (_: Exception) {
-        0
+      if (usingDspEngine) {
+        dspEngine.getCurrentPositionMs().toInt()
+      } else {
+        try {
+          mediaPlayer?.currentPosition ?: 0
+        } catch (_: Exception) {
+          0
+        }
       }
     } else {
       0
@@ -527,6 +943,8 @@ class VesperMediaService : Service() {
     currentIndex = if (currentIndex > 0) currentIndex - 1 else queue.size - 1
     pendingSeekMs = 0
     desiredPlaying = true
+    userPausedExplicitly = false
+    pausedByTransientFocus = false
     prepareAndStartCurrentTrack()
   }
 
@@ -534,8 +952,15 @@ class VesperMediaService : Service() {
     skipNextNative(fromUser = false)
   }
 
-  private fun applyPlaybackParams() {
-    val mp = mediaPlayer ?: return
+  private fun applyActiveDspAndParams() {
+    if (usingDspEngine) {
+      dspEngine.updateDsp(currentDspConfig)
+    } else {
+      mediaPlayer?.let { applyMediaPlayerParamsAndEq(it) }
+    }
+  }
+
+  private fun applyMediaPlayerParamsAndEq(mp: MediaPlayer) {
     if (!isPrepared) return
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
       try {
@@ -545,19 +970,12 @@ class VesperMediaService : Service() {
       } catch (_: Exception) {
       }
     }
-  }
-
-  private fun setupEqualizer(audioSessionId: Int) {
-    try {
-      equalizer?.release()
-      equalizer = Equalizer(0, audioSessionId)
-      applyNativeEqualizer()
-    } catch (_: Exception) {
-      equalizer = null
+    if (equalizer == null) {
+      try {
+        equalizer = Equalizer(0, mp.audioSessionId)
+      } catch (_: Exception) {
+      }
     }
-  }
-
-  private fun applyNativeEqualizer() {
     val eq = equalizer ?: return
     try {
       eq.enabled = !pureMode
@@ -586,9 +1004,44 @@ class VesperMediaService : Service() {
     }
   }
 
+  private fun updateMediaSessionVolumeRouting() {
+    val shouldUseRemote = usbExclusiveMode &&
+      (usbUacController.hasConnectedUsbDac() || volumeInterceptEnabled) &&
+      (desiredPlaying || mediaSession.isActive)
+
+    if (shouldUseRemote) {
+      val step = usbUacController.getCurrentStep().coerceIn(0, 100)
+      if (!remoteVolumeRoutingActive || volumeProvider == null) {
+        val vp = object : VolumeProviderCompat(VOLUME_CONTROL_ABSOLUTE, 100, step) {
+          override fun onSetVolumeTo(volume: Int) {
+            mainHandler.post {
+              setHardwareVolumeFromNative(volume, 0, 0, usbExclusiveMode, true)
+            }
+          }
+
+          override fun onAdjustVolume(direction: Int) {
+            if (direction == 0) return
+            mainHandler.post {
+              stepHardwareVolume(direction * 3, true)
+            }
+          }
+        }
+        volumeProvider = vp
+        mediaSession.setPlaybackToRemote(vp)
+        remoteVolumeRoutingActive = true
+      } else {
+        volumeProvider?.currentVolume = step
+      }
+    } else if (remoteVolumeRoutingActive) {
+      remoteVolumeRoutingActive = false
+      volumeProvider = null
+      mediaSession.setPlaybackToLocal(AudioManager.STREAM_MUSIC)
+    }
+  }
+
   private fun startPositionLoop() {
     mainHandler.removeCallbacks(positionSyncRunnable)
-    mainHandler.postDelayed(positionSyncRunnable, 500L)
+    mainHandler.postDelayed(positionSyncRunnable, 200L)
   }
 
   private fun publishTrackMetadataQuick(track: NativeTrack) {
@@ -607,10 +1060,14 @@ class VesperMediaService : Service() {
   private fun publishCurrentNativeState(notifyUi: Boolean) {
     val track = currentTrack() ?: return
     val posMs = if (isPrepared) {
-      try {
-        (mediaPlayer?.currentPosition ?: pendingSeekMs).toLong().coerceAtLeast(0L)
-      } catch (_: Exception) {
-        pendingSeekMs.toLong()
+      if (usingDspEngine) {
+        dspEngine.getCurrentPositionMs().coerceAtLeast(0L)
+      } else {
+        try {
+          (mediaPlayer?.currentPosition ?: pendingSeekMs).toLong().coerceAtLeast(0L)
+        } catch (_: Exception) {
+          pendingSeekMs.toLong()
+        }
       }
     } else {
       pendingSeekMs.toLong()
@@ -635,16 +1092,26 @@ class VesperMediaService : Service() {
     if (nativePlaybackActive) return
     val trackId = payload.optString("id", "")
     if (trackId.isEmpty() || payload.isNull("id")) {
+      mediaSession.isActive = false
       stopForegroundCompat()
       return
     }
-    val title = payload.optString("title", "Vesper Hi-Fi")
+    val title = payload.optString("title", "Verspor Hi-Fi")
     val artist = payload.optString("artist", "Lossless Audio")
     val album = payload.optString("album", "")
     val artUrl = payload.optString("artUrl", "")
     val durationMs = (payload.optDouble("durationSec", 0.0) * 1000.0).toLong().coerceAtLeast(1000L)
     val positionMs = (payload.optDouble("positionSec", 0.0) * 1000.0).toLong().coerceAtLeast(0L)
     val isPlaying = payload.optBoolean("isPlaying", false)
+    mediaSession.isActive = isPlaying
+    if (!isPlaying) {
+      usbUacController.syncUnityLockForPlayback(false, usbExclusiveMode)
+      abandonAudioFocusCompat()
+    } else {
+      requestAudioFocus()
+      usbUacController.syncUnityLockForPlayback(true, usbExclusiveMode)
+    }
+    updateMediaSessionVolumeRouting()
     updateTrackArtAndNotify(trackId, title, artist, album, artUrl, durationMs, positionMs, isPlaying)
   }
 
@@ -818,7 +1285,7 @@ class VesperMediaService : Service() {
   }
 
   private fun requestAudioFocus() {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+    val res = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       if (audioFocusRequest == null) {
         audioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
           .setAudioAttributes(
@@ -827,9 +1294,25 @@ class VesperMediaService : Service() {
               .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
               .build()
           )
+          .setOnAudioFocusChangeListener(audioFocusListener, mainHandler)
           .build()
       }
-      audioFocusRequest?.let { audioManager.requestAudioFocus(it) }
+      audioFocusRequest?.let { audioManager.requestAudioFocus(it) } ?: AudioManager.AUDIOFOCUS_REQUEST_FAILED
+    } else {
+      @Suppress("DEPRECATION")
+      audioManager.requestAudioFocus(audioFocusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
+    }
+    audioFocusGranted = res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+  }
+
+  private fun abandonAudioFocusCompat() {
+    if (!audioFocusGranted) return
+    audioFocusGranted = false
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      audioFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+    } else {
+      @Suppress("DEPRECATION")
+      audioManager.abandonAudioFocus(audioFocusListener)
     }
   }
 
@@ -851,7 +1334,7 @@ class VesperMediaService : Service() {
     }
   }
 
-  private fun releasePlayerAndEq() {
+  private fun releaseMediaPlayerFallback() {
     try {
       equalizer?.release()
     } catch (_: Exception) {

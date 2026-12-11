@@ -18,6 +18,7 @@ export interface NativeAndroidTrackRecord {
   sampleRateHz?: number;
   bitDepth?: 16 | 24 | 32 | 1;
   bitrateKbps?: number;
+  channels?: number;
   artUri?: string;
   lrcLyrics?: string;
 }
@@ -40,6 +41,22 @@ export interface NativePlaybackSnapshot {
   positionSec: number;
   durationSec: number;
   isPlaying: boolean;
+  sampleRateHz?: number | null;
+  bitDepth?: number | null;
+  bitrateKbps?: number | null;
+  channels?: number | null;
+  rmsL?: number;
+  rmsR?: number;
+}
+
+export interface NativeUsbHardwareStatus {
+  usbConnected: boolean;
+  usbExclusive: boolean;
+  uacHardwareActive: boolean;
+  step100: number;
+  currentDb: number;
+  minDb: number;
+  maxDb: number;
 }
 
 export interface VesperAndroidBridgeApi {
@@ -49,7 +66,15 @@ export interface VesperAndroidBridgeApi {
   getConnectedUsbDacs?: () => Promise<string | NativeAndroidUsbDac[]> | string | NativeAndroidUsbDac[];
   updateMediaNotification?: (payloadJson: string) => void;
   setHardwareVolume?: (step100: number, vendorId: number, productId: number) => number;
+  setHardwareVolumeExclusive?: (
+    step100: number,
+    vendorId: number,
+    productId: number,
+    exclusive: boolean
+  ) => number;
   getHardwareVolume?: () => number;
+  getUsbHardwareStatus?: () => string;
+  setVolumeInterceptEnabled?: (enabled: boolean) => void;
   requestUsbHardwareAccess?: () => boolean;
   playNativeQueue?: (
     queueJson: string,
@@ -60,6 +85,17 @@ export interface VesperAndroidBridgeApi {
     bandGainsJson: string,
     repeatMode: string,
     shuffle: boolean
+  ) => boolean;
+  playNativeQueueFull?: (
+    queueJson: string,
+    startIndex: IntOrNum,
+    startSec: number,
+    speed: number,
+    pureMode: boolean,
+    bandGainsJson: string,
+    repeatMode: string,
+    shuffle: boolean,
+    fullDspJson: string
   ) => boolean;
   controlNativePlayback?: (action: string, value: number, extraJson: string) => boolean;
   getNativePlaybackSnapshot?: () => string;
@@ -94,7 +130,8 @@ export function getPlatformScanMode(): PlatformScanMode {
 }
 
 export function hasNativePlaybackEngine(): boolean {
-  return Boolean(getAndroidBridge()?.playNativeQueue);
+  const bridge = getAndroidBridge();
+  return Boolean(bridge?.playNativeQueueFull || bridge?.playNativeQueue);
 }
 
 export function isNativeAndroidMediaUri(uri: string | null | undefined): boolean {
@@ -185,6 +222,7 @@ export async function scanAllNativeDeviceAudio(): Promise<Track[] | null> {
         bitDepth: r.bitDepth ?? (codec === 'DSD' ? 1 : 16),
         sampleRateHz: r.sampleRateHz ?? 44100,
         bitrateKbps: r.bitrateKbps ?? 1411,
+        channels: r.channels ?? 2,
         fileSizeBytes: r.fileSizeBytes || 0,
         replayGainTrackDb: 0,
         replayGainAlbumDb: 0,
@@ -223,16 +261,19 @@ export async function getNativeAndroidUsbDacs(): Promise<NativeAndroidUsbDac[]> 
 export function setNativeHardwareVolume(
   step100: number,
   vendorId = 0,
-  productId = 0
+  productId = 0,
+  exclusive = true
 ): number | null {
   const bridge = getAndroidBridge();
-  if (!bridge?.setHardwareVolume) return null;
+  const clamped = Math.max(0, Math.min(100, Math.round(step100)));
   try {
-    return bridge.setHardwareVolume(
-      Math.max(0, Math.min(100, Math.round(step100))),
-      vendorId || 0,
-      productId || 0
-    );
+    if (bridge?.setHardwareVolumeExclusive) {
+      return bridge.setHardwareVolumeExclusive(clamped, vendorId || 0, productId || 0, Boolean(exclusive));
+    }
+    if (bridge?.setHardwareVolume) {
+      return bridge.setHardwareVolume(clamped, vendorId || 0, productId || 0);
+    }
+    return null;
   } catch {
     return null;
   }
@@ -243,6 +284,38 @@ export function getNativeHardwareVolume(): number | null {
   if (!bridge?.getHardwareVolume) return null;
   try {
     return bridge.getHardwareVolume();
+  } catch {
+    return null;
+  }
+}
+
+export function setNativeVolumeInterceptEnabled(enabled: boolean): void {
+  const bridge = getAndroidBridge();
+  if (!bridge?.setVolumeInterceptEnabled) return;
+  try {
+    bridge.setVolumeInterceptEnabled(Boolean(enabled));
+  } catch {
+    // Ignore native volume intercept sync errors
+  }
+}
+
+export function getNativeUsbHardwareStatus(): NativeUsbHardwareStatus | null {
+  const bridge = getAndroidBridge();
+  if (!bridge?.getUsbHardwareStatus) return null;
+  try {
+    const raw = bridge.getUsbHardwareStatus();
+    const parsed = JSON.parse(raw) as Partial<NativeUsbHardwareStatus>;
+    return parsed && typeof parsed.usbConnected === 'boolean'
+      ? {
+          usbConnected: parsed.usbConnected,
+          usbExclusive: Boolean(parsed.usbExclusive),
+          uacHardwareActive: Boolean(parsed.uacHardwareActive),
+          step100: typeof parsed.step100 === 'number' ? parsed.step100 : 70,
+          currentDb: typeof parsed.currentDb === 'number' ? parsed.currentDb : -18,
+          minDb: typeof parsed.minDb === 'number' ? parsed.minDb : -60,
+          maxDb: typeof parsed.maxDb === 'number' ? parsed.maxDb : 0,
+        }
+      : null;
   } catch {
     return null;
   }
@@ -267,9 +340,10 @@ export function playNativeQueueOnAndroid(params: {
   bandGains: number[];
   repeatMode: string;
   shuffle: boolean;
+  fullDsp?: Record<string, unknown>;
 }): boolean {
   const bridge = getAndroidBridge();
-  if (!bridge?.playNativeQueue || params.queue.length === 0) return false;
+  if ((!bridge?.playNativeQueueFull && !bridge?.playNativeQueue) || params.queue.length === 0) return false;
   try {
     const payload = params.queue
       .filter((t) => isNativeAndroidMediaUri(t.objectUrl))
@@ -288,8 +362,23 @@ export function playNativeQueueOnAndroid(params: {
       0,
       payload.findIndex((item) => item.id === startTrack?.id)
     );
+    if (bridge.playNativeQueueFull) {
+      return Boolean(
+        bridge.playNativeQueueFull(
+          JSON.stringify(payload),
+          mappedIndex,
+          params.startSec,
+          params.speed,
+          params.pureMode,
+          JSON.stringify(params.bandGains),
+          params.repeatMode,
+          params.shuffle,
+          JSON.stringify(params.fullDsp ?? {})
+        )
+      );
+    }
     return Boolean(
-      bridge.playNativeQueue(
+      bridge.playNativeQueue!(
         JSON.stringify(payload),
         mappedIndex,
         params.startSec,

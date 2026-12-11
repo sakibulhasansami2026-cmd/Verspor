@@ -56,19 +56,24 @@ export function TopBar({
     <>
       {/* Desktop 3-Zone Top Navigation Bar */}
       <header
-        className={`hidden md:block sticky top-0 z-30 h-16 border-b border-slate-200/70 dark:border-white/[0.08] ${
+        className={`hidden md:block sticky top-0 z-30 h-16 border-b ${
           isMaterial
-            ? 'bg-[var(--mat-card)]'
-            : 'bg-white/75 dark:bg-black/70 backdrop-blur-2xl backdrop-saturate-150'
+            ? 'border-[var(--mat-border)] bg-[var(--mat-card)]'
+            : 'border-slate-200/70 dark:border-white/[0.08] bg-white/75 dark:bg-black/70 backdrop-blur-2xl backdrop-saturate-150'
         }`}
       >
         <div className="mx-auto flex h-full max-w-7xl items-center justify-between gap-8 px-8">
           <button
             type="button"
             onClick={() => onNavigate('home')}
-            className="font-display text-xl font-semibold tracking-tight text-slate-900 dark:text-zinc-50 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4"
+            className="inline-flex items-center gap-2.5 font-display text-xl font-semibold tracking-tight text-slate-900 dark:text-zinc-50 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4"
           >
-            Vesper
+            <img
+              src="/assets/aistudio/Verspor_Hi-Fi_67aded97.png"
+              alt=""
+              className="h-7 w-7 rounded-lg object-cover shrink-0"
+            />
+            <span>Verspor</span>
           </button>
 
           <nav aria-label="Primary navigation" className="flex items-center gap-7">
@@ -104,8 +109,14 @@ export function TopBar({
             <button
               type="button"
               onClick={() => onNavigate('playing')}
-              style={{ backgroundColor: accentColor, color: accentInkColor }}
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold whitespace-nowrap shrink-0 shadow-md transition-opacity duration-150 hover:opacity-90 active:scale-[0.98]"
+              style={
+                isMaterial
+                  ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
+                  : { backgroundColor: accentColor, color: accentInkColor }
+              }
+              className={`inline-flex min-h-[40px] items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold whitespace-nowrap shrink-0 transition-opacity duration-150 hover:opacity-90 active:scale-[0.98] ${
+                isMaterial ? 'border border-[var(--mat-border)]' : 'shadow-md'
+              }`}
             >
               <Disc3 className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span>{t.playing}</span>
@@ -118,7 +129,7 @@ export function TopBar({
       {isMaterial ? (
         <nav
           aria-label="Mobile navigation"
-          className="fixed bottom-0 left-0 right-0 z-40 grid h-[68px] grid-cols-4 items-center border-t border-slate-200/80 dark:border-white/[0.08] bg-[var(--mat-card)] px-2 md:hidden"
+          className="fixed bottom-0 left-0 right-0 z-40 grid h-[68px] grid-cols-4 items-center border-t border-[var(--mat-border)] bg-[var(--mat-card)] px-2 md:hidden"
         >
           {PRIMARY_TABS.map((item) => {
             const Icon = item.icon;

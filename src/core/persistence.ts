@@ -11,6 +11,7 @@ import type {
   DspSettings,
   EqPreset,
   LibrarySettings,
+  PlayHistoryEntry,
   RepeatMode,
   Track,
 } from './types';
@@ -25,6 +26,7 @@ export interface PersistedState {
   librarySettings: LibrarySettings;
   repeatMode: RepeatMode;
   recentlyPlayedIds: string[];
+  playHistoryEntries: PlayHistoryEntry[];
   trackOverrides: Record<
     string,
     Partial<
@@ -35,6 +37,7 @@ export interface PersistedState {
         | 'album'
         | 'genre'
         | 'year'
+        | 'bpm'
         | 'playCount'
         | 'rating'
         | 'lastPlayedPositionSec'
@@ -42,6 +45,9 @@ export interface PersistedState {
         | 'lrcLyrics'
         | 'plainLyrics'
         | 'lyricsSource'
+        | 'replayGainTrackDb'
+        | 'replayGainAlbumDb'
+        | 'replayGainTrackPeak'
       >
     >
   >;
@@ -160,6 +166,7 @@ export function loadPersistedState(): PersistedState {
     librarySettings: DEFAULT_LIBRARY_SETTINGS,
     repeatMode: 'folder',
     recentlyPlayedIds: [],
+    playHistoryEntries: [],
     trackOverrides: {},
     savedCustomPlaylists: [],
     diagnosticLogs: [
@@ -218,6 +225,9 @@ export function loadPersistedState(): PersistedState {
       recentlyPlayedIds: Array.isArray(parsed.recentlyPlayedIds)
         ? parsed.recentlyPlayedIds
         : fallback.recentlyPlayedIds,
+      playHistoryEntries: Array.isArray(parsed.playHistoryEntries)
+        ? parsed.playHistoryEntries.slice(0, 200)
+        : fallback.playHistoryEntries,
       trackOverrides: parsed.trackOverrides || {},
       savedCustomPlaylists: Array.isArray(parsed.savedCustomPlaylists)
         ? parsed.savedCustomPlaylists

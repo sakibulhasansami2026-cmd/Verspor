@@ -16,6 +16,7 @@ import {
   DEFAULT_REMOTE_CONFIG,
   isOwnerAdminEmail,
   isValidHttpsApkUrl,
+  isValidMediaOrWebUrl,
   isValidSemver,
   sanitizeRemoteConfig,
   type AppRemoteConfig,
@@ -121,6 +122,17 @@ export function AdminConsoleView({
       setErrorMessage('APK download link must start with https:// (or remain blank).');
       return;
     }
+    if (!isValidMediaOrWebUrl(draft.devWebsiteUrl, false)) {
+      setErrorMessage('Developer Website URL must start with https:// (or remain blank).');
+      return;
+    }
+    if (
+      !isValidMediaOrWebUrl(draft.devAvatarUrl, true) ||
+      !isValidMediaOrWebUrl(draft.devBannerUrl, true)
+    ) {
+      setErrorMessage('Developer avatar and banner URLs must start with https:// or /assets/ (or remain blank).');
+      return;
+    }
 
     setSaving(true);
     setErrorMessage(null);
@@ -131,7 +143,7 @@ export function AdminConsoleView({
       setDraft(saved);
       onConfigPublished(saved);
       setStatusMessage(
-        `Published v${saved.latestVersionName} (Build ${saved.latestVersionCode}) live to Vesper clients.`
+        `Published v${saved.latestVersionName} (Build ${saved.latestVersionCode}) live to Verspor clients.`
       );
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Failed to publish update configuration.');
@@ -156,7 +168,7 @@ export function AdminConsoleView({
         <header className="vesper-glass flex items-center justify-between gap-2 rounded-2xl px-4 sm:px-5 py-3">
           <div className="flex items-center gap-2 min-w-0">
             <span className="font-display text-base sm:text-lg font-bold tracking-tight whitespace-nowrap shrink-0">
-              Vesper Hi-Fi
+              Verspor Hi-Fi
             </span>
             <span className="text-zinc-600 shrink-0" aria-hidden="true">
               /
@@ -201,7 +213,7 @@ export function AdminConsoleView({
                 <span>Owner Authentication Required</span>
               </div>
               <h1 className="font-display text-2xl font-bold tracking-tight text-white">
-                Sign in to manage Vesper updates
+                Sign in to manage Verspor updates
               </h1>
               <p className="text-sm text-zinc-400 leading-relaxed">
                 This console publishes live Android APK updates, remote feature flags, and default
@@ -302,7 +314,7 @@ export function AdminConsoleView({
                     In-App APK Release
                   </h2>
                   <p className="text-xs text-zinc-400">
-                    Installed Vesper APKs compare their build code against this release and download directly.
+                    Installed Verspor APKs compare their build code against this release and download directly.
                   </p>
                 </div>
 
@@ -526,7 +538,7 @@ export function AdminConsoleView({
                         }
                         className="h-11 w-full rounded-xl border border-white/[0.12] bg-[#10121a] px-3 text-sm text-white"
                       >
-                        <option value="mornye">Vesper Glass</option>
+                        <option value="mornye">Verspor Glass</option>
                         <option value="material">Material You</option>
                       </select>
                     </label>
@@ -574,10 +586,196 @@ export function AdminConsoleView({
               </div>
             </div>
 
+            {/* 3. Developer Credit & S-71 Studio Card Editor */}
+            <section
+              data-testid="admin-developer-credit-section"
+              className="vesper-glass rounded-3xl p-6 space-y-5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <h2 className="font-display text-lg font-semibold text-white">
+                    Developer Credit & Studio Card
+                  </h2>
+                  <p className="text-xs text-zinc-400">
+                    All fields below sync live to Settings → Developer Credit and stay cached offline on user devices.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDraft((d) => ({
+                      ...d,
+                      devName: DEFAULT_REMOTE_CONFIG.devName,
+                      devRole: DEFAULT_REMOTE_CONFIG.devRole,
+                      devStudio: DEFAULT_REMOTE_CONFIG.devStudio,
+                      devBio: DEFAULT_REMOTE_CONFIG.devBio,
+                      devAvatarUrl: DEFAULT_REMOTE_CONFIG.devAvatarUrl,
+                      devBannerUrl: DEFAULT_REMOTE_CONFIG.devBannerUrl,
+                      devWebsiteUrl: DEFAULT_REMOTE_CONFIG.devWebsiteUrl,
+                      devInstagram: DEFAULT_REMOTE_CONFIG.devInstagram,
+                      devFacebook: DEFAULT_REMOTE_CONFIG.devFacebook,
+                      devGithub: DEFAULT_REMOTE_CONFIG.devGithub,
+                      devEmail: DEFAULT_REMOTE_CONFIG.devEmail,
+                      devFooterLabel: DEFAULT_REMOTE_CONFIG.devFooterLabel,
+                    }))
+                  }
+                  className="min-h-[36px] rounded-xl border border-white/[0.14] px-3 text-xs font-medium text-zinc-200 hover:bg-white/[0.08] whitespace-nowrap shrink-0"
+                >
+                  Restore S-71 Defaults
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <label className="space-y-1.5 text-xs">
+                  <span className="font-medium text-zinc-300">Developer Name</span>
+                  <input
+                    type="text"
+                    maxLength={80}
+                    required
+                    value={draft.devName}
+                    onChange={(e) => setDraft((d) => ({ ...d, devName: e.target.value }))}
+                    className="h-11 w-full rounded-xl border border-white/[0.12] bg-white/[0.04] px-3.5 text-sm text-white focus:border-blue-400 focus:outline-none"
+                  />
+                </label>
+
+                <label className="space-y-1.5 text-xs">
+                  <span className="font-medium text-zinc-300">Role / Title</span>
+                  <input
+                    type="text"
+                    maxLength={80}
+                    value={draft.devRole}
+                    onChange={(e) => setDraft((d) => ({ ...d, devRole: e.target.value }))}
+                    className="h-11 w-full rounded-xl border border-white/[0.12] bg-white/[0.04] px-3.5 text-sm text-white focus:border-blue-400 focus:outline-none"
+                  />
+                </label>
+
+                <label className="space-y-1.5 text-xs">
+                  <span className="font-medium text-zinc-300">Studio Name</span>
+                  <input
+                    type="text"
+                    maxLength={80}
+                    value={draft.devStudio}
+                    onChange={(e) => setDraft((d) => ({ ...d, devStudio: e.target.value }))}
+                    className="h-11 w-full rounded-xl border border-white/[0.12] bg-white/[0.04] px-3.5 text-sm text-white focus:border-blue-400 focus:outline-none"
+                  />
+                </label>
+
+                <label className="space-y-1.5 text-xs">
+                  <span className="font-medium text-zinc-300">Footer Label</span>
+                  <input
+                    type="text"
+                    maxLength={80}
+                    value={draft.devFooterLabel}
+                    onChange={(e) => setDraft((d) => ({ ...d, devFooterLabel: e.target.value }))}
+                    className="h-11 w-full rounded-xl border border-white/[0.12] bg-white/[0.04] px-3.5 text-sm text-white focus:border-blue-400 focus:outline-none"
+                  />
+                </label>
+              </div>
+
+              <label className="block space-y-1.5 text-xs">
+                <span className="font-medium text-zinc-300">Developer Bio</span>
+                <textarea
+                  rows={2}
+                  maxLength={400}
+                  value={draft.devBio}
+                  onChange={(e) => setDraft((d) => ({ ...d, devBio: e.target.value }))}
+                  className="w-full rounded-xl border border-white/[0.12] bg-white/[0.04] p-3 text-sm text-white placeholder:text-zinc-500 focus:border-blue-400 focus:outline-none"
+                />
+              </label>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <label className="space-y-1.5 text-xs">
+                  <span className="font-medium text-zinc-300">Profile Avatar URL (HTTPS or blank for default)</span>
+                  <input
+                    type="text"
+                    maxLength={1024}
+                    value={draft.devAvatarUrl}
+                    onChange={(e) => setDraft((d) => ({ ...d, devAvatarUrl: e.target.value }))}
+                    placeholder="https://... or /assets/..."
+                    className="h-11 w-full rounded-xl border border-white/[0.12] bg-white/[0.04] px-3.5 font-mono text-xs text-white placeholder:text-zinc-500 focus:border-blue-400 focus:outline-none"
+                  />
+                </label>
+
+                <label className="space-y-1.5 text-xs">
+                  <span className="font-medium text-zinc-300">Banner Photo URL (HTTPS or blank for gradient)</span>
+                  <input
+                    type="text"
+                    maxLength={1024}
+                    value={draft.devBannerUrl}
+                    onChange={(e) => setDraft((d) => ({ ...d, devBannerUrl: e.target.value }))}
+                    placeholder="https://... or /assets/..."
+                    className="h-11 w-full rounded-xl border border-white/[0.12] bg-white/[0.04] px-3.5 font-mono text-xs text-white placeholder:text-zinc-500 focus:border-blue-400 focus:outline-none"
+                  />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+                <label className="space-y-1.5 text-xs lg:col-span-2">
+                  <span className="font-medium text-zinc-300">Website URL (HTTPS)</span>
+                  <input
+                    type="url"
+                    maxLength={1024}
+                    value={draft.devWebsiteUrl}
+                    onChange={(e) => setDraft((d) => ({ ...d, devWebsiteUrl: e.target.value }))}
+                    placeholder="https://s71studio.example.com"
+                    className="h-11 w-full rounded-xl border border-white/[0.12] bg-white/[0.04] px-3.5 font-mono text-xs text-white placeholder:text-zinc-500 focus:border-blue-400 focus:outline-none"
+                  />
+                </label>
+
+                <label className="space-y-1.5 text-xs">
+                  <span className="font-medium text-zinc-300">Instagram Handle</span>
+                  <input
+                    type="text"
+                    maxLength={120}
+                    value={draft.devInstagram}
+                    onChange={(e) => setDraft((d) => ({ ...d, devInstagram: e.target.value }))}
+                    placeholder="sakibulhasansami99"
+                    className="h-11 w-full rounded-xl border border-white/[0.12] bg-white/[0.04] px-3.5 font-mono text-xs text-white focus:border-blue-400 focus:outline-none"
+                  />
+                </label>
+
+                <label className="space-y-1.5 text-xs">
+                  <span className="font-medium text-zinc-300">Facebook Handle</span>
+                  <input
+                    type="text"
+                    maxLength={120}
+                    value={draft.devFacebook}
+                    onChange={(e) => setDraft((d) => ({ ...d, devFacebook: e.target.value }))}
+                    placeholder="sakibulhasansami99"
+                    className="h-11 w-full rounded-xl border border-white/[0.12] bg-white/[0.04] px-3.5 font-mono text-xs text-white focus:border-blue-400 focus:outline-none"
+                  />
+                </label>
+
+                <label className="space-y-1.5 text-xs">
+                  <span className="font-medium text-zinc-300">GitHub Handle</span>
+                  <input
+                    type="text"
+                    maxLength={120}
+                    value={draft.devGithub}
+                    onChange={(e) => setDraft((d) => ({ ...d, devGithub: e.target.value }))}
+                    placeholder="mdsakibul863"
+                    className="h-11 w-full rounded-xl border border-white/[0.12] bg-white/[0.04] px-3.5 font-mono text-xs text-white focus:border-blue-400 focus:outline-none"
+                  />
+                </label>
+              </div>
+
+              <label className="block space-y-1.5 text-xs max-w-md">
+                <span className="font-medium text-zinc-300">Contact Email</span>
+                <input
+                  type="email"
+                  maxLength={160}
+                  value={draft.devEmail}
+                  onChange={(e) => setDraft((d) => ({ ...d, devEmail: e.target.value }))}
+                  placeholder="mdsakibul863@gmail.com"
+                  className="h-11 w-full rounded-xl border border-white/[0.12] bg-white/[0.04] px-3.5 font-mono text-xs text-white focus:border-blue-400 focus:outline-none"
+                />
+              </label>
+            </section>
+
             <div className="vesper-glass flex flex-wrap items-center justify-between gap-4 rounded-2xl px-5 py-4">
               <div className="text-xs text-zinc-400">
                 Changes save to <span className="font-mono text-zinc-200">/appConfig/public</span> and sync
-                to all installed Vesper apps on launch.
+                to all installed Verspor apps on launch.
               </div>
               <button
                 type="submit"

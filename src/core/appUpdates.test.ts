@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   APP_OWNER_EMAIL,
+  buildSocialHref,
   compareSemver,
+  DEFAULT_REMOTE_CONFIG,
   isNewerAppVersion,
   isOwnerAdminEmail,
   isValidHttpsApkUrl,
@@ -61,3 +63,35 @@ test('sanitizeRemoteConfig clamps bounds and falls back safely on malformed inpu
   assert.equal(sanitized.enableOnlineLyrics, false);
   assert.equal(sanitized.announcementBanner, 'Hi-Fi Update Ready');
 });
+
+test('Developer Credit defaults pre-fill Sakibul Hasan Sami and S-71 Studio and block XSS/http URLs', () => {
+  const defaults = sanitizeRemoteConfig({});
+  assert.equal(defaults.devName, 'Sakibul Hasan Sami');
+  assert.equal(defaults.devStudio, 'S-71 Studio');
+  assert.equal(defaults.devEmail, 'mdsakibul863@gmail.com');
+  assert.equal(defaults.devWebsiteUrl, 'https://mdsakibul863.github.io');
+  assert.equal(defaults.devInstagram, 'sakibulhasansami99');
+  assert.equal(defaults.devFacebook, 'sakibulhasansami99');
+  assert.equal(defaults.devGithub, 'mdsakibul863');
+  assert.equal(defaults.devFooterLabel, DEFAULT_REMOTE_CONFIG.devFooterLabel);
+
+  const cleared = sanitizeRemoteConfig({
+    devRole: '',
+    devWebsiteUrl: 'http://insecure.example.com',
+    devAvatarUrl: '/assets/../secret.png',
+    devBannerUrl: '/assets/aistudio/Verspor_Hi-Fi_67aded97.png',
+    devInstagram: 'javascript:alert(1)',
+    devGithub: '@mdsakibul863',
+  });
+  assert.equal(cleared.devRole, '');
+  assert.equal(cleared.devWebsiteUrl, '');
+  assert.equal(cleared.devAvatarUrl, '');
+  assert.equal(cleared.devBannerUrl, '/assets/aistudio/Verspor_Hi-Fi_67aded97.png');
+  assert.equal(cleared.devInstagram, '');
+  assert.equal(cleared.devGithub, 'mdsakibul863');
+
+  assert.equal(buildSocialHref('instagram', '@sakibulhasansami99'), 'https://instagram.com/sakibulhasansami99');
+  assert.equal(buildSocialHref('github', 'https://github.com/mdsakibul863'), 'https://github.com/mdsakibul863');
+  assert.equal(buildSocialHref('website', 'javascript:alert(1)'), null);
+});
+

@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   BarChart3,
   ChevronRight,
+  Code2,
   Disc3,
   Download,
   FileAudio,
@@ -34,6 +35,7 @@ import type {
   ThemeSettings,
   Track,
 } from '../core/types';
+import { DeveloperCreditModal } from './DeveloperCreditModal';
 import { ListeningStatsView } from './ListeningStatsView';
 import { AppearanceSettingsPage } from './settings/AppearanceSettingsPage';
 import { PlaybackSettingsPage } from './settings/PlaybackSettingsPage';
@@ -129,6 +131,7 @@ export function SettingsView({
   const [folderTab, setFolderTab] = useState<'include' | 'exclude'>('include');
   const [confirmClearCache, setConfirmClearCache] = useState(false);
   const [confirmResetAll, setConfirmResetAll] = useState(false);
+  const [devCreditOpen, setDevCreditOpen] = useState(false);
 
   const isMaterial = settings.theme.appStyle === 'material';
   const platformMode = getPlatformScanMode();
@@ -158,7 +161,7 @@ export function SettingsView({
         title: 'Appearance',
         subtitle: isMaterial
           ? 'Material You palettes, dynamic color & layout'
-          : `Vesper Glass · Transparency ${settings.theme.glassClarityPct}% · Layout & Edit Home`,
+          : `Verspor Glass · Transparency ${settings.theme.glassClarityPct}% · Layout & Edit Home`,
         icon: Palette,
         onClick: () => setSubPage('appearance'),
       },
@@ -230,6 +233,14 @@ export function SettingsView({
         icon: FileText,
         onClick: () => setSubPage('backup'),
       },
+      {
+        id: 'developer-credit',
+        group: 3,
+        title: 'Developer Credit',
+        subtitle: `${remoteConfig.devName} · ${remoteConfig.devStudio} · Website & Socials`,
+        icon: Code2,
+        onClick: () => setDevCreditOpen(true),
+      },
     ],
     [
       isMaterial,
@@ -238,6 +249,8 @@ export function SettingsView({
       remoteConfig.enableEqualizer,
       remoteConfig.enableUsbDacMode,
       remoteConfig.latestVersionName,
+      remoteConfig.devName,
+      remoteConfig.devStudio,
       hasPendingUpdate,
       installedVersion.versionName,
       installedVersion.versionCode,
@@ -710,7 +723,7 @@ export function SettingsView({
         </h1>
         {!isMaterial && (
           <p className="text-xs text-slate-500 dark:text-zinc-400">
-            Personalize Vesper glass appearance, lossless playback, USB DAC hardware, and local storage.
+            Personalize Verspor glass appearance, lossless playback, USB DAC hardware, and local storage.
           </p>
         )}
       </div>
@@ -728,7 +741,7 @@ export function SettingsView({
             value={settingsQuery}
             onChange={(e) => setSettingsQuery(e.target.value)}
             placeholder="Search settings"
-            className="h-12 w-full rounded-full pl-11 pr-11 text-sm text-slate-900 dark:text-zinc-100 placeholder:text-slate-500 dark:placeholder:text-zinc-400 border border-slate-200/70 dark:border-white/[0.06] focus:outline-2"
+            className="h-12 w-full rounded-full pl-11 pr-11 text-sm text-slate-900 dark:text-zinc-100 placeholder:text-slate-500 dark:placeholder:text-zinc-400 border border-[var(--mat-border)] focus:outline-2"
             style={{ backgroundColor: 'var(--mat-card)' }}
           />
           {settingsQuery && (
@@ -755,7 +768,9 @@ export function SettingsView({
           return (
             <div
               key={groupNum}
-              className="vesper-glass overflow-hidden rounded-3xl divide-y divide-slate-200/70 dark:divide-white/[0.06]"
+              className={`vesper-glass overflow-hidden rounded-3xl divide-y ${
+                isMaterial ? 'divide-[var(--mat-border)]' : 'divide-slate-200/70 dark:divide-white/[0.06]'
+              }`}
             >
               {groupRows.map((row) => {
                 const Icon = row.icon;
@@ -763,17 +778,18 @@ export function SettingsView({
                   <button
                     key={row.id}
                     type="button"
+                    data-testid={`settings-row-${row.id}`}
                     onClick={row.onClick}
                     className="flex w-full min-h-[68px] items-center justify-between gap-3 px-5 py-4 text-left hover:bg-slate-50 dark:hover:bg-white/[0.04]"
                   >
                     <div className="flex items-center gap-4 min-w-0">
                       <div
                         className={`flex h-10 w-10 shrink-0 items-center justify-center ${
-                          isMaterial ? 'rounded-full' : 'rounded-2xl'
+                          isMaterial ? 'rounded-full border border-[var(--mat-border)]' : 'rounded-2xl'
                         }`}
                         style={
                           isMaterial
-                            ? { backgroundColor: 'var(--mat-card-alt)', color: accentColor }
+                            ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
                             : { backgroundColor: `${accentColor}22`, color: accentColor }
                         }
                       >
@@ -796,6 +812,14 @@ export function SettingsView({
           );
         })
       )}
+
+      <DeveloperCreditModal
+        open={devCreditOpen}
+        remoteConfig={remoteConfig}
+        appStyle={settings.theme.appStyle}
+        accentColor={accentColor}
+        onClose={() => setDevCreditOpen(false)}
+      />
     </section>
   );
 }

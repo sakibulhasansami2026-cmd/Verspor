@@ -81,7 +81,7 @@ export function FullLyricsModal({
     onImportLrc(track.id, text);
   };
 
-  const plainText = track.plainLyrics?.trim() || (lines.length === 0 ? track.lrcLyrics.trim() : '');
+  const plainText = track.plainLyrics?.trim() || (lines.length === 0 ? (track.lrcLyrics?.trim() ?? '') : '');
   const sourceLabel =
     track.lyricsSource === 'embedded'
       ? 'Embedded Tag'

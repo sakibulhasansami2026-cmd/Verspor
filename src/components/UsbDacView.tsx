@@ -64,7 +64,7 @@ export function UsbDacView({
       );
     } else if (res.reason === 'webusb-unavailable') {
       setWebUsbStatus(
-        'WebUSB is blocked in this WebView/browser. Use "Unlock OS Output Labels" below so Android/Chrome exposes your plugged-in USB-C DAC route, or run inside the Vesper Android APK build for libusb UAC2.'
+        'WebUSB is blocked in this WebView/browser. Use "Unlock OS Output Labels" below so Android/Chrome exposes your plugged-in USB-C DAC route, or run inside the Verspor Android APK build for libusb UAC2.'
       );
     } else {
       setWebUsbStatus(

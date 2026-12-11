@@ -15,21 +15,20 @@ import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import kotlin.math.roundToInt
 
 /**
  * Android Studio APK JavascriptInterface exposed as window.VesperAndroidBridge:
  * - Runtime READ_MEDIA_AUDIO / READ_EXTERNAL_STORAGE + POST_NOTIFICATIONS checks & request
  * - Full-device MediaStore.Audio.Media scan across Internal Storage & SD Card
  * - Native AudioManager.GET_DEVICES_OUTPUTS + UsbManager UAC1/UAC2 USB DAC detection
- * - Real Hardware Volume Control (AudioManager STREAM_MUSIC + UAC Feature Unit SET_CUR)
- * - Standalone VesperMediaService native playback queue & state snapshot bridge
+ * - Real HiBy-style Hardware Volume Control (AudioManager STREAM_MUSIC + UAC Feature Unit SET_CUR)
+ * - Standalone VesperMediaService native DSP playback queue & state snapshot bridge
  */
 class VesperAndroidBridge(
   private val context: Context,
   private val onRequestPermission: () -> Unit,
   private val onUpdateMediaNotification: (JSONObject) -> Unit,
-  private val onPlayNativeQueue: (
+  private val onPlayNativeQueueFull: (
     queueJson: String,
     startIndex: Int,
     startSec: Double,
@@ -37,12 +36,17 @@ class VesperAndroidBridge(
     pureMode: Boolean,
     bandGainsJson: String,
     repeatMode: String,
-    shuffle: Boolean
+    shuffle: Boolean,
+    fullDspJson: String
   ) -> Boolean,
   private val onControlNativePlayback: (action: String, value: Double, extraJson: String) -> Boolean,
   private val onGetNativeSnapshot: () -> String,
   private val onRequestUsbPermission: (UsbDevice) -> Unit,
-  private val onDownloadAndInstallApk: (apkUrl: String, versionName: String) -> Boolean
+  private val onDownloadAndInstallApk: (apkUrl: String, versionName: String) -> Boolean,
+  private val onSetHardwareVolume: (step100: Int, vendorId: Int, productId: Int, exclusive: Boolean) -> Int,
+  private val onGetHardwareVolume: () -> Int,
+  private val onGetUsbHardwareStatus: () -> String,
+  private val onSetVolumeInterceptEnabled: (enabled: Boolean) -> Unit
 ) {
   @JavascriptInterface
   fun hasAudioPermission(): Boolean {
@@ -105,6 +109,14 @@ class VesperAndroidBridge(
         val path = cursor.getString(colData) ?: continue
         val parent = File(path).parent ?: "/Internal Storage/Music"
         val albumId = cursor.getLong(colAlbumId)
+        val rawDurationMs = cursor.getLong(colDuration)
+        val fileSizeBytes = cursor.getLong(colSize)
+        val specs = com.vesper.hifi.media.AudioHeaderProbe.probeFileCached(
+          context = context,
+          path = path,
+          sizeBytes = fileSizeBytes,
+          durationMs = rawDurationMs
+        )
         val obj = JSONObject()
           .put("id", "ms-$id")
           .put("uri", "https://appassets.androidplatform.net/vesper-media/$id")
@@ -112,10 +124,14 @@ class VesperAndroidBridge(
           .put("artist", cursor.getString(colArtist) ?: "Unknown Artist")
           .put("album", cursor.getString(colAlbum) ?: "Unknown Album")
           .put("artUri", "https://appassets.androidplatform.net/vesper-art/$albumId")
-          .put("durationSec", (cursor.getLong(colDuration) / 1000.0).coerceAtLeast(1.0))
+          .put("durationSec", (rawDurationMs / 1000.0).coerceAtLeast(1.0))
           .put("folderPath", parent)
           .put("fileName", cursor.getString(colName) ?: File(path).name)
-          .put("fileSizeBytes", cursor.getLong(colSize))
+          .put("fileSizeBytes", fileSizeBytes)
+          .put("sampleRateHz", specs.sampleRateHz)
+          .put("bitDepth", specs.bitDepth)
+          .put("bitrateKbps", specs.bitrateKbps)
+          .put("channels", specs.channels)
           .put("trackNumber", cursor.getInt(colTrack) % 1000)
           .put("year", cursor.getInt(colYear))
         results.put(obj)
@@ -156,6 +172,7 @@ class VesperAndroidBridge(
             .put("supportsNativeDsd", true)
             .put("supportsDsdDop", true)
             .put("hasHardwareVolume", true)
+            .put("hasUsbHostPermission", usbMgr.hasPermission(udev))
         )
       }
     }
@@ -163,43 +180,31 @@ class VesperAndroidBridge(
   }
 
   /**
-   * Controls REAL OS/USB Hardware Volume without digital software gain scaling:
-   * 1. Sets Android AudioManager STREAM_MUSIC hardware volume (drives USB-C DAC audio mixer)
-   * 2. If UsbManager permission is granted, sends USB UAC1/UAC2 Feature Unit SET_CUR volume command
+   * HiBy-style USB Hardware Volume Control (locks STREAM_MUSIC to unity when UAC HW volume active).
    */
   @JavascriptInterface
   fun setHardwareVolume(step100: Int, vendorId: Int, productId: Int): Int {
-    val clamped = step100.coerceIn(0, 100)
-    val audioMgr = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    val minVol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-      audioMgr.getStreamMinVolume(AudioManager.STREAM_MUSIC)
-    } else {
-      0
-    }
-    val maxVol = audioMgr.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-    val targetIdx = (minVol + ((clamped / 100.0) * (maxVol - minVol)).roundToInt()).coerceIn(minVol, maxVol)
-    try {
-      audioMgr.setStreamVolume(AudioManager.STREAM_MUSIC, targetIdx, 0)
-    } catch (_: Exception) {
-    }
+    return onSetHardwareVolume(step100.coerceIn(0, 100), vendorId, productId, true)
+  }
 
-    // Attempt direct USB UAC Feature Unit SET_CUR hardware attenuation if USB host permission is held
-    tryUsbUacSetVolume(clamped, vendorId, productId)
-    return clamped
+  @JavascriptInterface
+  fun setHardwareVolumeExclusive(step100: Int, vendorId: Int, productId: Int, exclusive: Boolean): Int {
+    return onSetHardwareVolume(step100.coerceIn(0, 100), vendorId, productId, exclusive)
   }
 
   @JavascriptInterface
   fun getHardwareVolume(): Int {
-    val audioMgr = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    val minVol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-      audioMgr.getStreamMinVolume(AudioManager.STREAM_MUSIC)
-    } else {
-      0
-    }
-    val maxVol = audioMgr.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-    val cur = audioMgr.getStreamVolume(AudioManager.STREAM_MUSIC)
-    val span = (maxVol - minVol).coerceAtLeast(1)
-    return (((cur - minVol).toDouble() / span.toDouble()) * 100.0).roundToInt().coerceIn(0, 100)
+    return onGetHardwareVolume()
+  }
+
+  @JavascriptInterface
+  fun getUsbHardwareStatus(): String {
+    return onGetUsbHardwareStatus()
+  }
+
+  @JavascriptInterface
+  fun setVolumeInterceptEnabled(enabled: Boolean) {
+    onSetVolumeInterceptEnabled(enabled)
   }
 
   @JavascriptInterface
@@ -222,7 +227,42 @@ class VesperAndroidBridge(
     repeatMode: String,
     shuffle: Boolean
   ): Boolean {
-    return onPlayNativeQueue(queueJson, startIndex, startSec, speed, pureMode, bandGainsJson, repeatMode, shuffle)
+    return onPlayNativeQueueFull(
+      queueJson,
+      startIndex,
+      startSec,
+      speed,
+      pureMode,
+      bandGainsJson,
+      repeatMode,
+      shuffle,
+      "{}"
+    )
+  }
+
+  @JavascriptInterface
+  fun playNativeQueueFull(
+    queueJson: String,
+    startIndex: Int,
+    startSec: Double,
+    speed: Float,
+    pureMode: Boolean,
+    bandGainsJson: String,
+    repeatMode: String,
+    shuffle: Boolean,
+    fullDspJson: String
+  ): Boolean {
+    return onPlayNativeQueueFull(
+      queueJson,
+      startIndex,
+      startSec,
+      speed,
+      pureMode,
+      bandGainsJson,
+      repeatMode,
+      shuffle,
+      fullDspJson
+    )
   }
 
   @JavascriptInterface
@@ -282,75 +322,6 @@ class VesperAndroidBridge(
     return (0 until udev.interfaceCount).any { idx ->
       udev.getInterface(idx).interfaceClass == UsbConstants.USB_CLASS_AUDIO
     }
-  }
-
-  private fun tryUsbUacSetVolume(step100: Int, vendorId: Int, productId: Int) {
-    val usbMgr = context.getSystemService(Context.USB_SERVICE) as UsbManager
-    val targetDev = usbMgr.deviceList.values.firstOrNull { udev ->
-      isUsbAudioDevice(udev) &&
-        ((vendorId <= 0 && productId <= 0) || (udev.vendorId == vendorId && udev.productId == productId))
-    } ?: return
-
-    if (!usbMgr.hasPermission(targetDev)) return
-    val conn = usbMgr.openDevice(targetDev) ?: return
-    try {
-      val controlIface = (0 until targetDev.interfaceCount)
-        .map { targetDev.getInterface(it) }
-        .firstOrNull { it.interfaceClass == UsbConstants.USB_CLASS_AUDIO && it.interfaceSubclass == 1 }
-        ?: return
-
-      val descriptors = conn.rawDescriptors ?: return
-      val featureUnitIds = extractUacFeatureUnitIds(descriptors)
-      if (featureUnitIds.isEmpty()) return
-
-      // Map 0..100 to UAC1/2 gain in 1/256 dB (-60 dB .. 0 dB)
-      val dbVal = if (step100 <= 0) -128.0 else (-60.0 + (step100 / 100.0) * 60.0)
-      val uacFixed = (dbVal * 256.0).roundToInt().coerceIn(-32768, 0)
-      val payload = byteArrayOf(
-        (uacFixed and 0xFF).toByte(),
-        ((uacFixed shr 8) and 0xFF).toByte()
-      )
-
-      val ifaceId = controlIface.id
-      for (unitId in featureUnitIds) {
-        val wIndex = (unitId shl 8) or (ifaceId and 0xFF)
-        // SET_CUR (0x01) AudioControl VOLUME_CONTROL (0x02) for Master (ch 0), Left (ch 1), Right (ch 2)
-        for (ch in 0..2) {
-          conn.controlTransfer(
-            0x21,
-            0x01,
-            (0x02 shl 8) or ch,
-            wIndex,
-            payload,
-            payload.size,
-            150
-          )
-        }
-      }
-    } catch (_: Exception) {
-    } finally {
-      try {
-        conn.close()
-      } catch (_: Exception) {
-      }
-    }
-  }
-
-  private fun extractUacFeatureUnitIds(raw: ByteArray): List<Int> {
-    val ids = mutableListOf<Int>()
-    var idx = 0
-    while (idx + 5 < raw.size) {
-      val len = raw[idx].toInt() and 0xFF
-      if (len < 3 || idx + len > raw.size) break
-      val descType = raw[idx + 1].toInt() and 0xFF
-      val subType = raw[idx + 2].toInt() and 0xFF
-      // CS_INTERFACE (0x24), FEATURE_UNIT (0x06)
-      if (descType == 0x24 && subType == 0x06 && len >= 4) {
-        ids.add(raw[idx + 3].toInt() and 0xFF)
-      }
-      idx += len
-    }
-    return ids
   }
 
   companion object {

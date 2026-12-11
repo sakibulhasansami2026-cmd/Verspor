@@ -20,6 +20,8 @@
     --mat-card-alt: #22282f;
     --mat-container: #084b6e;
     --mat-on-container: #cde9ff;
+    --mat-border: rgba(255, 255, 255, 0.09);
+    --mat-border-strong: rgba(255, 255, 255, 0.16);
   }
 
   .dark {
@@ -56,11 +58,11 @@
 /* Ultra-clear frosted crystal liquid glass surfaces (isolated static ::before avoids Chromium blur seams) */
 .vesper-glass {
   isolation: isolate;
-  border: 1px solid rgba(15, 23, 42, var(--vesper-glass-outline-alpha, 0.09));
+  border: 1px solid rgba(15, 23, 42, var(--vesper-glass-outline-alpha, 0.14));
   box-shadow:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.92),
-    inset 0 -1px 0 0 rgba(255, 255, 255, 0.35),
-    0 18px 42px -20px rgba(15, 23, 42, 0.12);
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.48),
+    inset 0 -1px 0 0 rgba(255, 255, 255, 0.14),
+    0 14px 36px -22px rgba(15, 23, 42, 0.16);
 }
 
 .vesper-glass:not(.fixed) {
@@ -81,46 +83,34 @@
     var(--vesper-glass-mid) 52%,
     var(--vesper-glass-bottom) 100%
   );
-  backdrop-filter: blur(var(--vesper-glass-blur, 14px)) saturate(135%);
-  -webkit-backdrop-filter: blur(var(--vesper-glass-blur, 14px)) saturate(135%);
+  backdrop-filter: blur(var(--vesper-glass-blur, 14px)) saturate(155%);
+  -webkit-backdrop-filter: blur(var(--vesper-glass-blur, 14px)) saturate(155%);
 }
 
 .dark .vesper-glass {
-  border: 1px solid rgba(255, 255, 255, var(--vesper-glass-outline-alpha, 0.16));
+  border: 1px solid rgba(255, 255, 255, var(--vesper-glass-outline-alpha, 0.18));
   box-shadow:
-    inset 0 1px 0 0 rgba(255, 255, 255, calc(var(--vesper-glass-outline-alpha, 0.16) * 1.15)),
-    inset 0 -1px 0 0 rgba(255, 255, 255, 0.035),
-    0 18px 44px -22px rgba(0, 0, 0, 0.52);
+    inset 0 1px 0 0 rgba(255, 255, 255, calc(var(--vesper-glass-outline-alpha, 0.18) * 1.25)),
+    inset 0 -1px 0 0 rgba(255, 255, 255, 0.04),
+    0 18px 44px -22px rgba(0, 0, 0, 0.56);
 }
 
 .dark .vesper-glass::before {
-  background:
-    linear-gradient(
-      145deg,
-      rgba(255, 255, 255, 0.028) 0%,
-      rgba(255, 255, 255, 0.002) 52%,
-      rgba(255, 255, 255, 0.014) 100%
-    ),
-    linear-gradient(
-      145deg,
-      var(--vesper-glass-top) 0%,
-      var(--vesper-glass-mid) 52%,
-      var(--vesper-glass-bottom) 100%
-    );
-  backdrop-filter: blur(var(--vesper-glass-blur, 14px)) saturate(130%);
-  -webkit-backdrop-filter: blur(var(--vesper-glass-blur, 14px)) saturate(130%);
+  background: linear-gradient(
+    145deg,
+    var(--vesper-glass-top) 0%,
+    var(--vesper-glass-mid) 52%,
+    var(--vesper-glass-bottom) 100%
+  );
+  backdrop-filter: blur(var(--vesper-glass-blur, 14px)) saturate(155%);
+  -webkit-backdrop-filter: blur(var(--vesper-glass-blur, 14px)) saturate(155%);
 }
 
-/* Material You Solid Tonal App Style Override */
-[data-app-style="material"] .vesper-glass {
-  background: var(--mat-card);
-  border-color: rgba(15, 23, 42, 0.08);
-  box-shadow: 0 2px 10px -2px rgba(15, 23, 42, 0.07);
-}
-
+/* Material You Classic Tonal Cards + Flat Hairline Surfaces */
+[data-app-style="material"] .vesper-glass,
 .dark[data-app-style="material"] .vesper-glass {
   background: var(--mat-card);
-  border-color: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--mat-border, rgba(15, 23, 42, 0.09));
   box-shadow: none;
 }
 
@@ -142,18 +132,13 @@
   border: 1px solid rgba(255, 255, 255, var(--vesper-glass-outline-alpha, 0.14));
 }
 
-[data-app-style="material"] .vesper-glass-subtle {
-  background: var(--mat-card-alt);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  border-color: rgba(15, 23, 42, 0.07);
-}
-
+[data-app-style="material"] .vesper-glass-subtle,
 .dark[data-app-style="material"] .vesper-glass-subtle {
   background: var(--mat-card-alt);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
-  border-color: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--mat-border, rgba(15, 23, 42, 0.09));
+  box-shadow: none;
 }
 
 [data-no-blur="true"] .vesper-glass::before,
@@ -161,6 +146,50 @@
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
+
+/* Horizontal ping-pong marquee for long Now Playing track titles */
+@keyframes vesper-marquee-pingpong {
+  0%, 16% {
+    transform: translate3d(0, 0, 0);
+  }
+  48%, 64% {
+    transform: translate3d(calc(-1 * var(--vesper-marquee-shift, 0px)), 0, 0);
+  }
+  96%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.vesper-marquee-track {
+  display: inline-block;
+  white-space: nowrap;
+  will-change: transform;
+}
+
+.vesper-marquee-track[data-scrolling="true"] {
+  animation: vesper-marquee-pingpong var(--vesper-marquee-duration, 9s) ease-in-out infinite;
+}
+
+/* Verspor Hi-Fi quick launch emblem animation */
+@keyframes vesper-splash-pop {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.9);
+  }
+  55% {
+    opacity: 1;
+    transform: translate3d(0, -2px, 0) scale(1.02);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.vesper-splash-emblem {
+  animation: vesper-splash-pop 680ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
 
 /* Smooth top & bottom lyrics viewport fade */
 .spotify-lyrics-mask {
