@@ -60,5 +60,20 @@
         <action android:name="android.media.browse.MediaBrowserService" />
       </intent-filter>
     </service>
+
+    <receiver
+      android:name="com.vesper.hifi.widget.VesperWidgetProvider"
+      android:exported="true"
+      android:label="@string/app_name">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+        <action android:name="com.vesper.hifi.widget.PLAY_PAUSE" />
+        <action android:name="com.vesper.hifi.widget.NEXT" />
+        <action android:name="com.vesper.hifi.widget.PREV" />
+      </intent-filter>
+      <meta-data
+        android:name="android.appwidget.provider"
+        android:resource="@xml/vesper_widget_info" />
+    </receiver>
   </application>
 </manifest>

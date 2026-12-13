@@ -110,6 +110,9 @@ class VesperAudioEngine {
   private skipSilenceEnabled = false;
   private trailingSilenceStartMs: number | null = null;
   private lastLeadingSkipAtMs = 0;
+  private sleepFadeFactor = 1.0;
+  private lastActiveDac: DacDeviceProfile | null = null;
+  private lastTargetGainLinear = 1.0;
   private callbacks: PlaybackEngineCallbacks = {};
 
   public setCallbacks(cb: PlaybackEngineCallbacks): void {
@@ -536,6 +539,32 @@ class VesperAudioEngine {
     return Math.min(1.0, Math.max(0.02, linear));
   }
 
+  public setSleepFadeFactor(factor: number): void {
+    const clamped = Math.max(0, Math.min(1, Number.isFinite(factor) ? factor : 1));
+    this.sleepFadeFactor = clamped;
+
+    if (this.activeMode === 'native') {
+      controlNativePlaybackOnAndroid('sleepfade', clamped);
+      return;
+    }
+
+    if (this.pureMediaEl && this.lastActiveDac) {
+      this.pureMediaEl.volume = Math.max(
+        0,
+        Math.min(1, this.computePureVolume(this.lastActiveDac) * clamped)
+      );
+    }
+
+    if (this.ctx && this.masterGain) {
+      const now = this.ctx.currentTime;
+      this.masterGain.gain.setTargetAtTime(
+        Math.max(0, Math.min(1, this.lastTargetGainLinear * clamped)),
+        now,
+        0.04
+      );
+    }
+  }
+
   public applyDspAndVolume(
     track: Track | null,
     dsp: DspSettings,
@@ -547,6 +576,7 @@ class VesperAudioEngine {
       skipSilence?: boolean;
     }
   ): void {
+    this.lastActiveDac = dac;
     this.playbackSpeed = dsp.playbackSpeed;
     if (extraNative?.gaplessPlayback !== undefined) {
       this.gaplessPlaybackEnabled = extraNative.gaplessPlayback;
@@ -616,7 +646,10 @@ class VesperAudioEngine {
 
     if (this.pureMediaEl) {
       this.pureMediaEl.playbackRate = dsp.playbackSpeed;
-      this.pureMediaEl.volume = this.computePureVolume(dac);
+      this.pureMediaEl.volume = Math.max(
+        0,
+        Math.min(1, this.computePureVolume(dac) * this.sleepFadeFactor)
+      );
     }
     if (this.dspMediaEl) {
       this.dspMediaEl.playbackRate = dsp.playbackSpeed;
@@ -732,7 +765,8 @@ class VesperAudioEngine {
     const rgLinear = dbToLinearGain(effective.effectiveReplayGainDb);
     const dacLinear = this.usesHardwareVolume(dac) ? 1.0 : dbToLinearGain(dac.currentDb);
     const targetGain = Math.min(1.0, Math.max(0, dacLinear * rgLinear));
-    this.masterGain.gain.setTargetAtTime(targetGain, now, 0.03);
+    this.lastTargetGainLinear = targetGain;
+    this.masterGain.gain.setTargetAtTime(targetGain * this.sleepFadeFactor, now, 0.03);
   }
 
   public startTrack(
@@ -749,6 +783,8 @@ class VesperAudioEngine {
     }
   ): void {
     this.stopBothElements();
+    this.sleepFadeFactor = 1.0;
+    this.lastActiveDac = dac;
     this.currentTrack = track;
     this.isPlaying = true;
     this.demoVirtualTimeSec = startAtSec;
@@ -908,6 +944,9 @@ class VesperAudioEngine {
   ): void {
     this.isPlaying = playing;
     this.lastClockMs = performance.now();
+    if (playing) {
+      this.setSleepFadeFactor(1.0);
+    }
 
     if (this.activeMode === 'native') {
       if (!playing) {

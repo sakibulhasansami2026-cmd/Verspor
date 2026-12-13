@@ -16,6 +16,7 @@ import {
   serverTimestamp,
   setDoc,
   Timestamp,
+  updateDoc,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import {
@@ -24,6 +25,8 @@ import {
   sanitizeRemoteConfig,
   type AppRemoteConfig,
 } from './appUpdates';
+import type { PersistedState } from './persistence';
+import type { DspSettings, EqPreset, ThemeSettings } from './types';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -106,6 +109,11 @@ export async function signInOwnerWithGoogle(): Promise<User> {
   return result.user;
 }
 
+export async function signInCloudBackupUser(): Promise<User> {
+  const result = await signInWithPopup(auth, googleProvider);
+  return result.user;
+}
+
 export async function signOutFirebase(): Promise<void> {
   await signOut(auth);
 }
@@ -177,5 +185,200 @@ export async function publishPublicAppConfig(
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, PUBLIC_CONFIG_PATH);
+  }
+}
+
+export interface CloudBackupPayloadResult {
+  playlists: { id: string; name: string; trackIds: string[] }[];
+  eqPresets: EqPreset[];
+  theme: Partial<ThemeSettings>;
+  dsp: Partial<DspSettings>;
+  trackRatings: { trackId: string; rating: number; lyricsOffsetMs: number }[];
+  updatedAtIso: string;
+}
+
+function clampInt(val: unknown, min: number, max: number, fallback: number): number {
+  const n = typeof val === 'number' && Number.isFinite(val) ? Math.round(val) : fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+function clampNum(val: unknown, min: number, max: number, fallback: number): number {
+  const n = typeof val === 'number' && Number.isFinite(val) ? val : fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+function normalizeBandGains(gains: unknown): number[] {
+  const arr = Array.isArray(gains) ? gains : [];
+  return Array.from({ length: 10 }, (_, idx) => clampNum(arr[idx], -12, 12, 0));
+}
+
+export async function saveUserCloudBackup(
+  user: User,
+  state: PersistedState
+): Promise<{ updatedAtIso: string; playlistCount: number; presetCount: number }> {
+  const path = `userBackups/${user.uid}`;
+  const docRef = doc(db, 'userBackups', user.uid);
+
+  const playlists = state.savedCustomPlaylists.slice(0, 40).map((pl, idx) => ({
+    id: String(pl.id || `pl-${idx}`).slice(0, 80),
+    name: String(pl.name || 'Playlist').trim().slice(0, 80) || 'Playlist',
+    trackIds: Array.isArray(pl.trackIds)
+      ? pl.trackIds.slice(0, 500).map((id) => String(id).slice(0, 160))
+      : [],
+  }));
+
+  const customPresets = state.eqPresets
+    .filter((p) => p.isCustom)
+    .slice(0, 40)
+    .map((p, idx) => ({
+      id: String(p.id || `custom-${idx}`).slice(0, 80),
+      name: String(p.name || 'Custom EQ').trim().slice(0, 80) || 'Custom EQ',
+      gains: normalizeBandGains(p.gains),
+    }));
+
+  const trackRatings = Object.entries(state.trackOverrides)
+    .filter(([, ov]) => (ov.rating ?? 0) > 0 || (ov.lyricsOffsetMs ?? 0) !== 0)
+    .slice(0, 300)
+    .map(([trackId, ov]) => ({
+      trackId: String(trackId).slice(0, 160),
+      rating: clampInt(ov.rating, 0, 5, 0),
+      lyricsOffsetMs: clampInt(ov.lyricsOffsetMs, -60000, 60000, 0),
+    }));
+
+  const rawTheme = state.librarySettings.theme;
+  const accentHex = /^#[0-9a-fA-F]{6}$/.test(rawTheme.accentColor)
+    ? rawTheme.accentColor
+    : '#3b82f6';
+  const theme = {
+    mode: rawTheme.mode,
+    appStyle: rawTheme.appStyle,
+    materialPaletteId: rawTheme.materialPaletteId,
+    accentColor: accentHex,
+    dynamicFromArt: Boolean(rawTheme.dynamicFromArt),
+    glassIntensityPct: clampInt(rawTheme.glassIntensityPct, 0, 100, 72),
+    glassClarityPct: clampInt(rawTheme.glassClarityPct, 0, 100, 82),
+    glassOutlines: Boolean(rawTheme.glassOutlines),
+    alwaysUseBlur: Boolean(rawTheme.alwaysUseBlur),
+    useSystemFont: Boolean(rawTheme.useSystemFont),
+    heroAnimations: Boolean(rawTheme.heroAnimations),
+    animationSpeedPct: clampInt(rawTheme.animationSpeedPct, 50, 150, 100),
+    interfaceScalePct: clampInt(rawTheme.interfaceScalePct, 85, 115, 100),
+    backgroundStyle: rawTheme.backgroundStyle ?? 'ambient',
+    wallpaperDimPct: clampInt(rawTheme.wallpaperDimPct, 0, 95, 45),
+  };
+
+  const rawDsp = state.dsp;
+  const dsp = {
+    pureMode: Boolean(rawDsp.pureMode),
+    eqEnabled: Boolean(rawDsp.eqEnabled),
+    eqMode: rawDsp.eqMode === 'parametric' ? 'parametric' : 'graphic',
+    equalizerEngine: rawDsp.equalizerEngine === 'system' ? 'system' : 'studio',
+    activePresetId: String(rawDsp.activePresetId || 'flat').slice(0, 80),
+    activeAutoEqProfileId: String(rawDsp.activeAutoEqProfileId || '').slice(0, 80),
+    bandGains: normalizeBandGains(rawDsp.bandGains),
+    preampDb: clampNum(rawDsp.preampDb, -18, 12, 0),
+    autoPreamp: Boolean(rawDsp.autoPreamp),
+    bassBoostDb: clampNum(rawDsp.bassBoostDb, 0, 15, 0),
+    virtualizerPct: clampNum(rawDsp.virtualizerPct, 0, 100, 0),
+    crossfeedPct: clampNum(rawDsp.crossfeedPct, 0, 100, 0),
+    channelSwap: Boolean(rawDsp.channelSwap),
+    monoMode: Boolean(rawDsp.monoMode),
+    loudnessEnabled: Boolean(rawDsp.loudnessEnabled),
+    limiterEnabled: Boolean(rawDsp.limiterEnabled),
+    balance: clampNum(rawDsp.balance, -1, 1, 0),
+    replayGainMode: rawDsp.replayGainMode,
+    resamplerQuality: rawDsp.resamplerQuality,
+    crossfadeSec: clampNum(rawDsp.crossfadeSec, 0, 15, 0),
+    playbackSpeed: clampNum(rawDsp.playbackSpeed, 0.5, 2.0, 1.0),
+  };
+
+  try {
+    const existingSnap = await getDoc(docRef);
+    const mutableFields = {
+      backupVersion: 1,
+      playlists,
+      eqPresets: customPresets,
+      theme,
+      dsp,
+      trackRatings,
+      updatedAt: serverTimestamp(),
+    };
+    if (existingSnap.exists()) {
+      await updateDoc(docRef, mutableFields);
+    } else {
+      await setDoc(docRef, {
+        ownerId: user.uid,
+        ...mutableFields,
+        createdAt: serverTimestamp(),
+      });
+    }
+    return {
+      updatedAtIso: new Date().toISOString(),
+      playlistCount: playlists.length,
+      presetCount: customPresets.length,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function loadUserCloudBackup(user: User): Promise<CloudBackupPayloadResult | null> {
+  const path = `userBackups/${user.uid}`;
+  try {
+    const snap = await getDoc(doc(db, 'userBackups', user.uid));
+    if (!snap.exists()) return null;
+    const raw = snap.data() as Record<string, unknown>;
+    const updatedAtIso =
+      raw.updatedAt instanceof Timestamp ? raw.updatedAt.toDate().toISOString() : new Date().toISOString();
+    const rawPlaylists = Array.isArray(raw.playlists) ? raw.playlists : [];
+    const playlists = rawPlaylists
+      .filter((p): p is Record<string, unknown> => Boolean(p && typeof p === 'object'))
+      .map((p, idx) => ({
+        id: String(p.id || `pl-${idx}`),
+        name: String(p.name || 'Playlist'),
+        trackIds: Array.isArray(p.trackIds) ? p.trackIds.map((id) => String(id)) : [],
+      }));
+
+    const rawPresets = Array.isArray(raw.eqPresets) ? raw.eqPresets : [];
+    const eqPresets: EqPreset[] = rawPresets
+      .filter((p): p is Record<string, unknown> => Boolean(p && typeof p === 'object'))
+      .map((p, idx) => ({
+        id: String(p.id || `custom-${idx}`),
+        name: String(p.name || 'Custom EQ'),
+        gains: normalizeBandGains(p.gains),
+        isCustom: true,
+      }));
+
+    const rawRatings = Array.isArray(raw.trackRatings) ? raw.trackRatings : [];
+    const trackRatings = rawRatings
+      .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === 'object'))
+      .map((r) => ({
+        trackId: String(r.trackId || ''),
+        rating: clampInt(r.rating, 0, 5, 0),
+        lyricsOffsetMs: clampInt(r.lyricsOffsetMs, -60000, 60000, 0),
+      }))
+      .filter((r) => r.trackId.length > 0);
+
+    const rawTheme =
+      raw.theme && typeof raw.theme === 'object' ? (raw.theme as Partial<ThemeSettings>) : {};
+    const rawDsp = raw.dsp && typeof raw.dsp === 'object' ? (raw.dsp as Record<string, unknown>) : {};
+    const parsedDsp: Partial<DspSettings> = {
+      ...(rawDsp as Partial<DspSettings>),
+      activeAutoEqProfileId:
+        typeof rawDsp.activeAutoEqProfileId === 'string' && rawDsp.activeAutoEqProfileId
+          ? rawDsp.activeAutoEqProfileId
+          : null,
+    };
+
+    return {
+      playlists,
+      eqPresets,
+      theme: rawTheme,
+      dsp: parsedDsp,
+      trackRatings,
+      updatedAtIso,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
   }
 }

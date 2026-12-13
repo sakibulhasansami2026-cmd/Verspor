@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { User as FirebaseUser } from 'firebase/auth';
 import { Download, Megaphone, Usb, Volume2, X } from 'lucide-react';
 import { AdminConsoleView } from './components/AdminConsoleView';
+import { BatchTagFixModal } from './components/BatchTagFixModal';
 import { EqualizerView } from './components/EqualizerView';
 import { FullLyricsModal } from './components/FullLyricsModal';
 import { GlassVolumeOverlay } from './components/GlassVolumeOverlay';
@@ -40,7 +42,16 @@ import {
   type AppRemoteConfig,
   type InstalledAppVersion,
 } from './core/appUpdates';
-import { fetchPublicAppConfig, testFirestoreConnection } from './core/firebaseClient';
+import {
+  fetchPublicAppConfig,
+  loadUserCloudBackup,
+  saveUserCloudBackup,
+  signInCloudBackupUser,
+  signOutFirebase,
+  subscribeFirebaseAuth,
+  testFirestoreConnection,
+} from './core/firebaseClient';
+import type { ProposedTagFix } from './core/tagCleaner';
 import {
   clearSavedDirectoryHandle,
   collectEntriesFromDirectoryHandle,
@@ -197,6 +208,13 @@ export default function App() {
   const [usbExclusiveBanner, setUsbExclusiveBanner] = useState<string | null>(null);
   const [fullLyricsOpen, setFullLyricsOpen] = useState(false);
   const [editingTrack, setEditingTrack] = useState<Track | null>(null);
+  const [batchTagFixOpen, setBatchTagFixOpen] = useState(false);
+  const [sleepRemainingSec, setSleepRemainingSec] = useState<number | null>(null);
+  const sleepDeadlineRef = useRef<number | null>(null);
+  const [cloudUser, setCloudUser] = useState<FirebaseUser | null>(null);
+  const [cloudSyncBusy, setCloudSyncBusy] = useState(false);
+  const [cloudSyncStatus, setCloudSyncStatus] = useState<string | null>(null);
+  const [cloudLastSyncedAt, setCloudLastSyncedAt] = useState<string | null>(null);
   const [volumeOverlayVisible, setVolumeOverlayVisible] = useState(false);
   const [splashVisible, setSplashVisible] = useState(() => !detectIsAdminRoute());
 
@@ -250,6 +268,12 @@ export default function App() {
     void testFirestoreConnection();
     void refreshRemoteConfig();
   }, [refreshRemoteConfig]);
+
+  useEffect(() => {
+    return subscribeFirebaseAuth((user) => {
+      setCloudUser(user);
+    });
+  }, []);
 
   const latestRemoteVersionCodeRef = useRef(remoteConfig.latestVersionCode);
   useEffect(() => {
@@ -1339,26 +1363,60 @@ export default function App() {
     persisted.dsp.playbackSpeed,
   ]);
 
-  // Sleep timer countdown enforcement
+  // Sleep timer countdown with gentle fade-out ramp
   useEffect(() => {
     const mins = persisted.librarySettings.sleepTimerMinutes;
-    if (mins === null || mins <= 0 || !isPlaying) return;
-    const timer = window.setTimeout(() => {
-      setIsPlaying(false);
-      vesperAudio.setPlayingState(false, currentTrack, persisted.dsp, activeDac);
-      setPersisted((prev) => ({
-        ...prev,
-        librarySettings: { ...prev.librarySettings, sleepTimerMinutes: null },
-      }));
-      appendLog('PLAYBACK', `Sleep timer paused playback after ${mins} minutes.`);
-    }, mins * 60 * 1000);
-    return () => window.clearTimeout(timer);
+    const fadeSec = persisted.librarySettings.sleepFadeOutSec ?? 15;
+    if (mins === null || mins <= 0 || !isPlaying) {
+      sleepDeadlineRef.current = null;
+      setSleepRemainingSec(null);
+      vesperAudio.setSleepFadeFactor(1.0);
+      return;
+    }
+
+    sleepDeadlineRef.current = Date.now() + mins * 60 * 1000;
+    setSleepRemainingSec(mins * 60);
+    vesperAudio.setSleepFadeFactor(1.0);
+
+    const interval = window.setInterval(() => {
+      const deadline = sleepDeadlineRef.current;
+      if (!deadline) return;
+      const remainingMs = deadline - Date.now();
+      const remainingSec = Math.max(0, remainingMs / 1000);
+      setSleepRemainingSec(Math.ceil(remainingSec));
+
+      if (fadeSec > 0 && remainingSec <= fadeSec) {
+        vesperAudio.setSleepFadeFactor(Math.max(0, Math.min(1, remainingSec / fadeSec)));
+      }
+
+      if (remainingMs <= 0) {
+        window.clearInterval(interval);
+        sleepDeadlineRef.current = null;
+        setSleepRemainingSec(null);
+        setIsPlaying(false);
+        vesperAudio.setPlayingState(
+          false,
+          currentTrackRef.current,
+          dspRef.current,
+          activeDacRef.current
+        );
+        vesperAudio.setSleepFadeFactor(1.0);
+        setPersisted((prev) => ({
+          ...prev,
+          librarySettings: { ...prev.librarySettings, sleepTimerMinutes: null },
+        }));
+        appendLog('PLAYBACK', `Sleep timer paused playback after ${mins} minutes (${fadeSec}s fade).`);
+      }
+    }, 250);
+
+    return () => {
+      window.clearInterval(interval);
+      vesperAudio.setSleepFadeFactor(1.0);
+    };
   }, [
     persisted.librarySettings.sleepTimerMinutes,
+    persisted.librarySettings.sleepFadeOutSec,
     isPlaying,
-    currentTrack,
-    persisted.dsp,
-    activeDac,
     appendLog,
   ]);
 
@@ -1886,6 +1944,126 @@ export default function App() {
     }));
   };
 
+  const handleApplyBatchTagFixes = (fixes: ProposedTagFix[]) => {
+    if (fixes.length === 0) return;
+    setPersisted((prev) => {
+      const nextOverrides = { ...prev.trackOverrides };
+      for (const fix of fixes) {
+        nextOverrides[fix.trackId] = {
+          ...nextOverrides[fix.trackId],
+          title: fix.after.title,
+          artist: fix.after.artist,
+          album: fix.after.album,
+        };
+      }
+      return { ...prev, trackOverrides: nextOverrides };
+    });
+    setScanStatusNotice(`Cleaned metadata on ${fixes.length} tracks.`);
+    appendLog('SCAN', `Batch Tag Auto-Fix updated ${fixes.length} tracks.`);
+  };
+
+  const handleCloudSignIn = async () => {
+    setCloudSyncBusy(true);
+    setCloudSyncStatus(null);
+    try {
+      const user = await signInCloudBackupUser();
+      setCloudUser(user);
+      setCloudSyncStatus(`Signed in as ${user.email || user.displayName || 'Google Account'}.`);
+    } catch (err) {
+      setCloudSyncStatus(err instanceof Error ? err.message : 'Google Sign-In failed.');
+    } finally {
+      setCloudSyncBusy(false);
+    }
+  };
+
+  const handleCloudSignOut = async () => {
+    setCloudSyncBusy(true);
+    try {
+      await signOutFirebase();
+      setCloudUser(null);
+      setCloudSyncStatus('Signed out of Cloud Sync.');
+    } finally {
+      setCloudSyncBusy(false);
+    }
+  };
+
+  const handleCloudSaveBackup = async () => {
+    if (!cloudUser) return;
+    setCloudSyncBusy(true);
+    setCloudSyncStatus(null);
+    try {
+      const res = await saveUserCloudBackup(cloudUser, persistedRef.current);
+      const formattedTime = new Date(res.updatedAtIso).toLocaleString();
+      setCloudLastSyncedAt(formattedTime);
+      setCloudSyncStatus(
+        `Backed up ${res.playlistCount} playlists, ${res.presetCount} custom EQ presets, DSP & theme to cloud.`
+      );
+      appendLog('SCAN', `Saved cloud backup (${res.playlistCount} playlists, ${res.presetCount} EQ presets).`);
+    } catch (err) {
+      setCloudSyncStatus(err instanceof Error ? err.message : 'Cloud backup save failed.');
+    } finally {
+      setCloudSyncBusy(false);
+    }
+  };
+
+  const handleCloudRestoreBackup = async () => {
+    if (!cloudUser) return;
+    setCloudSyncBusy(true);
+    setCloudSyncStatus(null);
+    try {
+      const cloud = await loadUserCloudBackup(cloudUser);
+      if (!cloud) {
+        setCloudSyncStatus('No cloud backup found for this Google account yet.');
+        return;
+      }
+      setPersisted((prev) => {
+        const mergedOverrides = { ...prev.trackOverrides };
+        for (const r of cloud.trackRatings) {
+          mergedOverrides[r.trackId] = {
+            ...mergedOverrides[r.trackId],
+            ...(r.rating > 0 ? { rating: r.rating } : {}),
+            ...(r.lyricsOffsetMs !== 0 ? { lyricsOffsetMs: r.lyricsOffsetMs } : {}),
+          };
+        }
+        const mergedPresets = [
+          ...DEFAULT_EQ_PRESETS,
+          ...cloud.eqPresets.filter((cp) => !DEFAULT_EQ_PRESETS.some((dp) => dp.id === cp.id)),
+        ];
+        return {
+          ...prev,
+          savedCustomPlaylists: cloud.playlists,
+          eqPresets: mergedPresets,
+          dsp: {
+            ...prev.dsp,
+            ...cloud.dsp,
+          },
+          trackOverrides: mergedOverrides,
+          librarySettings: {
+            ...prev.librarySettings,
+            theme: {
+              ...prev.librarySettings.theme,
+              ...cloud.theme,
+              // Preserve local binary assets that aren't stored in Firestore
+              customWallpaperDataUrl: prev.librarySettings.theme.customWallpaperDataUrl,
+              customFontDataUrl: prev.librarySettings.theme.customFontDataUrl,
+              customFontName: prev.librarySettings.theme.customFontName,
+            },
+          },
+        };
+      });
+      const formattedTime = new Date(cloud.updatedAtIso).toLocaleString();
+      setCloudLastSyncedAt(formattedTime);
+      setCloudSyncStatus(
+        `Restored ${cloud.playlists.length} playlists, ${cloud.eqPresets.length} custom EQ presets, DSP & theme.`
+      );
+      appendLog('SCAN', `Restored cloud backup (${cloud.playlists.length} playlists, ${cloud.eqPresets.length} EQ presets).`);
+    } catch (err) {
+      setCloudSyncStatus(err instanceof Error ? err.message : 'Cloud backup restore failed.');
+    } finally {
+      setCloudSyncBusy(false);
+    }
+  };
+
   const handleAdjustLyricsOffset = (trackId: string, deltaMs: number) => {
     setPersisted((prev) => {
       const currentOffset = prev.trackOverrides[trackId]?.lyricsOffsetMs ?? 0;
@@ -2120,20 +2298,45 @@ export default function App() {
     >
       {splashVisible && <SplashScreen onComplete={() => setSplashVisible(false)} />}
 
-      {/* Ultra-clear Frosted Crystal Ambient Color Glow (active in Light, Dark & AMOLED) */}
+      {/* Ultra-clear Frosted Crystal Backdrop: Ambient Glow, Live Mesh Wave, or Custom Wallpaper */}
       {!isMaterial && (
         <div
           aria-hidden="true"
           className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
-          style={{
-            background:
-              effectiveThemeMode === 'light'
-                ? `radial-gradient(circle 560px at 18% 16%, ${currentTrack?.dominantColor ?? effectiveAccent}52, transparent 70%), radial-gradient(circle 500px at 84% 78%, ${effectiveAccent}42, transparent 70%), radial-gradient(circle 400px at 52% 46%, ${currentTrack?.dominantColor ?? effectiveAccent}24, transparent 75%)`
-                : effectiveThemeMode === 'amoled'
-                ? `radial-gradient(circle 580px at 18% 14%, ${currentTrack?.dominantColor ?? effectiveAccent}44, transparent 70%), radial-gradient(circle 520px at 85% 82%, ${effectiveAccent}34, transparent 70%), radial-gradient(circle 400px at 50% 45%, ${effectiveAccent}1a, transparent 76%)`
-                : `radial-gradient(circle 640px at 16% 16%, ${currentTrack?.dominantColor ?? effectiveAccent}5c, transparent 70%), radial-gradient(circle 580px at 84% 80%, ${effectiveAccent}46, transparent 70%), radial-gradient(circle 440px at 50% 45%, ${currentTrack?.dominantColor ?? effectiveAccent}28, transparent 75%)`,
-          }}
-        />
+        >
+          {theme.backgroundStyle === 'wallpaper' && theme.customWallpaperDataUrl ? (
+            <>
+              <img
+                src={theme.customWallpaperDataUrl}
+                alt=""
+                className="h-full w-full object-cover"
+              />
+              <div
+                className="absolute inset-0"
+                style={{
+                  backgroundColor:
+                    effectiveThemeMode === 'light'
+                      ? `rgba(244, 245, 248, ${((theme.wallpaperDimPct ?? 45) / 100).toFixed(2)})`
+                      : `rgba(7, 8, 12, ${((theme.wallpaperDimPct ?? 45) / 100).toFixed(2)})`,
+                }}
+              />
+            </>
+          ) : (
+            <div
+              className={`absolute -inset-12 ${
+                theme.backgroundStyle === 'mesh-wave' ? 'vesper-mesh-wave-layer' : ''
+              }`}
+              style={{
+                background:
+                  effectiveThemeMode === 'light'
+                    ? `radial-gradient(circle 560px at 18% 16%, ${currentTrack?.dominantColor ?? effectiveAccent}52, transparent 70%), radial-gradient(circle 500px at 84% 78%, ${effectiveAccent}42, transparent 70%), radial-gradient(circle 400px at 52% 46%, ${currentTrack?.dominantColor ?? effectiveAccent}24, transparent 75%)`
+                    : effectiveThemeMode === 'amoled'
+                    ? `radial-gradient(circle 580px at 18% 14%, ${currentTrack?.dominantColor ?? effectiveAccent}44, transparent 70%), radial-gradient(circle 520px at 85% 82%, ${effectiveAccent}34, transparent 70%), radial-gradient(circle 400px at 50% 45%, ${effectiveAccent}1a, transparent 76%)`
+                    : `radial-gradient(circle 640px at 16% 16%, ${currentTrack?.dominantColor ?? effectiveAccent}5c, transparent 70%), radial-gradient(circle 580px at 84% 80%, ${effectiveAccent}46, transparent 70%), radial-gradient(circle 440px at 50% 45%, ${currentTrack?.dominantColor ?? effectiveAccent}28, transparent 75%)`,
+              }}
+            />
+          )}
+        </div>
       )}
 
       {/* Hidden zero-upload local folder input (Desktop/Browser directory scan) */}
@@ -2316,6 +2519,7 @@ export default function App() {
               onCreatePlaylist={handleCreatePlaylist}
               onDeletePlaylist={handleDeletePlaylist}
               onUpdatePlaylistTracks={handleUpdatePlaylistTracks}
+              onOpenBatchTagFix={() => setBatchTagFixOpen(true)}
             />
           )}
 
@@ -2356,6 +2560,7 @@ export default function App() {
                 setPersisted((prev) => ({ ...prev, repeatMode: mode }))
               }
               onChangePlaybackSpeed={(speed) => handleUpdateDsp({ playbackSpeed: speed })}
+              sleepTimerRemainingSec={sleepRemainingSec}
               onUpdateSleepTimer={(patch) => handleUpdateLibrarySettings(patch)}
               onChangeVisualizerMode={(mode) =>
                 handleUpdateLibrarySettings({ visualizerMode: mode })
@@ -2470,6 +2675,14 @@ export default function App() {
               apkDownloadProgress={apkDownloadProgress}
               onCheckUpdates={() => void refreshRemoteConfig()}
               onInstallUpdate={handleInstallAppUpdate}
+              cloudUser={cloudUser}
+              cloudSyncBusy={cloudSyncBusy}
+              cloudSyncStatus={cloudSyncStatus}
+              cloudLastSyncedAt={cloudLastSyncedAt}
+              onCloudSignIn={() => void handleCloudSignIn()}
+              onCloudSignOut={() => void handleCloudSignOut()}
+              onCloudSaveBackup={() => void handleCloudSaveBackup()}
+              onCloudRestoreBackup={() => void handleCloudRestoreBackup()}
             />
           )}
         </main>
@@ -2673,6 +2886,15 @@ export default function App() {
           accentInkColor={accentInkColor}
           onClose={() => setEditingTrack(null)}
           onSave={handleSaveTags}
+        />
+
+        <BatchTagFixModal
+          open={batchTagFixOpen}
+          tracks={activeTracks}
+          accentColor={effectiveAccent}
+          accentInkColor={accentInkColor}
+          onClose={() => setBatchTagFixOpen(false)}
+          onApplyFixes={handleApplyBatchTagFixes}
         />
       </div>
     </div>

@@ -91,6 +91,7 @@ export const DEFAULT_DSP_SETTINGS: DspSettings = {
   resamplerQuality: 'ultra-64bit',
   crossfadeSec: 0,
   playbackSpeed: 1.0,
+  activeAutoEqProfileId: null,
 };
 
 export const DEFAULT_LIBRARY_SETTINGS: LibrarySettings = {
@@ -120,6 +121,9 @@ export const DEFAULT_LIBRARY_SETTINGS: LibrarySettings = {
     heroAnimations: true,
     animationSpeedPct: 100,
     interfaceScalePct: 100,
+    backgroundStyle: 'ambient',
+    customWallpaperDataUrl: null,
+    wallpaperDimPct: 45,
   },
   language: 'system',
   historyViewMode: 'grid',
@@ -161,6 +165,7 @@ export const DEFAULT_LIBRARY_SETTINGS: LibrarySettings = {
   scrobbleListenBrainzToken: '',
   sleepTimerMinutes: null,
   sleepAfterCurrentTrack: false,
+  sleepFadeOutSec: 15,
   gaplessPlayback: true,
 };
 

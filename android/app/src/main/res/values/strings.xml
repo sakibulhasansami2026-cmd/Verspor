@@ -3,4 +3,9 @@
   <string name="app_name">Verspor Hi-Fi</string>
   <string name="playback_channel_name">Lossless Playback Controls</string>
   <string name="playback_channel_desc">Controls for currently playing FLAC and lossless tracks</string>
+  <string name="widget_description">4x1 Hi-Fi mini player with album art and playback controls</string>
+  <string name="widget_default_subtitle">Tap to play lossless audio</string>
+  <string name="widget_prev_desc">Previous track</string>
+  <string name="widget_play_pause_desc">Play or pause</string>
+  <string name="widget_next_desc">Next track</string>
 </resources>

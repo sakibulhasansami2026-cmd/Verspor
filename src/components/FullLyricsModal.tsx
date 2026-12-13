@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Globe, Minus, Pause, Play, Plus, RefreshCw, Upload, X } from 'lucide-react';
+import { Download, Globe, Minus, Pause, Play, Plus, RefreshCw, Upload, X } from 'lucide-react';
 import {
   formatDuration,
   getActiveLyricIndex,
@@ -7,6 +7,7 @@ import {
   parseLrc,
   resolveLyricsAnimationStyle,
 } from '../core/libraryEngine';
+import { formatTrackToLrcDocument, getLrcDownloadFilename } from '../core/tagCleaner';
 import type { LyricsAnimationStyle, Track } from '../core/types';
 
 interface FullLyricsModalProps {
@@ -79,6 +80,20 @@ export function FullLyricsModal({
     if (!file) return;
     const text = await file.text();
     onImportLrc(track.id, text);
+  };
+
+  const lrcExportDoc = formatTrackToLrcDocument(track);
+  const handleSaveLrc = () => {
+    if (!lrcExportDoc) return;
+    const blob = new Blob([lrcExportDoc], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = getLrcDownloadFilename(track);
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const plainText = track.plainLyrics?.trim() || (lines.length === 0 ? (track.lrcLyrics?.trim() ?? '') : '');
@@ -163,6 +178,18 @@ export function FullLyricsModal({
               onChange={(e) => void handleFileImport(e.target.files?.[0])}
             />
           </label>
+
+          {lrcExportDoc && (
+            <button
+              type="button"
+              onClick={handleSaveLrc}
+              title="Download .lrc file for offline playback"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-black/25 px-3 text-xs font-medium border border-white/15 hover:bg-white/15"
+            >
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Save .lrc</span>
+            </button>
+          )}
 
           <button
             type="button"

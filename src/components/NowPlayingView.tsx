@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   ArrowDown,
   ArrowLeft,
   ArrowUp,
   Bookmark,
   Clock,
   Disc3,
+  Download,
   FileCode2,
   FolderSync,
   Gauge,
@@ -47,6 +49,11 @@ import {
   resolveLyricsAnimationStyle,
   shouldScrollMarqueeTitle,
 } from '../core/libraryEngine';
+import {
+  analyzeTrackLosslessAuthenticity,
+  type SpectrogramAnalysis,
+} from '../core/spectrogramAnalyzer';
+import { formatTrackToLrcDocument, getLrcDownloadFilename } from '../core/tagCleaner';
 import type {
   DacDeviceProfile,
   DspSettings,
@@ -57,6 +64,7 @@ import type {
 } from '../core/types';
 import { AlbumCover } from './AlbumCover';
 import { SpectrumCanvas } from './SpectrumCanvas';
+import { WaveformSeekbar } from './WaveformSeekbar';
 import { vesperAudio } from '../playback/audioEngine';
 
 interface NowPlayingViewProps {
@@ -83,7 +91,13 @@ interface NowPlayingViewProps {
   onToggleShuffle: () => void;
   onSelectRepeatMode: (mode: RepeatMode) => void;
   onChangePlaybackSpeed: (speed: number) => void;
-  onUpdateSleepTimer: (patch: Pick<Partial<LibrarySettings>, 'sleepTimerMinutes' | 'sleepAfterCurrentTrack'>) => void;
+  sleepTimerRemainingSec?: number | null;
+  onUpdateSleepTimer: (
+    patch: Pick<
+      Partial<LibrarySettings>,
+      'sleepTimerMinutes' | 'sleepAfterCurrentTrack' | 'sleepFadeOutSec'
+    >
+  ) => void;
   onChangeVisualizerMode: (mode: VisualizerMode) => void;
   onSetAbPoint: (point: 'A' | 'B' | 'clear') => void;
   onSelectTrack: (track: Track) => void;
@@ -157,6 +171,7 @@ export function NowPlayingView({
   onSelectRepeatMode,
   onChangePlaybackSpeed,
   onUpdateSleepTimer,
+  sleepTimerRemainingSec = null,
   onChangeVisualizerMode,
   onSetAbPoint,
   onSelectTrack,
@@ -202,6 +217,20 @@ export function NowPlayingView({
   const [scrubSec, setScrubSec] = useState<number | null>(null);
   const isScrubbingRef = useRef(false);
 
+  const [swipeOffsetPx, setSwipeOffsetPx] = useState(0);
+  const coverGestureRef = useRef<{
+    startX: number;
+    startY: number;
+    pointerId: number;
+    swiped: boolean;
+  } | null>(null);
+  const lastTapTimeRef = useRef(0);
+  const singleTapTimerRef = useRef<number | null>(null);
+
+  const [spectralAnalysis, setSpectralAnalysis] = useState<SpectrogramAnalysis | null>(null);
+  const [spectralBusy, setSpectralBusy] = useState(false);
+  const spectralCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
   useEffect(() => {
     if (!isScrubbingRef.current) {
       setLiveTimeSec(currentTimeSec);
@@ -236,7 +265,69 @@ export function NowPlayingView({
     setShowArtworkLyrics(false);
     isScrubbingRef.current = false;
     setScrubSec(null);
+    setSpectralAnalysis(null);
+    setSpectralBusy(false);
+    setSwipeOffsetPx(0);
   }, [track?.id]);
+
+  useEffect(() => {
+    return () => {
+      if (singleTapTimerRef.current !== null) {
+        window.clearTimeout(singleTapTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    const canvas = spectralCanvasRef.current;
+    if (!canvas || !spectralAnalysis || sideTab !== 'tags') return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const { heatmapCols, measuredCutoffKhz, nyquistKhz } = spectralAnalysis;
+    const cols = heatmapCols.length || 1;
+    const rows = heatmapCols[0]?.length || 1;
+    const w = canvas.width;
+    const h = canvas.height;
+    const cellW = w / cols;
+    const cellH = h / rows;
+
+    ctx.fillStyle = '#070910';
+    ctx.fillRect(0, 0, w, h);
+
+    for (let c = 0; c < cols; c++) {
+      const col = heatmapCols[c];
+      for (let r = 0; r < rows; r++) {
+        const val = col[r] ?? 0;
+        const y = h - (r + 1) * cellH;
+        const x = c * cellW;
+        // Inferno-inspired spectral color ramp
+        if (val < 0.25) {
+          const t = val / 0.25;
+          ctx.fillStyle = `rgb(${Math.round(12 + 58 * t)}, ${Math.round(16 + 20 * t)}, ${Math.round(38 + 95 * t)})`;
+        } else if (val < 0.6) {
+          const t = (val - 0.25) / 0.35;
+          ctx.fillStyle = `rgb(${Math.round(70 + 150 * t)}, ${Math.round(36 + 38 * t)}, ${Math.round(133 + 12 * (1 - t))})`;
+        } else {
+          const t = (val - 0.6) / 0.4;
+          ctx.fillStyle = `rgb(${Math.round(220 + 35 * t)}, ${Math.round(74 + 165 * t)}, ${Math.round(45 + 115 * t)})`;
+        }
+        ctx.fillRect(x, y, Math.ceil(cellW), Math.ceil(cellH));
+      }
+    }
+
+    // Draw measured cutoff shelf line
+    const cutoffRatio = Math.max(0.05, Math.min(0.98, measuredCutoffKhz / Math.max(20, nyquistKhz)));
+    const cutoffY = h - cutoffRatio * h;
+    ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+    ctx.setLineDash([4, 3]);
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(0, cutoffY);
+    ctx.lineTo(w, cutoffY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }, [spectralAnalysis, sideTab]);
 
   useEffect(() => {
     const measureMarquee = () => {
@@ -363,14 +454,120 @@ export function NowPlayingView({
     'Embedded Tags',
   ];
 
+  const formatTimerCountdown = (sec: number): string => {
+    const clamped = Math.max(0, Math.floor(sec));
+    const m = Math.floor(clamped / 60);
+    const s = clamped % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  };
+
   const sleepLabel = librarySettings.sleepAfterCurrentTrack
     ? 'After Track'
+    : sleepTimerRemainingSec !== null && sleepTimerRemainingSec > 0
+    ? `${formatTimerCountdown(sleepTimerRemainingSec)} left`
     : librarySettings.sleepTimerMinutes
     ? `${librarySettings.sleepTimerMinutes}m`
     : 'Off';
 
   const isFullScreenCover = librarySettings.coverArtStyle === 'fullscreen';
   const coverFadeStopPct = Math.max(15, Math.min(90, librarySettings.coverFadePct));
+
+  const lrcExportDoc = formatTrackToLrcDocument(track);
+  const handleSaveLrcFile = () => {
+    if (!lrcExportDoc) return;
+    const blob = new Blob([lrcExportDoc], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = getLrcDownloadFilename(track);
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const handleRunSpectralAudit = async () => {
+    if (spectralBusy) return;
+    setSpectralBusy(true);
+    try {
+      const result = await analyzeTrackLosslessAuthenticity(track);
+      setSpectralAnalysis(result);
+    } finally {
+      setSpectralBusy(false);
+    }
+  };
+
+  const handleCoverPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (showArtworkLyrics) return;
+    coverGestureRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      pointerId: e.pointerId,
+      swiped: false,
+    };
+  };
+
+  const handleCoverPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const g = coverGestureRef.current;
+    if (!g || g.pointerId !== e.pointerId || showArtworkLyrics) return;
+    const dx = e.clientX - g.startX;
+    const dy = e.clientY - g.startY;
+    if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.15) {
+      setSwipeOffsetPx(Math.max(-84, Math.min(84, dx * 0.45)));
+    }
+  };
+
+  const handleCoverPointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const g = coverGestureRef.current;
+    if (!g || g.pointerId !== e.pointerId) return;
+    const dx = e.clientX - g.startX;
+    const dy = e.clientY - g.startY;
+    setSwipeOffsetPx(0);
+    if (!showArtworkLyrics && Math.abs(dx) >= 56 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+      g.swiped = true;
+      lastTapTimeRef.current = 0;
+      if (singleTapTimerRef.current !== null) {
+        window.clearTimeout(singleTapTimerRef.current);
+        singleTapTimerRef.current = null;
+      }
+      if (dx < 0) {
+        onNext();
+      } else {
+        onPrev();
+      }
+    }
+  };
+
+  const handleCoverPointerCancel = () => {
+    coverGestureRef.current = null;
+    setSwipeOffsetPx(0);
+  };
+
+  const handleCoverActivate = () => {
+    if (coverGestureRef.current?.swiped) {
+      coverGestureRef.current = null;
+      return;
+    }
+    coverGestureRef.current = null;
+    const now = Date.now();
+    if (!showArtworkLyrics && now - lastTapTimeRef.current < 260) {
+      if (singleTapTimerRef.current !== null) {
+        window.clearTimeout(singleTapTimerRef.current);
+        singleTapTimerRef.current = null;
+      }
+      lastTapTimeRef.current = 0;
+      onTogglePlay();
+      return;
+    }
+    lastTapTimeRef.current = now;
+    if (singleTapTimerRef.current !== null) {
+      window.clearTimeout(singleTapTimerRef.current);
+    }
+    singleTapTimerRef.current = window.setTimeout(() => {
+      singleTapTimerRef.current = null;
+      setShowArtworkLyrics((v) => !v);
+    }, 220);
+  };
 
   const commitScrub = (explicitVal?: number) => {
     const val = explicitVal ?? scrubSec;
@@ -419,14 +616,23 @@ export function NowPlayingView({
           <div className="relative -mx-4 -mt-4 sm:-mx-6 sm:-mt-6 md:-mx-8 md:-mt-8 h-72 sm:h-80 overflow-hidden bg-zinc-950">
             <button
               type="button"
-              onClick={() => setShowArtworkLyrics((v) => !v)}
+              onPointerDown={handleCoverPointerDown}
+              onPointerMove={handleCoverPointerMove}
+              onPointerUp={handleCoverPointerUp}
+              onPointerCancel={handleCoverPointerCancel}
+              onClick={handleCoverActivate}
               aria-pressed={showArtworkLyrics}
               aria-label={
                 showArtworkLyrics
                   ? 'Show album artwork'
-                  : 'Tap album art to view synced lyrics'
+                  : 'Tap for lyrics, double-tap to play or pause, swipe left or right to skip track'
               }
-              className="group relative block h-full w-full text-left focus:outline-none"
+              style={
+                swipeOffsetPx !== 0
+                  ? { transform: `translateX(${swipeOffsetPx}px)`, transition: 'none' }
+                  : { transform: 'translateX(0px)', transition: 'transform 220ms ease-out' }
+              }
+              className="group relative block h-full w-full touch-pan-y text-left focus:outline-none"
             >
               <AlbumCover
                 artUrl={track.artUrl}
@@ -451,10 +657,15 @@ export function NowPlayingView({
                   )}%, rgba(10,11,16,0.92) 100%)`,
                 }}
               />
+              {Math.abs(swipeOffsetPx) > 18 && (
+                <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/35 text-xs font-semibold text-white">
+                  {swipeOffsetPx < 0 ? 'Next Track →' : '← Previous Track'}
+                </div>
+              )}
               {!showArtworkLyrics && (
                 <div className="pointer-events-none absolute bottom-3 right-4 inline-flex items-center gap-1.5 rounded-full bg-black/55 backdrop-blur-md border border-white/15 px-3 py-1.5 text-[11px] font-medium text-white/95">
                   <Mic2 className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
-                  <span>Tap for Lyrics</span>
+                  <span>Tap Lyrics · 2x Play · Swipe</span>
                 </div>
               )}
             </button>
@@ -556,14 +767,23 @@ export function NowPlayingView({
             <div className="relative h-52 w-52 sm:h-64 sm:w-64 shrink-0 rounded-2xl overflow-hidden shadow-2xl shadow-black/35 dark:shadow-black/65 ring-1 ring-white/15 bg-zinc-950">
               <button
                 type="button"
-                onClick={() => setShowArtworkLyrics((v) => !v)}
+                onPointerDown={handleCoverPointerDown}
+                onPointerMove={handleCoverPointerMove}
+                onPointerUp={handleCoverPointerUp}
+                onPointerCancel={handleCoverPointerCancel}
+                onClick={handleCoverActivate}
                 aria-pressed={showArtworkLyrics}
                 aria-label={
                   showArtworkLyrics
                     ? 'Show album artwork'
-                    : 'Tap album art to view synced lyrics'
+                    : 'Tap for lyrics, double-tap to play or pause, swipe left or right to skip track'
                 }
-                className="group relative block h-full w-full text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                style={
+                  swipeOffsetPx !== 0
+                    ? { transform: `translateX(${swipeOffsetPx}px)`, transition: 'none' }
+                    : { transform: 'translateX(0px)', transition: 'transform 220ms ease-out' }
+                }
+                className="group relative block h-full w-full touch-pan-y text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
               >
                 <AlbumCover
                   artUrl={track.artUrl}
@@ -578,15 +798,18 @@ export function NowPlayingView({
                       : 'group-hover:scale-[1.02]'
                   }`}
                 />
+                {Math.abs(swipeOffsetPx) > 18 && (
+                  <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/45 text-xs font-semibold text-white">
+                    {swipeOffsetPx < 0 ? 'Next Track →' : '← Prev Track'}
+                  </div>
+                )}
                 {!showArtworkLyrics && (
                   <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/80 via-black/35 to-transparent px-3 py-2.5 text-[11px] font-medium text-white/90">
                     <span className="inline-flex items-center gap-1.5">
                       <Mic2 className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
-                      <span>Tap for Lyrics</span>
+                      <span>Tap Lyrics · 2x Play</span>
                     </span>
-                    {lyrics.length > 0 && (
-                      <span className="font-mono text-[10px] opacity-80">Lyrics</span>
-                    )}
+                    <span className="font-mono text-[10px] opacity-80">Swipe</span>
                   </div>
                 )}
               </button>
@@ -752,48 +975,23 @@ export function NowPlayingView({
           </div>
         </div>
 
-        {/* High-Precision Seek Scrubber (safe for dragging all the way to 0:00) */}
+        {/* High-Precision Waveform Seek Scrubber */}
         <div className="space-y-1.5">
-          <label htmlFor="now-playing-seek" className="sr-only">
-            Track playback position
-          </label>
-          <input
-            id="now-playing-seek"
-            type="range"
-            min={0}
-            max={track.durationSec}
-            step={0.1}
-            value={Math.min(effectiveTimeSec, track.durationSec)}
-            onPointerDown={() => {
+          <WaveformSeekbar
+            track={track}
+            durationSec={track.durationSec}
+            currentTimeSec={effectiveTimeSec}
+            accentColor={accentColor}
+            abRepeat={abRepeat}
+            onScrubStart={() => {
               isScrubbingRef.current = true;
             }}
-            onTouchStart={() => {
-              isScrubbingRef.current = true;
+            onScrubChange={(val) => {
+              setScrubSec(val);
             }}
-            onChange={(e) => {
-              const val = Number(e.target.value);
-              if (isScrubbingRef.current) {
-                setScrubSec(val);
-              } else {
-                setLiveTimeSec(val);
-                onSeek(val);
-              }
+            onSeek={(val) => {
+              commitScrub(val);
             }}
-            onPointerUp={(e) => {
-              if (isScrubbingRef.current) {
-                commitScrub(Number((e.currentTarget as HTMLInputElement).value));
-              }
-            }}
-            onPointerCancel={() => {
-              isScrubbingRef.current = false;
-              setScrubSec(null);
-            }}
-            onTouchEnd={(e) => {
-              if (isScrubbingRef.current) {
-                commitScrub(Number((e.currentTarget as HTMLInputElement).value));
-              }
-            }}
-            className="vesper-slider w-full"
           />
           <div className="flex items-center justify-between font-mono text-xs tabular-nums text-slate-500 dark:text-zinc-400">
             <span>{formatDuration(effectiveTimeSec)}</span>
@@ -1000,6 +1198,17 @@ export function NowPlayingView({
               </div>
 
               <div className="flex items-center gap-1.5">
+                {lrcExportDoc && (
+                  <button
+                    type="button"
+                    onClick={handleSaveLrcFile}
+                    title="Export .lrc file for offline playback"
+                    className="vesper-glass-subtle inline-flex min-h-[34px] items-center gap-1 rounded-xl px-2.5 text-xs font-medium text-slate-700 dark:text-zinc-200 hover:bg-white/80 dark:hover:bg-white/[0.12]"
+                  >
+                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span className="hidden sm:inline">Save .lrc</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={isFetchingOnlineLyrics}
@@ -1240,6 +1449,71 @@ export function NowPlayingView({
         {sideTab === 'tags' && (
           <div className="space-y-4">
             <div className="max-h-[395px] overflow-y-auto pr-1 space-y-4" data-testid="file-info-inspector">
+              {/* True Hi-Res / Lossless Spectrogram & Authenticity Checker */}
+              <div className="vesper-glass-subtle rounded-2xl p-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-zinc-100">
+                      <Activity className="h-3.5 w-3.5 shrink-0" style={{ color: accentColor }} aria-hidden="true" />
+                      <span>Spectrogram &amp; Lossless Audit</span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+                      Detect ultrasonic extension vs lossy upscale transcode
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={spectralBusy}
+                    onClick={() => void handleRunSpectralAudit()}
+                    style={{ backgroundColor: accentColor, color: accentInkColor }}
+                    className="min-h-[34px] shrink-0 rounded-xl px-3 text-xs font-semibold hover:opacity-90 disabled:opacity-50"
+                  >
+                    {spectralBusy ? 'Scanning...' : spectralAnalysis ? 'Re-Scan' : 'Run Audit'}
+                  </button>
+                </div>
+
+                {spectralAnalysis && (
+                  <div className="space-y-2 pt-1 border-t border-slate-200/60 dark:border-white/[0.08]">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <span
+                        className={`rounded-lg px-2 py-0.5 text-[11px] font-semibold ${
+                          spectralAnalysis.verdict === 'true-hires' || spectralAnalysis.verdict === 'true-lossless'
+                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                            : spectralAnalysis.verdict === 'lossy-upscale'
+                            ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                            : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                        }`}
+                      >
+                        {spectralAnalysis.verdictLabel}
+                      </span>
+                      <span className="font-mono text-[11px] tabular-nums text-slate-600 dark:text-zinc-300">
+                        {spectralAnalysis.measuredCutoffKhz} / {spectralAnalysis.nyquistKhz} kHz · DR{spectralAnalysis.estimatedDynamicRangeDb}
+                      </span>
+                    </div>
+
+                    <div className="relative overflow-hidden rounded-xl border border-white/10 bg-[#070910]">
+                      <canvas
+                        ref={spectralCanvasRef}
+                        width={384}
+                        height={128}
+                        className="block h-28 w-full"
+                        aria-label={`Spectral heatmap for ${track.title}`}
+                      />
+                      <div className="pointer-events-none absolute right-2 top-1.5 rounded bg-black/65 px-1.5 py-0.5 font-mono text-[10px] text-white/85">
+                        {spectralAnalysis.nyquistKhz} kHz Nyquist
+                      </div>
+                      <div className="pointer-events-none absolute bottom-1.5 right-2 rounded bg-black/65 px-1.5 py-0.5 font-mono text-[10px] text-white/75">
+                        {spectralAnalysis.decodedRealSamples ? 'PCM FFT Probe' : 'Stream Header Audit'}
+                      </div>
+                    </div>
+
+                    <p className="text-[11px] leading-relaxed text-slate-600 dark:text-zinc-300">
+                      {spectralAnalysis.explanation}
+                    </p>
+                  </div>
+                )}
+              </div>
+
               {metadataGroups.map((group) => {
                 const rows = metadataRows.filter((r) => r.group === group);
                 if (rows.length === 0) return null;
@@ -1527,19 +1801,19 @@ export function NowPlayingView({
                 </div>
               </div>
 
-              {/* 5. Sleep Timer */}
+              {/* 5. Sleep Timer with Gentle Fade-Out */}
               <div className="vesper-glass-subtle rounded-2xl p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between text-xs font-semibold text-slate-800 dark:text-zinc-100">
                   <span className="inline-flex items-center gap-1.5">
                     <Clock className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
                     <span>Sleep Timer</span>
                   </span>
-                  <span className="font-mono text-[11px]" style={{ color: accentColor }}>
+                  <span className="font-mono text-[11px] tabular-nums" style={{ color: accentColor }}>
                     {sleepLabel}
                   </span>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  {[null, 15, 30, 60].map((mins) => {
+                  {[null, 10, 15, 30, 45, 60].map((mins) => {
                     const active =
                       !librarySettings.sleepAfterCurrentTrack &&
                       librarySettings.sleepTimerMinutes === mins;
@@ -1560,13 +1834,13 @@ export function NowPlayingView({
                               : { backgroundColor: accentColor, color: accentInkColor }
                             : undefined
                         }
-                        className={`min-h-[34px] rounded-xl px-3 font-mono text-xs font-semibold ${
+                        className={`min-h-[34px] rounded-xl px-2.5 font-mono text-xs font-semibold ${
                           active
                             ? ''
                             : 'bg-white/65 dark:bg-white/[0.06] text-slate-700 dark:text-zinc-300 border border-slate-200/80 dark:border-white/[0.08]'
                         }`}
                       >
-                        {mins === null ? 'Off' : `${mins} min`}
+                        {mins === null ? 'Off' : `${mins}m`}
                       </button>
                     );
                   })}
@@ -1590,8 +1864,41 @@ export function NowPlayingView({
                         : 'bg-white/65 dark:bg-white/[0.06] text-slate-700 dark:text-zinc-300 border border-slate-200/80 dark:border-white/[0.08]'
                     }`}
                   >
-                    Stop After Track
+                    After Track
                   </button>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/60 dark:border-white/[0.06] pt-2">
+                  <span className="text-[11px] font-medium text-slate-600 dark:text-zinc-300">
+                    Gentle Fade-Out
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {([0, 15, 30] as const).map((fadeSec) => {
+                      const currentFade = librarySettings.sleepFadeOutSec ?? 15;
+                      const active = currentFade === fadeSec;
+                      return (
+                        <button
+                          key={fadeSec}
+                          type="button"
+                          onClick={() => onUpdateSleepTimer({ sleepFadeOutSec: fadeSec })}
+                          style={
+                            active
+                              ? isMaterial
+                                ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
+                                : { backgroundColor: accentColor, color: accentInkColor }
+                              : undefined
+                          }
+                          className={`min-h-[28px] rounded-lg px-2.5 font-mono text-[11px] font-semibold ${
+                            active
+                              ? ''
+                              : 'bg-white/65 dark:bg-white/[0.06] text-slate-600 dark:text-zinc-300 border border-slate-200/80 dark:border-white/[0.08]'
+                          }`}
+                        >
+                          {fadeSec === 0 ? 'Instant' : `${fadeSec}s`}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
 

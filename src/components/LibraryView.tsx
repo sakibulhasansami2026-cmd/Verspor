@@ -84,6 +84,7 @@ interface LibraryViewProps {
   onCreatePlaylist?: (name: string, trackIds: string[]) => void;
   onDeletePlaylist?: (id: string) => void;
   onUpdatePlaylistTracks?: (id: string, trackIds: string[]) => void;
+  onOpenBatchTagFix?: () => void;
 }
 
 const HUB_MENU_ITEMS: { id: Exclude<LibraryTab, 'hub'>; label: string; icon: typeof ListMusic }[] = [
@@ -163,6 +164,7 @@ export function LibraryView({
   onCreatePlaylist,
   onDeletePlaylist,
   onUpdatePlaylistTracks,
+  onOpenBatchTagFix,
 }: LibraryViewProps) {
   const isMaterial = appStyle === 'material';
   const effectiveTab: LibraryTab = isMaterial && activeTab === 'hub' ? 'songs' : activeTab;
@@ -451,6 +453,20 @@ export function LibraryView({
                       />
                     </label>
 
+                    {onOpenBatchTagFix && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          onOpenBatchTagFix();
+                        }}
+                        className="flex w-full min-h-[40px] items-center gap-2.5 rounded-xl px-3 text-left text-xs font-medium text-slate-800 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.08]"
+                      >
+                        <Sparkles className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
+                        <span>Batch Clean Tags</span>
+                      </button>
+                    )}
+
                     <button
                       type="button"
                       onClick={() => {
@@ -623,6 +639,20 @@ export function LibraryView({
                       onChange={(e) => void handleCueUpload(e.target.files?.[0])}
                     />
                   </label>
+
+                  {onOpenBatchTagFix && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onOpenBatchTagFix();
+                      }}
+                      className="flex w-full min-h-[40px] items-center gap-2.5 rounded-xl px-3 text-left text-xs font-medium text-slate-800 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.08]"
+                    >
+                      <Sparkles className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
+                      <span>Batch Clean Tags</span>
+                    </button>
+                  )}
 
                   <button
                     type="button"

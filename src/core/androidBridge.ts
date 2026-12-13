@@ -397,7 +397,7 @@ export function playNativeQueueOnAndroid(params: {
 }
 
 export function controlNativePlaybackOnAndroid(
-  action: 'play' | 'pause' | 'toggle' | 'seek' | 'next' | 'prev' | 'speed' | 'dsp' | 'stop',
+  action: 'play' | 'pause' | 'toggle' | 'seek' | 'next' | 'prev' | 'speed' | 'dsp' | 'sleepfade' | 'stop',
   value = 0,
   extra?: Record<string, unknown>
 ): boolean {

@@ -121,6 +121,8 @@ class VesperMediaService : Service() {
   var onHardwareVolumeChanged: ((step100: Int, showHud: Boolean) -> Unit)? = null
 
   private var lastTrackId: String? = null
+  private var lastTitle: String? = null
+  private var lastArtist: String? = null
   private var lastArtUrl: String? = null
   private var cachedBitmap: Bitmap? = null
   private var fallbackBrandBitmap: Bitmap? = null
@@ -228,6 +230,7 @@ class VesperMediaService : Service() {
 
   override fun onCreate() {
     super.onCreate()
+    activeInstance = this
     notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
     usbUacController = UsbUacHardwareController(applicationContext)
@@ -345,6 +348,9 @@ class VesperMediaService : Service() {
   }
 
   override fun onDestroy() {
+    if (activeInstance === this) {
+      activeInstance = null
+    }
     mainHandler.removeCallbacks(positionSyncRunnable)
     try {
       unregisterReceiver(noisyAndOutputReceiver)
@@ -363,6 +369,13 @@ class VesperMediaService : Service() {
     artExecutor.shutdownNow()
     mediaSession.isActive = false
     mediaSession.release()
+    com.vesper.hifi.widget.VesperWidgetProvider.updateAllWidgets(
+      this,
+      lastTitle ?: "Verspor Hi-Fi",
+      lastArtist ?: "Tap to play lossless audio",
+      false,
+      cachedBitmap ?: getFallbackBrandArtwork()
+    )
     super.onDestroy()
   }
 
@@ -418,12 +431,18 @@ class VesperMediaService : Service() {
     desiredPlaying = true
     userPausedExplicitly = false
     pausedByTransientFocus = false
+    dspEngine.setSleepFadeFactor(1.0)
     return prepareAndStartCurrentTrack()
   }
 
   fun controlNativePlayback(action: String, value: Double, extraJson: String): Boolean {
     when (action) {
       "play" -> {
+        dspEngine.setSleepFadeFactor(1.0)
+        try {
+          mediaPlayer?.setVolume(1f, 1f)
+        } catch (_: Exception) {
+        }
         if (!nativePlaybackActive && queue.isNotEmpty()) {
           desiredPlaying = true
           userPausedExplicitly = false
@@ -493,11 +512,21 @@ class VesperMediaService : Service() {
         publishCurrentNativeState(notifyUi = false)
         return true
       }
+      "sleepfade" -> {
+        val factor = value.coerceIn(0.0, 1.0)
+        dspEngine.setSleepFadeFactor(factor)
+        try {
+          mediaPlayer?.setVolume(factor.toFloat(), factor.toFloat())
+        } catch (_: Exception) {
+        }
+        return true
+      }
       "stop" -> {
         desiredPlaying = false
         userPausedExplicitly = true
         pausedByTransientFocus = false
         nativePlaybackActive = false
+        dspEngine.setSleepFadeFactor(1.0)
         closeAudioEffectSession()
         dspEngine.release()
         releaseMediaPlayerFallback()
@@ -511,6 +540,22 @@ class VesperMediaService : Service() {
       }
     }
     return false
+  }
+
+  fun handleWidgetCommand(action: String) {
+    mainHandler.post {
+      when (action) {
+        ACTION_PREV -> {
+          if (nativePlaybackActive) skipPrevNative() else onMediaAction?.invoke("prev", null)
+        }
+        ACTION_PLAY_PAUSE -> {
+          if (nativePlaybackActive) toggleNative() else onMediaAction?.invoke("toggle", null)
+        }
+        ACTION_NEXT -> {
+          if (nativePlaybackActive) skipNextNative(fromUser = true) else onMediaAction?.invoke("next", null)
+        }
+      }
+    }
   }
 
   fun setHardwareVolumeFromNative(
@@ -817,6 +862,11 @@ class VesperMediaService : Service() {
 
   private fun resumeNative() {
     val track = currentTrack() ?: return
+    dspEngine.setSleepFadeFactor(1.0)
+    try {
+      mediaPlayer?.setVolume(1f, 1f)
+    } catch (_: Exception) {
+    }
     desiredPlaying = true
     userPausedExplicitly = false
     pausedByTransientFocus = false
@@ -1350,6 +1400,8 @@ class VesperMediaService : Service() {
     isPlaying: Boolean,
     artwork: Bitmap?
   ) {
+    lastTitle = title
+    lastArtist = artist
     val resolvedArtwork = artwork ?: getFallbackBrandArtwork()
     val metaBuilder = MediaMetadataCompat.Builder()
       .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
@@ -1373,6 +1425,14 @@ class VesperMediaService : Service() {
     } else {
       notificationManager.notify(NOTIFICATION_ID, notification)
     }
+
+    com.vesper.hifi.widget.VesperWidgetProvider.updateAllWidgets(
+      this,
+      title,
+      artist,
+      isPlaying,
+      resolvedArtwork
+    )
   }
 
   private fun buildMediaNotification(
@@ -1535,6 +1595,13 @@ class VesperMediaService : Service() {
     } else {
       notificationManager.cancel(NOTIFICATION_ID)
     }
+    com.vesper.hifi.widget.VesperWidgetProvider.updateAllWidgets(
+      this,
+      lastTitle ?: "Verspor Hi-Fi",
+      lastArtist ?: "Tap to play lossless audio",
+      false,
+      cachedBitmap ?: getFallbackBrandArtwork()
+    )
   }
 
   private fun ensureChannel() {
@@ -1553,6 +1620,10 @@ class VesperMediaService : Service() {
   }
 
   companion object {
+    @Volatile
+    var activeInstance: VesperMediaService? = null
+      private set
+
     const val CHANNEL_ID = "vesper_playback"
     const val NOTIFICATION_ID = 7001
     const val ACTION_PREV = "com.vesper.hifi.action.PREV"

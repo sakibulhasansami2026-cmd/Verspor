@@ -170,6 +170,7 @@ export interface DspSettings {
   crossfadeSec: number; // 0..12
   playbackSpeed: number; // 0.5..2.0
   equalizerEngine?: 'studio' | 'system';
+  activeAutoEqProfileId?: string | null;
 }
 
 export type ThemeMode = 'system' | 'dark' | 'amoled' | 'light';
@@ -188,6 +189,8 @@ export type LyricsAnimationStyle =
 export type HeadphoneAutoPlayMode = 'off' | 'reconnect' | 'always';
 export type AppLanguage = 'system' | 'en' | 'bn';
 
+export type BackgroundStyle = 'ambient' | 'mesh-wave' | 'wallpaper';
+
 export interface ThemeSettings {
   mode: ThemeMode;
   appStyle: AppStyle;
@@ -204,6 +207,9 @@ export interface ThemeSettings {
   heroAnimations: boolean;
   animationSpeedPct: number; // 50..150
   interfaceScalePct: number; // 85..110
+  backgroundStyle?: BackgroundStyle;
+  customWallpaperDataUrl?: string | null;
+  wallpaperDimPct?: number; // 0..90
 }
 
 export interface LibrarySettings {
@@ -258,6 +264,7 @@ export interface LibrarySettings {
   scrobbleListenBrainzToken?: string;
   sleepTimerMinutes: number | null;
   sleepAfterCurrentTrack: boolean;
+  sleepFadeOutSec?: number; // 0 | 15 | 30
   gaplessPlayback: boolean;
 }
 

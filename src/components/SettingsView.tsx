@@ -1,8 +1,10 @@
 import { useMemo, useState } from 'react';
+import type { User as FirebaseUser } from 'firebase/auth';
 import {
   ArrowLeft,
   BarChart3,
   ChevronRight,
+  Cloud,
   Code2,
   Disc3,
   Download,
@@ -12,7 +14,10 @@ import {
   FolderMinus,
   FolderPlus,
   HardDrive,
+  LogIn,
+  LogOut,
   Palette,
+  RefreshCw,
   RotateCcw,
   Search,
   Sliders,
@@ -82,6 +87,14 @@ interface SettingsViewProps {
   apkDownloadProgress: ApkUpdateProgressState;
   onCheckUpdates: () => void;
   onInstallUpdate: () => void;
+  cloudUser?: FirebaseUser | null;
+  cloudSyncBusy?: boolean;
+  cloudSyncStatus?: string | null;
+  cloudLastSyncedAt?: string | null;
+  onCloudSignIn?: () => void;
+  onCloudSignOut?: () => void;
+  onCloudSaveBackup?: () => void;
+  onCloudRestoreBackup?: () => void;
 }
 
 export function SettingsView({
@@ -120,6 +133,14 @@ export function SettingsView({
   apkDownloadProgress,
   onCheckUpdates,
   onInstallUpdate,
+  cloudUser = null,
+  cloudSyncBusy = false,
+  cloudSyncStatus = null,
+  cloudLastSyncedAt = null,
+  onCloudSignIn,
+  onCloudSignOut,
+  onCloudSaveBackup,
+  onCloudRestoreBackup,
 }: SettingsViewProps) {
   const [internalSubPage, setInternalSubPage] = useState<SettingsSubPage>('hub');
   const subPage = activeSubPage ?? internalSubPage;
@@ -230,8 +251,8 @@ export function SettingsView({
       {
         id: 'backup',
         group: 3,
-        title: 'Backup, Diagnostics & Reset',
-        subtitle: 'Export JSON settings, inspect audio logs & reset defaults',
+        title: 'Cloud Sync, Backup & Reset',
+        subtitle: 'Cloud Playlist/EQ/Theme sync, JSON export & audio diagnostics',
         icon: FileText,
         onClick: () => setSubPage('backup'),
       },
@@ -635,8 +656,98 @@ export function SettingsView({
             <span>Settings</span>
           </button>
           <h1 className="font-display text-3xl font-bold tracking-tight text-slate-900 dark:text-zinc-50">
-            Backup & Diagnostics
+            Cloud Sync, Backup &amp; Diagnostics
           </h1>
+        </div>
+
+        {/* Cloud Backup (Playlist, EQ & Theme Sync) */}
+        <div className="vesper-glass rounded-3xl p-5 space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-3 min-w-0">
+              <div
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl"
+                style={{ backgroundColor: `${accentColor}22`, color: accentColor }}
+              >
+                <Cloud className="h-5 w-5" aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <h2 className="font-display text-base font-bold text-slate-900 dark:text-zinc-100">
+                  Cloud Backup (Playlist, EQ &amp; Theme Sync)
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-zinc-400">
+                  {cloudUser
+                    ? `Signed in as ${cloudUser.email || cloudUser.displayName || 'Google Account'}`
+                    : 'Sign in with Google to back up & restore playlists, custom EQ presets, DSP & theme across devices.'}
+                </p>
+                {cloudLastSyncedAt && (
+                  <p className="mt-0.5 font-mono text-[11px] text-slate-400 dark:text-zinc-500">
+                    Last synced: {cloudLastSyncedAt}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {cloudUser ? (
+              onCloudSignOut && (
+                <button
+                  type="button"
+                  disabled={cloudSyncBusy}
+                  onClick={onCloudSignOut}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-slate-200 dark:border-white/[0.12] px-3.5 text-xs font-semibold text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-white/[0.08]"
+                >
+                  <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Sign Out</span>
+                </button>
+              )
+            ) : (
+              onCloudSignIn && (
+                <button
+                  type="button"
+                  disabled={cloudSyncBusy}
+                  onClick={onCloudSignIn}
+                  style={{ backgroundColor: accentColor, color: accentInkColor }}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full px-4 text-xs font-semibold hover:opacity-90 disabled:opacity-50"
+                >
+                  <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{cloudSyncBusy ? 'Connecting...' : 'Sign In with Google'}</span>
+                </button>
+              )
+            )}
+          </div>
+
+          {cloudUser && (
+            <div className="flex flex-wrap gap-2 border-t border-slate-200/70 dark:border-white/[0.06] pt-3">
+              {onCloudSaveBackup && (
+                <button
+                  type="button"
+                  disabled={cloudSyncBusy}
+                  onClick={onCloudSaveBackup}
+                  style={{ backgroundColor: accentColor, color: accentInkColor }}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full px-4 text-xs font-semibold hover:opacity-90 disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${cloudSyncBusy ? 'animate-spin' : ''}`} aria-hidden="true" />
+                  <span>Back Up Now</span>
+                </button>
+              )}
+              {onCloudRestoreBackup && (
+                <button
+                  type="button"
+                  disabled={cloudSyncBusy}
+                  onClick={onCloudRestoreBackup}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-slate-200 dark:border-white/[0.12] bg-slate-100 dark:bg-white/[0.06] px-4 text-xs font-semibold text-slate-800 dark:text-zinc-100 hover:opacity-90 disabled:opacity-50"
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Restore From Cloud</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {cloudSyncStatus && (
+            <div className="rounded-2xl border border-slate-200/70 dark:border-white/[0.08] bg-slate-50/75 dark:bg-black/30 px-3.5 py-2.5 text-xs text-slate-700 dark:text-zinc-200">
+              {cloudSyncStatus}
+            </div>
+          )}
         </div>
 
         <div className="vesper-glass rounded-3xl p-5 space-y-4">

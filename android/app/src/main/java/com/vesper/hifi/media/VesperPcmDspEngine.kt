@@ -233,6 +233,7 @@ class VesperPcmDspEngine(
   private var activeFilters: Array<BiquadFilter> = emptyArray()
   private var builtForVersion = -1L
   private var builtForRate = 0
+  @Volatile private var sleepFadeFactor: Double = 1.0
   @Volatile private var computedAutoHeadroomDb = 0.0
   @Volatile var onAudioTrackSessionChanged: ((audioSessionId: Int) -> Unit)? = null
 
@@ -252,6 +253,10 @@ class VesperPcmDspEngine(
     return if (sr > 0) StreamTelemetry(sr, decodedBitDepth.coerceAtLeast(1), decodedBitrateKbps, decodedChannels.coerceAtLeast(1)) else null
   }
   fun getStereoRms(): Pair<Double, Double> = if (isPlaying()) Pair(liveRmsL, liveRmsR) else Pair(0.0, 0.0)
+
+  fun setSleepFadeFactor(factor: Double) {
+    sleepFadeFactor = factor.coerceIn(0.0, 1.0)
+  }
 
   fun getAudioSessionId(): Int = audioTrack?.audioSessionId ?: AudioManager.AUDIO_SESSION_ID_GENERATE
 
@@ -791,7 +796,7 @@ class VesperPcmDspEngine(
     val bal = cfg.balance.coerceIn(-1.0, 1.0)
     val balGainL = if (bal > 0.0) (1.0 - bal).coerceIn(0.0, 1.0) else 1.0
     val balGainR = if (bal < 0.0) (1.0 + bal).coerceIn(0.0, 1.0) else 1.0
-    val digGain = cfg.digitalGainLinear.coerceIn(0.0, 1.0)
+    val digGain = cfg.digitalGainLinear.coerceIn(0.0, 1.0) * sleepFadeFactor.coerceIn(0.0, 1.0)
     var sumSqL = 0.0
     var sumSqR = 0.0
 

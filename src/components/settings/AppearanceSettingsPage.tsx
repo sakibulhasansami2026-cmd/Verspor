@@ -6,6 +6,7 @@ import {
   Check,
   ChevronRight,
   Home,
+  Image as ImageIcon,
   LayoutGrid,
   Library,
   List,
@@ -19,12 +20,14 @@ import {
   SkipForward,
   Smartphone,
   Sun,
+  Trash2,
   X,
 } from 'lucide-react';
 import { ACCENT_PRESETS, MATERIAL_PALETTES } from '../../core/seedLibrary';
 import type {
   AppLanguage,
   AppStyle,
+  BackgroundStyle,
   HomeSectionId,
   LibrarySettings,
   ThemeMode,
@@ -84,10 +87,52 @@ export function AppearanceSettingsPage({
 }: AppearanceSettingsPageProps) {
   const [editHomeOpen, setEditHomeOpen] = useState(false);
   const [fontError, setFontError] = useState<string | null>(null);
+  const [wallpaperError, setWallpaperError] = useState<string | null>(null);
   const theme = settings.theme;
   const isMaterial = theme.appStyle === 'material';
   const activePalette =
     MATERIAL_PALETTES.find((p) => p.id === theme.materialPaletteId) ?? MATERIAL_PALETTES[0];
+
+  const handleWallpaperUpload = async (file: File | undefined) => {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setWallpaperError('Please select a valid image file (PNG, JPG, WebP).');
+      return;
+    }
+    setWallpaperError(null);
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('read failed'));
+        reader.onload = () => {
+          const img = new Image();
+          img.onerror = () => reject(new Error('decode failed'));
+          img.onload = () => {
+            const maxDim = 1280;
+            const scale = Math.min(1, maxDim / Math.max(img.width, img.height, 1));
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.round(img.width * scale));
+            canvas.height = Math.max(1, Math.round(img.height * scale));
+            const ctx = canvas.getContext('2d');
+            if (!ctx) {
+              reject(new Error('canvas unavailable'));
+              return;
+            }
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            resolve(canvas.toDataURL('image/jpeg', 0.82));
+          };
+          img.src = String(reader.result);
+        };
+        reader.readAsDataURL(file);
+      });
+      onUpdateTheme({
+        customWallpaperDataUrl: dataUrl,
+        backgroundStyle: 'wallpaper',
+      });
+    } catch {
+      setWallpaperError('Could not process that image.');
+    }
+  };
 
   const handleCustomFontUpload = async (file: File | undefined) => {
     if (!file) return;
@@ -606,6 +651,109 @@ export function AppearanceSettingsPage({
           </div>
         )}
       </div>
+
+      {/* Backdrop & Custom Wallpaper */}
+      {!isMaterial && (
+        <div className="space-y-2.5">
+          <div className="px-1 text-sm font-medium text-slate-700 dark:text-zinc-300">
+            Backdrop &amp; Wallpaper
+          </div>
+          <div className="vesper-glass rounded-3xl p-5 space-y-4">
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  { id: 'ambient', label: 'Ambient Glow' },
+                  { id: 'mesh-wave', label: 'Live Mesh' },
+                  { id: 'wallpaper', label: 'Wallpaper' },
+                ] as { id: BackgroundStyle; label: string }[]
+              ).map((bg) => {
+                const active = (theme.backgroundStyle ?? 'ambient') === bg.id;
+                return (
+                  <button
+                    key={bg.id}
+                    type="button"
+                    onClick={() => onUpdateTheme({ backgroundStyle: bg.id })}
+                    style={
+                      active ? { backgroundColor: `${accentColor}26`, borderColor: accentColor, color: accentColor } : undefined
+                    }
+                    className={`min-h-[42px] rounded-2xl border px-2 text-xs font-semibold transition-colors ${
+                      active
+                        ? ''
+                        : 'border-slate-200 dark:border-white/[0.1] text-slate-600 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-white/[0.06]'
+                    }`}
+                  >
+                    {bg.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200/70 dark:border-white/[0.06] pt-3.5">
+              <div className="min-w-0">
+                <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                  Custom Background Wallpaper
+                </div>
+                <div className="text-xs text-slate-500 dark:text-zinc-400">
+                  {theme.customWallpaperDataUrl
+                    ? 'Saved offline in browser/APK storage'
+                    : 'Upload any photo behind your transparent crystal glass'}
+                </div>
+                {wallpaperError && <div className="mt-1 text-xs text-red-500">{wallpaperError}</div>}
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                {theme.customWallpaperDataUrl && (
+                  <button
+                    type="button"
+                    aria-label="Remove custom wallpaper"
+                    onClick={() =>
+                      onUpdateTheme({ customWallpaperDataUrl: null, backgroundStyle: 'ambient' })
+                    }
+                    className="inline-flex min-h-[38px] items-center gap-1 rounded-full border border-slate-200 dark:border-white/[0.1] px-3 text-xs font-medium text-red-500 hover:bg-red-500/10"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Remove</span>
+                  </button>
+                )}
+                <label
+                  style={{ backgroundColor: `${accentColor}20`, color: accentColor }}
+                  className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold hover:opacity-90"
+                >
+                  <ImageIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{theme.customWallpaperDataUrl ? 'Change Image' : 'Choose Image'}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="sr-only"
+                    onChange={(e) => void handleWallpaperUpload(e.target.files?.[0])}
+                  />
+                </label>
+              </div>
+            </div>
+
+            {(theme.backgroundStyle === 'wallpaper' || Boolean(theme.customWallpaperDataUrl)) && (
+              <div className="space-y-2 border-t border-slate-200/70 dark:border-white/[0.06] pt-3.5">
+                <div className="flex items-center justify-between text-sm">
+                  <span className="font-medium text-slate-900 dark:text-zinc-100">Wallpaper Dimmer</span>
+                  <span className="font-mono text-xs tabular-nums text-slate-500 dark:text-zinc-400">
+                    {theme.wallpaperDimPct ?? 45}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Wallpaper dimmer"
+                  min={0}
+                  max={85}
+                  step={5}
+                  value={theme.wallpaperDimPct ?? 45}
+                  onChange={(e) => onUpdateTheme({ wallpaperDimPct: Number(e.target.value) })}
+                  className="vesper-slider w-full"
+                />
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Fonts, Motion & Blur */}
       <div className="vesper-glass rounded-3xl p-5 divide-y divide-slate-200/70 dark:divide-white/[0.06]">

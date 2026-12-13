@@ -196,6 +196,24 @@
   animation: vesper-splash-pop 680ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
+/* Live Ambient Mesh Wave background animation */
+@keyframes vesper-mesh-drift {
+  0% {
+    transform: translate3d(-4%, -3%, 0) scale(1.04) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(5%, 4%, 0) scale(1.12) rotate(12deg);
+  }
+  100% {
+    transform: translate3d(-4%, -3%, 0) scale(1.04) rotate(0deg);
+  }
+}
+
+.vesper-mesh-wave-layer {
+  will-change: transform;
+  animation: vesper-mesh-drift 18s ease-in-out infinite;
+}
+
 
 /* Smooth top & bottom lyrics viewport fade */
 .spotify-lyrics-mask {

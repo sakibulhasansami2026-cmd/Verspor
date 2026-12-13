@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:id="@+id/widget_root"
+  android:layout_width="match_parent"
+  android:layout_height="match_parent"
+  android:background="@drawable/vesper_widget_bg"
+  android:gravity="center_vertical"
+  android:orientation="horizontal"
+  android:paddingStart="10dp"
+  android:paddingTop="8dp"
+  android:paddingEnd="10dp"
+  android:paddingBottom="8dp">
+
+  <ImageView
+    android:id="@+id/widget_art"
+    android:layout_width="48dp"
+    android:layout_height="48dp"
+    android:background="@drawable/vesper_widget_art_bg"
+    android:contentDescription="@string/app_name"
+    android:scaleType="centerCrop"
+    android:src="@drawable/vesper_notification_fallback_art" />
+
+  <LinearLayout
+    android:layout_width="0dp"
+    android:layout_height="wrap_content"
+    android:layout_marginStart="10dp"
+    android:layout_marginEnd="6dp"
+    android:layout_weight="1"
+    android:orientation="vertical">
+
+    <TextView
+      android:id="@+id/widget_title"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:ellipsize="end"
+      android:maxLines="1"
+      android:singleLine="true"
+      android:text="@string/app_name"
+      android:textColor="#F8FAFC"
+      android:textSize="14sp"
+      android:textStyle="bold" />
+
+    <TextView
+      android:id="@+id/widget_artist"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:layout_marginTop="2dp"
+      android:ellipsize="end"
+      android:maxLines="1"
+      android:singleLine="true"
+      android:text="@string/widget_default_subtitle"
+      android:textColor="#94A3B8"
+      android:textSize="12sp" />
+  </LinearLayout>
+
+  <ImageButton
+    android:id="@+id/widget_btn_prev"
+    android:layout_width="40dp"
+    android:layout_height="40dp"
+    android:background="@android:color/transparent"
+    android:contentDescription="@string/widget_prev_desc"
+    android:padding="8dp"
+    android:scaleType="centerInside"
+    android:src="@drawable/ic_widget_prev" />
+
+  <ImageButton
+    android:id="@+id/widget_btn_play"
+    android:layout_width="42dp"
+    android:layout_height="42dp"
+    android:layout_marginStart="2dp"
+    android:layout_marginEnd="2dp"
+    android:background="@drawable/vesper_widget_play_pill"
+    android:contentDescription="@string/widget_play_pause_desc"
+    android:padding="9dp"
+    android:scaleType="centerInside"
+    android:src="@drawable/ic_widget_play" />
+
+  <ImageButton
+    android:id="@+id/widget_btn_next"
+    android:layout_width="40dp"
+    android:layout_height="40dp"
+    android:background="@android:color/transparent"
+    android:contentDescription="@string/widget_next_desc"
+    android:padding="8dp"
+    android:scaleType="centerInside"
+    android:src="@drawable/ic_widget_next" />
+
+</LinearLayout>

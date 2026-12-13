@@ -14,8 +14,16 @@ service cloud.firestore {
       return request.resource.data;
     }
 
+    function existing() {
+      return resource.data;
+    }
+
     function isSignedIn() {
       return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
     }
 
     function isOwnerAdmin() {
@@ -157,6 +165,204 @@ service cloud.firestore {
         && data.updatedAt == request.time;
     }
 
+    function isValidBackupTheme(t) {
+      return t is map
+        && t.keys().hasAll([
+          'mode',
+          'appStyle',
+          'materialPaletteId',
+          'accentColor',
+          'dynamicFromArt',
+          'glassIntensityPct',
+          'glassClarityPct',
+          'glassOutlines',
+          'alwaysUseBlur',
+          'useSystemFont',
+          'heroAnimations',
+          'animationSpeedPct',
+          'interfaceScalePct',
+          'backgroundStyle',
+          'wallpaperDimPct'
+        ])
+        && t.keys().hasOnly([
+          'mode',
+          'appStyle',
+          'materialPaletteId',
+          'accentColor',
+          'dynamicFromArt',
+          'glassIntensityPct',
+          'glassClarityPct',
+          'glassOutlines',
+          'alwaysUseBlur',
+          'useSystemFont',
+          'heroAnimations',
+          'animationSpeedPct',
+          'interfaceScalePct',
+          'backgroundStyle',
+          'wallpaperDimPct'
+        ])
+        && t.mode is string && t.mode in ['system', 'dark', 'amoled', 'light']
+        && t.appStyle is string && t.appStyle in ['mornye', 'material']
+        && t.materialPaletteId is string && t.materialPaletteId in ['ocean', 'emerald', 'lavender', 'teal', 'terracotta', 'rose']
+        && t.accentColor is string && t.accentColor.size() == 7 && t.accentColor.matches('^#[0-9a-fA-F]{6}$')
+        && t.dynamicFromArt is bool
+        && t.glassIntensityPct is int && t.glassIntensityPct >= 0 && t.glassIntensityPct <= 100
+        && t.glassClarityPct is int && t.glassClarityPct >= 0 && t.glassClarityPct <= 100
+        && t.glassOutlines is bool
+        && t.alwaysUseBlur is bool
+        && t.useSystemFont is bool
+        && t.heroAnimations is bool
+        && t.animationSpeedPct is int && t.animationSpeedPct >= 50 && t.animationSpeedPct <= 150
+        && t.interfaceScalePct is int && t.interfaceScalePct >= 85 && t.interfaceScalePct <= 115
+        && t.backgroundStyle is string && t.backgroundStyle in ['ambient', 'mesh-wave', 'wallpaper']
+        && t.wallpaperDimPct is int && t.wallpaperDimPct >= 0 && t.wallpaperDimPct <= 95;
+    }
+
+    function isValidBackupDsp(d) {
+      return d is map
+        && d.keys().hasAll([
+          'pureMode',
+          'eqEnabled',
+          'eqMode',
+          'equalizerEngine',
+          'activePresetId',
+          'activeAutoEqProfileId',
+          'bandGains',
+          'preampDb',
+          'autoPreamp',
+          'bassBoostDb',
+          'virtualizerPct',
+          'crossfeedPct',
+          'channelSwap',
+          'monoMode',
+          'loudnessEnabled',
+          'limiterEnabled',
+          'balance',
+          'replayGainMode',
+          'resamplerQuality',
+          'crossfadeSec',
+          'playbackSpeed'
+        ])
+        && d.keys().hasOnly([
+          'pureMode',
+          'eqEnabled',
+          'eqMode',
+          'equalizerEngine',
+          'activePresetId',
+          'activeAutoEqProfileId',
+          'bandGains',
+          'preampDb',
+          'autoPreamp',
+          'bassBoostDb',
+          'virtualizerPct',
+          'crossfeedPct',
+          'channelSwap',
+          'monoMode',
+          'loudnessEnabled',
+          'limiterEnabled',
+          'balance',
+          'replayGainMode',
+          'resamplerQuality',
+          'crossfadeSec',
+          'playbackSpeed'
+        ])
+        && d.pureMode is bool
+        && d.eqEnabled is bool
+        && d.eqMode is string && d.eqMode in ['graphic', 'parametric']
+        && d.equalizerEngine is string && d.equalizerEngine in ['studio', 'system']
+        && d.activePresetId is string && d.activePresetId.size() <= 80
+        && d.activeAutoEqProfileId is string && d.activeAutoEqProfileId.size() <= 80
+        && d.bandGains is list && d.bandGains.size() == 10 && d.bandGains[0] is number
+        && d.preampDb is number && d.preampDb >= -18 && d.preampDb <= 12
+        && d.autoPreamp is bool
+        && d.bassBoostDb is number && d.bassBoostDb >= 0 && d.bassBoostDb <= 15
+        && d.virtualizerPct is number && d.virtualizerPct >= 0 && d.virtualizerPct <= 100
+        && d.crossfeedPct is number && d.crossfeedPct >= 0 && d.crossfeedPct <= 100
+        && d.channelSwap is bool
+        && d.monoMode is bool
+        && d.loudnessEnabled is bool
+        && d.limiterEnabled is bool
+        && d.balance is number && d.balance >= -1 && d.balance <= 1
+        && d.replayGainMode is string && d.replayGainMode in ['off', 'track', 'album']
+        && d.resamplerQuality is string && d.resamplerQuality in ['standard', 'sox-high', 'ultra-64bit']
+        && d.crossfadeSec is number && d.crossfadeSec >= 0 && d.crossfadeSec <= 15
+        && d.playbackSpeed is number && d.playbackSpeed >= 0.5 && d.playbackSpeed <= 2.0;
+    }
+
+    function isValidUserCloudBackup(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'backupVersion',
+          'playlists',
+          'eqPresets',
+          'theme',
+          'dsp',
+          'trackRatings',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'backupVersion',
+          'playlists',
+          'eqPresets',
+          'theme',
+          'dsp',
+          'trackRatings',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.backupVersion is int
+        && data.backupVersion >= 1
+        && data.backupVersion <= 10
+        && data.playlists is list
+        && data.playlists.size() <= 40
+        && (
+          data.playlists.size() == 0
+          || (
+            data.playlists[0] is map
+            && data.playlists[0].keys().hasAll(['id', 'name', 'trackIds'])
+            && data.playlists[0].keys().hasOnly(['id', 'name', 'trackIds'])
+            && data.playlists[0].id is string && data.playlists[0].id.size() >= 1 && data.playlists[0].id.size() <= 80
+            && data.playlists[0].name is string && data.playlists[0].name.size() >= 1 && data.playlists[0].name.size() <= 80
+            && data.playlists[0].trackIds is list && data.playlists[0].trackIds.size() <= 500
+          )
+        )
+        && data.eqPresets is list
+        && data.eqPresets.size() <= 40
+        && (
+          data.eqPresets.size() == 0
+          || (
+            data.eqPresets[0] is map
+            && data.eqPresets[0].keys().hasAll(['id', 'name', 'gains'])
+            && data.eqPresets[0].keys().hasOnly(['id', 'name', 'gains'])
+            && data.eqPresets[0].id is string && data.eqPresets[0].id.size() >= 1 && data.eqPresets[0].id.size() <= 80
+            && data.eqPresets[0].name is string && data.eqPresets[0].name.size() >= 1 && data.eqPresets[0].name.size() <= 80
+            && data.eqPresets[0].gains is list && data.eqPresets[0].gains.size() == 10 && data.eqPresets[0].gains[0] is number
+          )
+        )
+        && isValidBackupTheme(data.theme)
+        && isValidBackupDsp(data.dsp)
+        && data.trackRatings is list
+        && data.trackRatings.size() <= 300
+        && (
+          data.trackRatings.size() == 0
+          || (
+            data.trackRatings[0] is map
+            && data.trackRatings[0].keys().hasAll(['trackId', 'rating', 'lyricsOffsetMs'])
+            && data.trackRatings[0].keys().hasOnly(['trackId', 'rating', 'lyricsOffsetMs'])
+            && data.trackRatings[0].trackId is string && data.trackRatings[0].trackId.size() >= 1 && data.trackRatings[0].trackId.size() <= 160
+            && data.trackRatings[0].rating is int && data.trackRatings[0].rating >= 0 && data.trackRatings[0].rating <= 5
+            && data.trackRatings[0].lyricsOffsetMs is int && data.trackRatings[0].lyricsOffsetMs >= -60000 && data.trackRatings[0].lyricsOffsetMs <= 60000
+          )
+        )
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
     match /appConfig/{configId} {
       allow get: if isValidId(configId) && configId == 'public';
       allow list: if false;
@@ -170,7 +376,7 @@ service cloud.firestore {
         && isValidId(configId)
         && configId == 'public'
         && isValidAppConfig(incoming())
-        && incoming().diff(resource.data).affectedKeys().hasOnly([
+        && incoming().diff(existing()).affectedKeys().hasOnly([
           'latestVersionName',
           'latestVersionCode',
           'apkDownloadUrl',
@@ -202,6 +408,33 @@ service cloud.firestore {
         ]);
 
       allow delete: if false;
+    }
+
+    match /userBackups/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && incoming().createdAt == request.time
+        && isValidUserCloudBackup(incoming(), userId);
+
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserCloudBackup(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'backupVersion',
+          'playlists',
+          'eqPresets',
+          'theme',
+          'dsp',
+          'trackRatings',
+          'updatedAt'
+        ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
     }
   }
 }

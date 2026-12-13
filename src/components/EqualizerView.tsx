@@ -1,6 +1,13 @@
 import { useMemo, useState } from 'react';
-import { ArrowLeft, Plus, RotateCcw, Save, ShieldCheck, Sliders, Sparkles, Trash2, Upload, Volume2 } from 'lucide-react';
+import { ArrowLeft, Check, Headphones, Plus, RotateCcw, Save, Search, ShieldCheck, Sliders, Sparkles, Trash2, Upload, Volume2 } from 'lucide-react';
 import { getSystemAudioEffectsInfo, openSystemAudioEffectsPanel } from '../core/androidBridge';
+import {
+  AUTO_EQ_PROFILES,
+  buildAutoEqParametricBands,
+  filterAutoEqProfiles,
+  type AutoEqCategory,
+  type AutoEqProfile,
+} from '../core/autoEqProfiles';
 import { computeAutoPreampDb, computeCumulativeHeadroomDb } from '../core/libraryEngine';
 import { EQ_FREQUENCIES } from '../core/types';
 import type {
@@ -48,12 +55,43 @@ export function EqualizerView({
   const [customName, setCustomName] = useState('');
   const [importFeedback, setImportFeedback] = useState<string | null>(null);
   const [effectsNotice, setEffectsNotice] = useState<string | null>(null);
+  const [autoEqOpen, setAutoEqOpen] = useState(Boolean(dsp.activeAutoEqProfileId));
+  const [autoEqQuery, setAutoEqQuery] = useState('');
+  const [autoEqCategory, setAutoEqCategory] = useState<AutoEqCategory | 'ALL'>('ALL');
   const systemEffectsInfo = useMemo(() => getSystemAudioEffectsInfo(), []);
+  const filteredAutoEqProfiles = useMemo(
+    () => filterAutoEqProfiles(autoEqQuery, autoEqCategory),
+    [autoEqQuery, autoEqCategory]
+  );
+  const activeAutoEqProfile = useMemo(
+    () => AUTO_EQ_PROFILES.find((p) => p.id === dsp.activeAutoEqProfileId) ?? null,
+    [dsp.activeAutoEqProfileId]
+  );
 
   const isPureBypassed = dsp.pureMode && isDacBitPerfect;
   const computedAutoPreamp = Math.min(computeAutoPreampDb(dsp), computeCumulativeHeadroomDb(dsp));
   const eqEngine = dsp.equalizerEngine ?? 'studio';
   const isSystemEq = eqEngine === 'system';
+
+  const handleApplyAutoEqProfile = (profile: AutoEqProfile) => {
+    setSubTab('parametric');
+    onChangeDsp({
+      pureMode: false,
+      eqEnabled: true,
+      eqMode: 'parametric',
+      equalizerEngine: 'studio',
+      activeAutoEqProfileId: profile.id,
+      preampDb: profile.preampDb,
+      parametricBands: buildAutoEqParametricBands(profile),
+    });
+  };
+
+  const handleClearAutoEqProfile = () => {
+    onChangeDsp({
+      activeAutoEqProfileId: null,
+      preampDb: 0,
+    });
+  };
 
   const handleBandChange = (idx: number, val: number) => {
     const next = [...dsp.bandGains];
@@ -350,6 +388,126 @@ export function EqualizerView({
               <strong>Phone System EQ active:</strong> 10-Band EQ and Bass Boost route through Android&apos;s native session Equalizer. Software MSEB/Parametric pre-amp is bypassed to prevent double-EQ distortion.
             </div>
           )}
+
+          {/* AutoEQ Headphone & IEM Target Profiles */}
+          <div className="rounded-2xl border border-slate-200/80 dark:border-white/[0.08] bg-slate-50/75 dark:bg-black/25 p-3 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setAutoEqOpen((o) => !o)}
+                className="flex min-h-[36px] items-center gap-2 text-left"
+              >
+                <Headphones className="h-4 w-4 shrink-0" style={{ color: accentColor }} aria-hidden="true" />
+                <div>
+                  <div className="text-xs font-semibold text-slate-900 dark:text-zinc-100">
+                    AutoEQ Headphone &amp; IEM Profiles ({AUTO_EQ_PROFILES.length})
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-zinc-400">
+                    {activeAutoEqProfile
+                      ? `Active: ${activeAutoEqProfile.brand} ${activeAutoEqProfile.model} (${activeAutoEqProfile.targetCurve})`
+                      : 'Harman / IEF Neutral parametric correction curves'}
+                  </div>
+                </div>
+              </button>
+              <div className="flex items-center gap-1.5">
+                {activeAutoEqProfile && (
+                  <button
+                    type="button"
+                    onClick={handleClearAutoEqProfile}
+                    className="min-h-[32px] rounded-lg border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-white/[0.06] px-2.5 text-[11px] font-medium text-slate-700 dark:text-zinc-300"
+                  >
+                    Clear
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setAutoEqOpen((o) => !o)}
+                  style={autoEqOpen ? { backgroundColor: `${accentColor}22`, color: accentColor } : undefined}
+                  className="min-h-[32px] rounded-lg border border-slate-200 dark:border-white/[0.1] px-2.5 text-[11px] font-semibold text-slate-700 dark:text-zinc-200"
+                >
+                  {autoEqOpen ? 'Hide' : 'Browse'}
+                </button>
+              </div>
+            </div>
+
+            {autoEqOpen && (
+              <div className="space-y-2.5 pt-1 border-t border-slate-200/70 dark:border-white/[0.06]">
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <div className="relative flex-1">
+                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" aria-hidden="true" />
+                    <input
+                      type="search"
+                      value={autoEqQuery}
+                      onChange={(e) => setAutoEqQuery(e.target.value)}
+                      placeholder="Search Moondrop, Sony, KZ, Sennheiser..."
+                      aria-label="Search AutoEQ headphone profiles"
+                      className="h-9 w-full rounded-xl border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-zinc-900/90 pl-8 pr-3 text-xs text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 focus:outline-none"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+                    {(['ALL', 'IEM', 'Over-Ear', 'TWS'] as const).map((cat) => {
+                      const active = autoEqCategory === cat;
+                      return (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => setAutoEqCategory(cat)}
+                          style={active ? { backgroundColor: accentColor, color: accentInkColor } : undefined}
+                          className={`min-h-[34px] shrink-0 rounded-lg px-2.5 text-[11px] font-semibold ${
+                            active
+                              ? ''
+                              : 'bg-white dark:bg-white/[0.06] text-slate-600 dark:text-zinc-300 border border-slate-200 dark:border-white/[0.08]'
+                          }`}
+                        >
+                          {cat === 'ALL' ? 'All' : cat}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="grid max-h-52 grid-cols-1 gap-2 overflow-y-auto pr-0.5 sm:grid-cols-2">
+                  {filteredAutoEqProfiles.map((profile) => {
+                    const selected = dsp.activeAutoEqProfileId === profile.id;
+                    return (
+                      <button
+                        key={profile.id}
+                        type="button"
+                        onClick={() => handleApplyAutoEqProfile(profile)}
+                        style={selected ? { borderColor: accentColor, backgroundColor: `${accentColor}18` } : undefined}
+                        className="flex flex-col justify-between gap-1 rounded-xl border border-slate-200/80 dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.04] p-2.5 text-left transition-colors hover:border-slate-300 dark:hover:border-white/20"
+                      >
+                        <div className="flex items-center justify-between gap-2 w-full">
+                          <span className="truncate text-xs font-semibold text-slate-900 dark:text-zinc-100">
+                            {profile.brand} {profile.model}
+                          </span>
+                          {selected ? (
+                            <Check className="h-3.5 w-3.5 shrink-0" style={{ color: accentColor }} aria-hidden="true" />
+                          ) : (
+                            <span className="shrink-0 rounded-md bg-slate-100 dark:bg-white/[0.08] px-1.5 py-0.5 font-mono text-[10px] text-slate-500 dark:text-zinc-400">
+                              {profile.category}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-zinc-400 line-clamp-1">
+                          {profile.notes}
+                        </div>
+                        <div className="flex items-center justify-between font-mono text-[10px] text-slate-400 dark:text-zinc-500 w-full">
+                          <span>{profile.targetCurve}</span>
+                          <span>Preamp {profile.preampDb} dB · {profile.bands.length} bands</span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                  {filteredAutoEqProfiles.length === 0 && (
+                    <p className="col-span-full py-4 text-center text-xs text-slate-500 dark:text-zinc-400">
+                      No matching headphone/IEM profiles found.
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
 
           {/* Sub-Tabs */}
           <div className="flex items-center justify-between gap-2">

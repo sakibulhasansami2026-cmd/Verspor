@@ -169,6 +169,64 @@
         "updatedByEmail",
         "updatedAt"
       ]
+    },
+    "UserCloudBackup": {
+      "title": "UserCloudBackup",
+      "description": "Authenticated user's synced playlists, custom EQ presets, DSP tuning, theme preferences, and track ratings.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID owning this backup document",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "backupVersion": {
+          "type": "integer",
+          "description": "Schema version of backup payload"
+        },
+        "playlists": {
+          "type": "array",
+          "description": "User custom playlists (up to 40)"
+        },
+        "eqPresets": {
+          "type": "array",
+          "description": "User custom 10-band EQ presets (up to 40)"
+        },
+        "theme": {
+          "type": "object",
+          "description": "User visual theme & glass appearance settings"
+        },
+        "dsp": {
+          "type": "object",
+          "description": "User DSP, AutoEQ & playback engine settings"
+        },
+        "trackRatings": {
+          "type": "array",
+          "description": "Per-track star ratings and lyrics sync offsets (up to 300)"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-synced timestamp"
+        }
+      },
+      "required": [
+        "ownerId",
+        "backupVersion",
+        "playlists",
+        "eqPresets",
+        "theme",
+        "dsp",
+        "trackRatings",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -177,6 +235,12 @@
         "$ref": "#/entities/AppPublicConfig"
       },
       "description": "Public singleton app configuration, Developer Credit details, and APK update feed (document ID: public). Readable by all Vesper clients; writable exclusively by the verified owner admin."
+    },
+    "/userBackups/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserCloudBackup"
+      },
+      "description": "Per-user cloud backup document keyed by Firebase Auth UID. Strictly isolated to the verified owner for get, create, update, and delete; collection list queries are disabled."
     }
   }
 }
