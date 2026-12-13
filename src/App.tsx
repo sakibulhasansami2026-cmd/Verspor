@@ -18,7 +18,9 @@ import type { ApkUpdateProgressState } from './components/settings/UpdatesSettin
 import {
   checkNativeAudioPermission,
   getNativeAppVersionInfo,
+  getNativeUsbHardwareStatus,
   getPlatformScanMode,
+  hasNativePlaybackEngine,
   isAndroidUserAgent,
   notifyNativePlaybackState,
   requestNativeAudioPermission,
@@ -105,6 +107,7 @@ import {
 } from './playback/mediaSession';
 
 const REMOTE_CONFIG_CACHE_KEY = 'vesper_remote_config_v1';
+const HANDLED_UPDATE_VERSION_KEY = 'vesper_handled_update_version_code_v1';
 
 function detectIsAdminRoute(): boolean {
   if (typeof window === 'undefined') return false;
@@ -123,6 +126,17 @@ function loadCachedRemoteConfig(): AppRemoteConfig {
   }
 }
 
+function loadHandledUpdateVersionCode(): number {
+  if (typeof window === 'undefined') return 0;
+  try {
+    const raw = window.localStorage.getItem(HANDLED_UPDATE_VERSION_KEY);
+    const num = raw ? Number(raw) : 0;
+    return Number.isFinite(num) && num > 0 ? num : 0;
+  } catch {
+    return 0;
+  }
+}
+
 export default function App() {
   const initialPersisted = useMemo(() => loadPersistedState(), []);
 
@@ -138,7 +152,10 @@ export default function App() {
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateCheckError, setUpdateCheckError] = useState<string | null>(null);
   const [lastUpdateCheckAt, setLastUpdateCheckAt] = useState<string | null>(null);
-  const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
+  const [handledUpdateVersionCode, setHandledUpdateVersionCode] = useState<number>(() =>
+    loadHandledUpdateVersionCode()
+  );
+  const [updateModalDismissedThisLaunch, setUpdateModalDismissedThisLaunch] = useState(false);
   const [announcementDismissed, setAnnouncementDismissed] = useState(false);
   const [apkDownloadProgress, setApkDownloadProgress] = useState<ApkUpdateProgressState>({
     active: false,
@@ -192,6 +209,9 @@ export default function App() {
   const currentTimeRef = useRef(0);
   const lastNonPlayerSectionRef = useRef<AppSection>('home');
   const lastSubReturnSectionRef = useRef<AppSection>('home');
+  const initialSessionRef = useRef(initialPersisted.lastPlaybackSession);
+  const hydrationDoneRef = useRef(false);
+  const persistedRef = useRef(persisted);
 
   useEffect(() => {
     const syncRoute = () => setIsAdminRoute(detectIsAdminRoute());
@@ -231,6 +251,23 @@ export default function App() {
     void refreshRemoteConfig();
   }, [refreshRemoteConfig]);
 
+  const latestRemoteVersionCodeRef = useRef(remoteConfig.latestVersionCode);
+  useEffect(() => {
+    latestRemoteVersionCodeRef.current = remoteConfig.latestVersionCode;
+  }, [remoteConfig.latestVersionCode]);
+
+  const markUpdateVersionHandled = useCallback((versionCode: number) => {
+    setHandledUpdateVersionCode((prev) => {
+      const next = Math.max(prev, versionCode);
+      try {
+        window.localStorage.setItem(HANDLED_UPDATE_VERSION_KEY, String(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
   useEffect(() => {
     const win = window as unknown as {
       __vesperOnApkUpdateProgress?: (pct: number, phase: string, message: string) => void;
@@ -249,11 +286,14 @@ export default function App() {
         phase: normalizedPhase,
         message: message || '',
       });
+      if (normalizedPhase === 'installing') {
+        markUpdateVersionHandled(latestRemoteVersionCodeRef.current);
+      }
     };
     return () => {
       delete win.__vesperOnApkUpdateProgress;
     };
-  }, []);
+  }, [markUpdateVersionHandled]);
 
   useEffect(() => {
     if (
@@ -474,23 +514,42 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [persisted]);
 
-  // Sync DSP & hardware DAC gain whenever track/DSP/DAC/queue mode changes
+  // Sync DSP & hardware DAC gain whenever track/DSP/DAC/queue/output flags change
   useEffect(() => {
     vesperAudio.applyDspAndVolume(currentTrack, persisted.dsp, activeDac, {
       repeatMode: persisted.repeatMode,
       shuffle,
+      gaplessPlayback: persisted.librarySettings.gaplessPlayback,
+      skipSilence: persisted.librarySettings.skipSilence,
     });
-  }, [currentTrack, persisted.dsp, activeDac, persisted.repeatMode, shuffle]);
+  }, [
+    currentTrack,
+    persisted.dsp,
+    activeDac,
+    persisted.repeatMode,
+    shuffle,
+    persisted.librarySettings.gaplessPlayback,
+    persisted.librarySettings.skipSilence,
+  ]);
 
-  // Keep Android hardware volume key interception synced with active USB Exclusive DAC state
+  // Prebuffer next track when Gapless playback is active
+  useEffect(() => {
+    if (!isPlaying || !persisted.librarySettings.gaplessPlayback || !currentTrack || queue.length < 2) {
+      return;
+    }
+    const idx = queue.findIndex((t) => t.id === currentTrack.id);
+    const nextTrack = idx >= 0 && idx + 1 < queue.length ? queue[idx + 1] : null;
+    if (nextTrack) {
+      vesperAudio.prebufferNextTrack(nextTrack);
+    }
+  }, [isPlaying, persisted.librarySettings.gaplessPlayback, currentTrack, queue]);
+
+  // Keep Android hardware volume key interception strictly gated to live attached USB DACs
   useEffect(() => {
     setNativeVolumeInterceptEnabled(
-      Boolean(
-        activeDac.isDetectedLive ||
-          (activeDac.hasHardwareVolume && activeDac.usbExclusiveMode)
-      )
+      Boolean(detectedUsbDacs.length > 0 && activeDac.isDetectedLive && activeDac.usbExclusiveMode)
     );
-  }, [activeDac.isDetectedLive, activeDac.hasHardwareVolume, activeDac.usbExclusiveMode]);
+  }, [detectedUsbDacs.length, activeDac.isDetectedLive, activeDac.usbExclusiveMode]);
 
   const activateDetectedUsbDac = useCallback(
     (detected: DetectedUsbDac, showBanner = true) => {
@@ -550,21 +609,33 @@ export default function App() {
           lastConnectedUsbIdRef.current = primary.id;
           activateDetectedUsbDac(primary, true);
         }
-      } else if (lastConnectedUsbIdRef.current !== null) {
+      } else {
+        const wasConnected = lastConnectedUsbIdRef.current !== null;
         lastConnectedUsbIdRef.current = null;
         setUsbExclusiveBanner(null);
-        setPersisted((prev) => ({
-          ...prev,
-          dacProfiles: prev.dacProfiles.map((d) =>
-            d.isDetectedLive ? { ...d, isDetectedLive: false } : d
-          ),
-        }));
-        if (isPlayingRef.current) {
-          setIsPlaying(false);
-          vesperAudio.setPlayingState(false, currentTrackRef.current, dspRef.current, activeDacRef.current);
-          appendLog('PLAYBACK', 'External USB DAC disconnected; playback paused.');
-        } else {
-          appendLog('DAC', 'External USB DAC disconnected; reverted to saved output profile.');
+        const shouldRevertLegacyUsbProfile =
+          hasNativePlaybackEngine() && activeDacRef.current.connectionType === 'USB-C OTG';
+        if (wasConnected || shouldRevertLegacyUsbProfile) {
+          setPersisted((prev) => {
+            const hasInternal = prev.dacProfiles.some((d) => d.id === 'internal-ldac');
+            return {
+              ...prev,
+              dacProfiles: prev.dacProfiles.map((d) =>
+                d.isDetectedLive ? { ...d, isDetectedLive: false } : d
+              ),
+              activeDacId:
+                shouldRevertLegacyUsbProfile && hasInternal ? 'internal-ldac' : prev.activeDacId,
+            };
+          });
+        }
+        if (wasConnected) {
+          if (isPlayingRef.current) {
+            setIsPlaying(false);
+            vesperAudio.setPlayingState(false, currentTrackRef.current, dspRef.current, activeDacRef.current);
+            appendLog('PLAYBACK', 'External USB DAC disconnected; playback paused.');
+          } else {
+            appendLog('DAC', 'External USB DAC disconnected; reverted to internal audio profile.');
+          }
         }
       }
     };
@@ -616,62 +687,85 @@ export default function App() {
   // Hydrate offline IndexedDB cached tracks + native Android MediaStore + saved DirectoryHandle on launch
   useEffect(() => {
     let cancelled = false;
+    const restoreSessionForTracks = (tracks: Track[]) => {
+      const savedSession = initialSessionRef.current;
+      const targetTrack = savedSession?.trackId
+        ? tracks.find((t) => t.id === savedSession.trackId)
+        : null;
+      if (targetTrack) {
+        setActiveTrackId(targetTrack.id);
+        const pos = Math.max(0, Math.min(targetTrack.durationSec, savedSession?.positionSec ?? 0));
+        setCurrentTimeSec(pos);
+        currentTimeRef.current = pos;
+        vesperAudio.resetDemoClock(pos);
+      } else {
+        setActiveTrackId((prevId) => prevId ?? tracks[0]?.id ?? null);
+      }
+    };
+
     const hydrateOnLaunch = async () => {
-      const cached = await loadCachedLocalTracks();
-      if (!cancelled && cached.length > 0) {
-        setLocalImportedTracks((prev) => mergeScannedTracks(prev, cached));
-        setQueue((prev) => (prev.every((t) => !t.isLocalFile) ? cached : prev));
-        setActiveTrackId((prevId) => (!prevId ? cached[0].id : prevId));
-        setPersisted((prev) => ({
-          ...prev,
-          librarySettings: {
-            ...prev.librarySettings,
-            storagePermissionGranted: true,
-          },
-        }));
-      }
-
-      // Check Native Android APK permission & auto-scan MediaStore
-      const nativePerm = checkNativeAudioPermission();
-      if (nativePerm === true) {
-        setIsScanning(true);
-        try {
-          const nativeTracks = await scanAllNativeDeviceAudio();
-          if (!cancelled && nativeTracks && nativeTracks.length > 0) {
-            setLocalImportedTracks((prev) => mergeScannedTracks(prev, nativeTracks));
-            setQueue(nativeTracks);
-            setActiveTrackId(nativeTracks[0].id);
-            setPersisted((prev) => ({
-              ...prev,
-              librarySettings: {
-                ...prev.librarySettings,
-                storagePermissionGranted: true,
-                savedFolderLabel: 'Android MediaStore',
-              },
-            }));
-          }
-        } finally {
-          if (!cancelled) setIsScanning(false);
+      try {
+        const cached = await loadCachedLocalTracks();
+        if (!cancelled && cached.length > 0) {
+          setLocalImportedTracks((prev) => mergeScannedTracks(prev, cached));
+          setQueue((prev) => (prev.every((t) => !t.isLocalFile) ? cached : prev));
+          restoreSessionForTracks(cached);
+          setPersisted((prev) => ({
+            ...prev,
+            librarySettings: {
+              ...prev.librarySettings,
+              storagePermissionGranted: true,
+            },
+          }));
         }
-      }
 
-      // Auto-rescan saved File System Access API folder on desktop if already authorized
-      if (persisted.librarySettings.autoScanOnLaunch) {
-        const handle = await loadSavedDirectoryHandle();
-        if (!handle || cancelled) return;
-        const granted = await ensureDirectoryPermission(handle, false);
-        if (!granted || cancelled) return;
-        setIsScanning(true);
-        try {
-          const entries = await collectEntriesFromDirectoryHandle(handle);
-          const scanned = await scanLocalEntries(entries);
-          if (!cancelled && scanned.length > 0) {
-            setLocalImportedTracks((prev) => mergeScannedTracks(prev, scanned));
-            setQueue((prev) => (prev.length === 0 ? scanned : prev));
-            appendLog('SCAN', `Auto-scanned ${scanned.length} local tracks from "${handle.name}" on launch.`);
+        // Check Native Android APK permission & auto-scan MediaStore
+        const nativePerm = checkNativeAudioPermission();
+        if (nativePerm === true) {
+          setIsScanning(true);
+          try {
+            const nativeTracks = await scanAllNativeDeviceAudio();
+            if (!cancelled && nativeTracks && nativeTracks.length > 0) {
+              setLocalImportedTracks((prev) => mergeScannedTracks(prev, nativeTracks));
+              setQueue(nativeTracks);
+              restoreSessionForTracks(nativeTracks);
+              setPersisted((prev) => ({
+                ...prev,
+                librarySettings: {
+                  ...prev.librarySettings,
+                  storagePermissionGranted: true,
+                  savedFolderLabel: 'Android MediaStore',
+                },
+              }));
+            }
+          } finally {
+            if (!cancelled) setIsScanning(false);
           }
-        } finally {
-          if (!cancelled) setIsScanning(false);
+        }
+
+        // Auto-rescan saved File System Access API folder on desktop if already authorized
+        if (persisted.librarySettings.autoScanOnLaunch) {
+          const handle = await loadSavedDirectoryHandle();
+          if (!handle || cancelled) return;
+          const granted = await ensureDirectoryPermission(handle, false);
+          if (!granted || cancelled) return;
+          setIsScanning(true);
+          try {
+            const entries = await collectEntriesFromDirectoryHandle(handle);
+            const scanned = await scanLocalEntries(entries);
+            if (!cancelled && scanned.length > 0) {
+              setLocalImportedTracks((prev) => mergeScannedTracks(prev, scanned));
+              setQueue((prev) => (prev.length === 0 ? scanned : prev));
+              restoreSessionForTracks(scanned);
+              appendLog('SCAN', `Auto-scanned ${scanned.length} local tracks from "${handle.name}" on launch.`);
+            }
+          } finally {
+            if (!cancelled) setIsScanning(false);
+          }
+        }
+      } finally {
+        if (!cancelled) {
+          hydrationDoneRef.current = true;
         }
       }
     };
@@ -745,6 +839,21 @@ export default function App() {
     }, 1800);
   }, []);
 
+  const flushPlaybackSession = useCallback((trackId: string | null, posSec: number) => {
+    if (!trackId) return;
+    const session = {
+      trackId,
+      positionSec: Math.max(0, posSec),
+      timestamp: Date.now(),
+    };
+    const nextState: PersistedState = {
+      ...persistedRef.current,
+      lastPlaybackSession: session,
+    };
+    persistedRef.current = nextState;
+    savePersistedState(nextState);
+  }, []);
+
   const handlePlayTrack = useCallback(
     (track: Track, contextQueue?: Track[]) => {
       const targetQueue =
@@ -767,36 +876,52 @@ export default function App() {
       setAbRepeat({ aSec: null, bSec: null });
       setIsPlaying(true);
 
-      setPersisted((prev) => ({
-        ...prev,
-        recentlyPlayedIds: [track.id, ...prev.recentlyPlayedIds.filter((id) => id !== track.id)].slice(
-          0,
-          25
-        ),
-        diagnosticLogs: [
-          ...prev.diagnosticLogs.slice(-79),
-          {
-            timestamp: new Date().toISOString(),
-            category: 'PLAYBACK',
-            message: `Started ${track.title} (${track.codec} ${track.bitDepth}bit/${track.sampleRateHz}Hz)`,
+      const session = { trackId: track.id, positionSec: 0, timestamp: Date.now() };
+      setPersisted((prev) => {
+        const next: PersistedState = {
+          ...prev,
+          lastPlaybackSession: session,
+          recentlyPlayedIds: [track.id, ...prev.recentlyPlayedIds.filter((id) => id !== track.id)].slice(
+            0,
+            25
+          ),
+          diagnosticLogs: [
+            ...prev.diagnosticLogs.slice(-79),
+            {
+              timestamp: new Date().toISOString(),
+              category: 'PLAYBACK',
+              message: `Started ${track.title} (${track.codec} ${track.bitDepth}bit/${track.sampleRateHz}Hz)`,
+            },
+          ],
+          trackOverrides: {
+            ...prev.trackOverrides,
+            [track.id]: {
+              ...prev.trackOverrides[track.id],
+              playCount: (prev.trackOverrides[track.id]?.playCount ?? track.playCount) + 1,
+            },
           },
-        ],
-        trackOverrides: {
-          ...prev.trackOverrides,
-          [track.id]: {
-            ...prev.trackOverrides[track.id],
-            playCount: (prev.trackOverrides[track.id]?.playCount ?? track.playCount) + 1,
-          },
-        },
-      }));
+        };
+        savePersistedState(next);
+        return next;
+      });
 
       vesperAudio.startTrack(track, persisted.dsp, activeDac, 0, {
         queue: targetQueue,
         repeatMode: persisted.repeatMode,
         shuffle,
+        gaplessPlayback: persisted.librarySettings.gaplessPlayback,
+        skipSilence: persisted.librarySettings.skipSilence,
       });
     },
-    [queue, persisted.dsp, activeDac, persisted.repeatMode, shuffle]
+    [
+      queue,
+      persisted.dsp,
+      activeDac,
+      persisted.repeatMode,
+      shuffle,
+      persisted.librarySettings.gaplessPlayback,
+      persisted.librarySettings.skipSilence,
+    ]
   );
 
   const handlePlayFolder = useCallback(
@@ -814,8 +939,26 @@ export default function App() {
     if (!currentTrack) return;
     const next = !isPlaying;
     setIsPlaying(next);
-    vesperAudio.setPlayingState(next, currentTrack, persisted.dsp, activeDac);
-  }, [currentTrack, isPlaying, persisted.dsp, activeDac]);
+    vesperAudio.setPlayingState(next, currentTrack, persisted.dsp, activeDac, {
+      queue,
+      repeatMode: persisted.repeatMode,
+      shuffle,
+      gaplessPlayback: persisted.librarySettings.gaplessPlayback,
+      skipSilence: persisted.librarySettings.skipSilence,
+    });
+    flushPlaybackSession(currentTrack.id, currentTimeRef.current);
+  }, [
+    currentTrack,
+    isPlaying,
+    persisted.dsp,
+    activeDac,
+    queue,
+    persisted.repeatMode,
+    shuffle,
+    persisted.librarySettings.gaplessPlayback,
+    persisted.librarySettings.skipSilence,
+    flushPlaybackSession,
+  ]);
 
   const handleSeek = useCallback(
     (sec: number) => {
@@ -823,6 +966,7 @@ export default function App() {
       setCurrentTimeSec(clamped);
       currentTimeRef.current = clamped;
       vesperAudio.seekLocalMedia(clamped);
+      flushPlaybackSession(currentTrack?.id ?? activeTrackId, clamped);
       if (persisted.librarySettings.enableLockScreenControls && currentTrack) {
         syncMediaSessionPosition(
           vesperAudio.getMediaDurationSec() ?? currentTrack.durationSec,
@@ -836,7 +980,14 @@ export default function App() {
         });
       }
     },
-    [persisted.librarySettings.enableLockScreenControls, currentTrack, isPlaying, persisted.dsp.playbackSpeed]
+    [
+      persisted.librarySettings.enableLockScreenControls,
+      currentTrack,
+      activeTrackId,
+      isPlaying,
+      persisted.dsp.playbackSpeed,
+      flushPlaybackSession,
+    ]
   );
 
   const handleNext = useCallback(() => {
@@ -857,6 +1008,8 @@ export default function App() {
         queue,
         repeatMode,
         shuffle,
+        gaplessPlayback: persisted.librarySettings.gaplessPlayback,
+        skipSilence: persisted.librarySettings.skipSilence,
       });
       return;
     }
@@ -920,6 +1073,7 @@ export default function App() {
     sleepAfterTrackRef.current = persisted.librarySettings.sleepAfterCurrentTrack;
     dspRef.current = persisted.dsp;
     activeDacRef.current = activeDac;
+    persistedRef.current = persisted;
   }, [
     handleNext,
     handlePrev,
@@ -931,6 +1085,7 @@ export default function App() {
     persisted.librarySettings.sleepAfterCurrentTrack,
     persisted.dsp,
     activeDac,
+    persisted,
   ]);
 
   // Subscribe once to native <audio> ended/timeupdate/error events (zero polling lag or glitch)
@@ -1093,7 +1248,8 @@ export default function App() {
             : d
         ),
       }));
-      if (showHud) {
+      const uacStatus = getNativeUsbHardwareStatus();
+      if (showHud && (uacStatus?.uacHardwareActive || uacStatus?.usbConnected)) {
         showVolumeOverlayRef.current();
       }
     };
@@ -1343,6 +1499,75 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [handleTogglePlay, handleStepHardwareVolume]);
 
+  // Continuously persist last playback session so reopening app resumes exact second
+  useEffect(() => {
+    if (!activeTrackId) return;
+    const saveSession = () => {
+      if (!hydrationDoneRef.current) return;
+      const pos = Math.max(0, currentTimeRef.current);
+      setPersisted((prev) => ({
+        ...prev,
+        lastPlaybackSession: {
+          trackId: activeTrackId,
+          positionSec: pos,
+          timestamp: Date.now(),
+        },
+      }));
+      flushPlaybackSession(activeTrackId, pos);
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        saveSession();
+      }
+    };
+
+    const interval = window.setInterval(saveSession, 2500);
+    window.addEventListener('beforeunload', saveSession);
+    window.addEventListener('pagehide', saveSession);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('beforeunload', saveSession);
+      window.removeEventListener('pagehide', saveSession);
+      document.removeEventListener('visibilitychange', onVisibility);
+      saveSession();
+    };
+  }, [activeTrackId, flushPlaybackSession]);
+
+  const handleCreatePlaylist = useCallback(
+    (name: string, trackIds: string[]) => {
+      const newPlaylist = {
+        id: `pl-${Date.now()}`,
+        name,
+        trackIds,
+      };
+      setPersisted((prev) => ({
+        ...prev,
+        savedCustomPlaylists: [...prev.savedCustomPlaylists, newPlaylist],
+      }));
+      setScanStatusNotice(`Created playlist "${name}" with ${trackIds.length} tracks.`);
+      appendLog('PLAYBACK', `Created custom playlist "${name}" (${trackIds.length} tracks).`);
+    },
+    [appendLog]
+  );
+
+  const handleDeletePlaylist = useCallback((id: string) => {
+    setPersisted((prev) => ({
+      ...prev,
+      savedCustomPlaylists: prev.savedCustomPlaylists.filter((p) => p.id !== id),
+    }));
+  }, []);
+
+  const handleUpdatePlaylistTracks = useCallback((id: string, trackIds: string[]) => {
+    setPersisted((prev) => ({
+      ...prev,
+      savedCustomPlaylists: prev.savedCustomPlaylists.map((p) =>
+        p.id === id ? { ...p, trackIds } : p
+      ),
+    }));
+  }, []);
+
   const handleLocalFilesSelected = async (
     files: FileList | null,
     inputEl?: HTMLInputElement | null
@@ -1560,7 +1785,7 @@ export default function App() {
       dsp: DEFAULT_DSP_SETTINGS,
       eqPresets: DEFAULT_EQ_PRESETS,
       dacProfiles: SEED_DAC_DEVICES,
-      activeDacId: SEED_DAC_DEVICES[0].id,
+      activeDacId: 'internal-ldac',
       librarySettings: {
         ...DEFAULT_LIBRARY_SETTINGS,
         storagePermissionGranted: localImportedTracks.length > 0,
@@ -1797,13 +2022,21 @@ export default function App() {
       }
       return;
     }
+    markUpdateVersionHandled(remoteConfig.latestVersionCode);
+    setUpdateModalDismissedThisLaunch(true);
     const anchor = document.createElement('a');
     anchor.href = url;
     anchor.target = '_blank';
     anchor.rel = 'noreferrer';
     anchor.download = `Verspor-HiFi-v${remoteConfig.latestVersionName}.apk`;
     anchor.click();
-  }, [installedVersion.isNativeApk, remoteConfig.apkDownloadUrl, remoteConfig.latestVersionName]);
+  }, [
+    installedVersion.isNativeApk,
+    remoteConfig.apkDownloadUrl,
+    remoteConfig.latestVersionName,
+    remoteConfig.latestVersionCode,
+    markUpdateVersionHandled,
+  ]);
 
   const handleNavigateSection = (section: AppSection) => {
     if (section === 'equalizer' && !remoteConfig.enableEqualizer) {
@@ -1963,45 +2196,7 @@ export default function App() {
             </div>
           )}
 
-          {/* In-App Update Available Banner */}
-          {hasUpdateAvailable && !updateBannerDismissed && activeSection !== 'playing' && (
-            <div className="mb-4 vesper-glass flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3 text-xs">
-              <div className="flex min-w-0 items-center gap-2.5">
-                <Download className="h-4 w-4 shrink-0" style={{ color: effectiveAccent }} aria-hidden="true" />
-                <div className="min-w-0">
-                  <span className="font-semibold text-slate-900 dark:text-zinc-100">
-                    Verspor Hi-Fi v{remoteConfig.latestVersionName} available
-                  </span>
-                  <span className="ml-2 text-slate-500 dark:text-zinc-400">
-                    Build {remoteConfig.latestVersionCode}
-                  </span>
-                </div>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSettingsSubPage('updates');
-                    setActiveSection('settings');
-                  }}
-                  style={{ backgroundColor: effectiveAccent, color: accentInkColor }}
-                  className="min-h-[34px] rounded-full px-3.5 text-xs font-semibold hover:opacity-90"
-                >
-                  View Update
-                </button>
-                {!remoteConfig.mandatoryUpdate && (
-                  <button
-                    type="button"
-                    onClick={() => setUpdateBannerDismissed(true)}
-                    aria-label="Dismiss update notice"
-                    className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-white/[0.08]"
-                  >
-                    <X className="h-3.5 w-3.5" aria-hidden="true" />
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
+          {/* Top in-app update banner intentionally moved to launch-only centered Update Modal */}
 
           {/* Auto USB Exclusive Detection Banner */}
           {usbExclusiveBanner && remoteConfig.enableUsbDacMode && (
@@ -2118,6 +2313,9 @@ export default function App() {
               }}
               onNavigateSearch={() => setActiveSection('search')}
               customPlaylists={persisted.savedCustomPlaylists}
+              onCreatePlaylist={handleCreatePlaylist}
+              onDeletePlaylist={handleDeletePlaylist}
+              onUpdatePlaylistTracks={handleUpdatePlaylistTracks}
             />
           )}
 
@@ -2192,6 +2390,7 @@ export default function App() {
                 handleUpdateLibrarySettings({ lockQueue: !persisted.librarySettings.lockQueue })
               }
               onSetVolumeStep={handleSetVolumeStep}
+              usbDacConnected={Boolean(detectedUsbDacs.length > 0 || getNativeUsbHardwareStatus()?.usbConnected)}
               onBack={() => setActiveSection(lastNonPlayerSectionRef.current)}
             />
           )}
@@ -2250,6 +2449,7 @@ export default function App() {
               onChangeSubPage={setSettingsSubPage}
               onUpdateSettings={handleUpdateLibrarySettings}
               onUpdateDsp={handleUpdateDsp}
+              onUpdateDac={handleUpdateDac}
               onUpdateTheme={handleUpdateTheme}
               onGrantAndAutoScan={() => void triggerFolderPermissionAndScan()}
               onPickAudioFiles={handlePickAudioFiles}
@@ -2311,6 +2511,9 @@ export default function App() {
           visible={volumeOverlayVisible}
           dac={activeDac}
           accentColor={effectiveAccent}
+          uacActive={Boolean(
+            detectedUsbDacs.length > 0 || getNativeUsbHardwareStatus()?.usbConnected
+          )}
         />
 
         {/* Confirm Loud Volume Guard Modal */}
@@ -2367,6 +2570,101 @@ export default function App() {
             </div>
           </div>
         )}
+
+        {/* Launch-Only Centered App Update Modal (shown once per new latestVersionCode after splash) */}
+        {!splashVisible &&
+          hasUpdateAvailable &&
+          !updateModalDismissedThisLaunch &&
+          (remoteConfig.mandatoryUpdate || handledUpdateVersionCode < remoteConfig.latestVersionCode) && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="launch-update-title"
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 px-4 backdrop-blur-md"
+            >
+              <div className="vesper-glass w-full max-w-md rounded-3xl p-6 space-y-4 shadow-2xl">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div
+                      className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl"
+                      style={{ backgroundColor: `${effectiveAccent}24`, color: effectiveAccent }}
+                    >
+                      <Download className="h-6 w-6" aria-hidden="true" />
+                    </div>
+                    <div className="min-w-0">
+                      <h2
+                        id="launch-update-title"
+                        className="font-display text-lg font-bold text-slate-900 dark:text-zinc-50"
+                      >
+                        Verspor Hi-Fi v{remoteConfig.latestVersionName}
+                      </h2>
+                      <p className="font-mono text-xs text-slate-500 dark:text-zinc-400">
+                        New release available · Build {remoteConfig.latestVersionCode}
+                      </p>
+                    </div>
+                  </div>
+                  {!remoteConfig.mandatoryUpdate && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        markUpdateVersionHandled(remoteConfig.latestVersionCode);
+                        setUpdateModalDismissedThisLaunch(true);
+                      }}
+                      aria-label="Close update popup"
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-500 hover:bg-slate-100 dark:hover:bg-white/[0.08]"
+                    >
+                      <X className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+
+                {remoteConfig.releaseNotes.trim() && (
+                  <div className="rounded-2xl border border-slate-200/70 dark:border-white/[0.08] bg-slate-50/75 dark:bg-black/30 p-3.5 text-xs leading-relaxed text-slate-700 dark:text-zinc-300 max-h-40 overflow-y-auto whitespace-pre-line">
+                    {remoteConfig.releaseNotes}
+                  </div>
+                )}
+
+                {(apkDownloadProgress.active || apkDownloadProgress.phase !== 'idle') && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs text-slate-600 dark:text-zinc-300">
+                      <span className="truncate">{apkDownloadProgress.message || 'Downloading APK...'}</span>
+                      <span className="font-mono tabular-nums shrink-0">{apkDownloadProgress.percent}%</span>
+                    </div>
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-white/[0.1]">
+                      <div
+                        className="h-full rounded-full transition-all duration-200"
+                        style={{ width: `${apkDownloadProgress.percent}%`, backgroundColor: effectiveAccent }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                  {!remoteConfig.mandatoryUpdate && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        markUpdateVersionHandled(remoteConfig.latestVersionCode);
+                        setUpdateModalDismissedThisLaunch(true);
+                      }}
+                      className="min-h-[42px] rounded-full px-4 text-xs font-semibold bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-zinc-200"
+                    >
+                      Later
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={apkDownloadProgress.active}
+                    onClick={handleInstallAppUpdate}
+                    style={{ backgroundColor: effectiveAccent, color: accentInkColor }}
+                    className="min-h-[42px] rounded-full px-5 text-xs font-semibold hover:opacity-90 disabled:opacity-60"
+                  >
+                    {apkDownloadProgress.active ? 'Downloading...' : 'Update Now'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
 
         <TagEditorModal
           key={editingTrack?.id ?? 'closed'}

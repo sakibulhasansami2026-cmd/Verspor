@@ -1,6 +1,7 @@
-import { useState } from 'react';
-import { ArrowLeft, Plus, RotateCcw, Save, ShieldCheck, Sliders, Sparkles, Trash2, Upload } from 'lucide-react';
-import { computeAutoPreampDb } from '../core/libraryEngine';
+import { useMemo, useState } from 'react';
+import { ArrowLeft, Plus, RotateCcw, Save, ShieldCheck, Sliders, Sparkles, Trash2, Upload, Volume2 } from 'lucide-react';
+import { getSystemAudioEffectsInfo, openSystemAudioEffectsPanel } from '../core/androidBridge';
+import { computeAutoPreampDb, computeCumulativeHeadroomDb } from '../core/libraryEngine';
 import { EQ_FREQUENCIES } from '../core/types';
 import type {
   DspSettings,
@@ -46,9 +47,13 @@ export function EqualizerView({
   );
   const [customName, setCustomName] = useState('');
   const [importFeedback, setImportFeedback] = useState<string | null>(null);
+  const [effectsNotice, setEffectsNotice] = useState<string | null>(null);
+  const systemEffectsInfo = useMemo(() => getSystemAudioEffectsInfo(), []);
 
   const isPureBypassed = dsp.pureMode && isDacBitPerfect;
-  const computedAutoPreamp = computeAutoPreampDb(dsp);
+  const computedAutoPreamp = Math.min(computeAutoPreampDb(dsp), computeCumulativeHeadroomDb(dsp));
+  const eqEngine = dsp.equalizerEngine ?? 'studio';
+  const isSystemEq = eqEngine === 'system';
 
   const handleBandChange = (idx: number, val: number) => {
     const next = [...dsp.bandGains];
@@ -221,8 +226,131 @@ export function EqualizerView({
       )}
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        {/* Left 8 Columns: MSEB / Graphic EQ / Parametric EQ */}
+        {/* Left 8 Columns: Dual EQ Engine + MSEB / Graphic EQ / Parametric EQ */}
         <div className="min-w-0 lg:col-span-8 rounded-3xl border border-slate-200 dark:border-white/[0.08] bg-white/85 dark:bg-[#11131b]/90 p-3.5 sm:p-5 md:p-6 backdrop-blur-md space-y-3.5">
+          {/* Dual Equalizer Engine Toggle: Studio Headroom EQ vs Phone System EQ */}
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between rounded-2xl border border-slate-200/80 dark:border-white/[0.08] bg-slate-50/80 dark:bg-black/30 p-2.5 sm:px-3.5">
+            <div className="min-w-0">
+              <div className="text-xs font-semibold text-slate-900 dark:text-zinc-100">
+                Equalizer Engine
+              </div>
+              <div className="text-[11px] text-slate-500 dark:text-zinc-400">
+                {isSystemEq
+                  ? 'Uses Android phone built-in Equalizer hardware/system effect (clean OEM tuning).'
+                  : '64-bit Studio float EQ with cumulative anti-clipping headroom (zero bass crackle).'}
+              </div>
+            </div>
+            <div
+              role="group"
+              aria-label="Equalizer processing engine"
+              className="grid grid-cols-2 shrink-0 rounded-xl border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-black/40 p-1 gap-1"
+            >
+              <button
+                type="button"
+                data-testid="eq-engine-studio"
+                onClick={() =>
+                  onChangeDsp({
+                    pureMode: false,
+                    eqEnabled: true,
+                    equalizerEngine: 'studio',
+                  })
+                }
+                style={
+                  !isSystemEq && !dsp.pureMode
+                    ? { backgroundColor: accentColor, color: accentInkColor }
+                    : undefined
+                }
+                className={`min-h-[32px] rounded-lg px-2.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${
+                  !isSystemEq && !dsp.pureMode
+                    ? ''
+                    : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100'
+                }`}
+              >
+                Studio Headroom EQ
+              </button>
+              <button
+                type="button"
+                data-testid="eq-engine-system"
+                onClick={() =>
+                  onChangeDsp({
+                    pureMode: false,
+                    eqEnabled: true,
+                    equalizerEngine: 'system',
+                  })
+                }
+                style={
+                  isSystemEq && !dsp.pureMode
+                    ? { backgroundColor: accentColor, color: accentInkColor }
+                    : undefined
+                }
+                className={`min-h-[32px] rounded-lg px-2.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${
+                  isSystemEq && !dsp.pureMode
+                    ? ''
+                    : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100'
+                }`}
+              >
+                Phone System EQ
+              </button>
+            </div>
+          </div>
+
+          {(systemEffectsInfo === null || systemEffectsInfo.supported) && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200/80 dark:border-white/[0.08] bg-slate-50/70 dark:bg-black/25 px-3.5 py-2.5">
+              <div className="min-w-0 flex-1">
+                <div className="text-xs font-semibold text-slate-900 dark:text-zinc-100">
+                  {systemEffectsInfo?.panelTitle ?? 'Phone Sound Effects & OEM Equalizer'}
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-zinc-400">
+                  {systemEffectsInfo
+                    ? systemEffectsInfo.isNativeEffectPanel
+                      ? `Open your device's built-in ${systemEffectsInfo.panelTitle} panel attached to Verspor's audio session.`
+                      : `Open ${systemEffectsInfo.panelTitle} on this phone to configure system audio options.`
+                    : 'Auto-detects your phone’s native effects (Dolby Atmos, DeepField, SoundAlive, Xiaomi Sound, MusicFX) inside the Android APK.'}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const opened = openSystemAudioEffectsPanel();
+                  if (!opened) {
+                    setEffectsNotice(
+                      systemEffectsInfo === null
+                        ? 'System phone effects launch inside the Android APK. On web or unsupported devices, use 10-Band EQ & Studio presets here.'
+                        : 'This device does not expose an external system sound effects panel. Use Phone System EQ or Studio Headroom EQ below.'
+                    );
+                  } else {
+                    setEffectsNotice(null);
+                  }
+                }}
+                style={{ backgroundColor: accentColor, color: accentInkColor }}
+                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold hover:opacity-90"
+              >
+                <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>
+                  {systemEffectsInfo ? `Open ${systemEffectsInfo.panelTitle}` : 'Open Phone Effects'}
+                </span>
+              </button>
+            </div>
+          )}
+
+          {systemEffectsInfo && !systemEffectsInfo.supported && (
+            <div className="rounded-2xl border border-slate-200/80 dark:border-white/[0.08] bg-slate-50/70 dark:bg-black/25 px-3.5 py-2.5 text-[11px] text-slate-600 dark:text-zinc-400">
+              No OEM audio effects panel was detected on this device; use Studio Headroom EQ or Phone System EQ below.
+            </div>
+          )}
+
+          {effectsNotice && (
+            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-slate-700 dark:text-amber-200">
+              {effectsNotice}
+            </div>
+          )}
+
+          {isSystemEq && !dsp.pureMode && (
+            <div className="rounded-xl border border-slate-200 dark:border-white/[0.08] bg-slate-100/70 dark:bg-white/[0.04] px-3 py-2 text-[11px] text-slate-600 dark:text-zinc-300">
+              <strong>Phone System EQ active:</strong> 10-Band EQ and Bass Boost route through Android&apos;s native session Equalizer. Software MSEB/Parametric pre-amp is bypassed to prevent double-EQ distortion.
+            </div>
+          )}
+
           {/* Sub-Tabs */}
           <div className="flex items-center justify-between gap-2">
             <div
@@ -706,14 +834,21 @@ export function EqualizerView({
               <label htmlFor="preamp-slider" className="font-medium text-slate-700 dark:text-zinc-300">
                 Pre-amp Headroom
               </label>
-              <span className="font-mono tabular-nums font-semibold" style={{ color: accentColor }}>
-                {(dsp.autoPreamp ? computedAutoPreamp : dsp.preampDb).toFixed(1)} dB
-              </span>
+              <div className="flex items-center gap-1.5">
+                {dsp.autoPreamp && computedAutoPreamp < -0.1 && (
+                  <span className="rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                    Anti-Clip Guard
+                  </span>
+                )}
+                <span className="font-mono tabular-nums font-semibold" style={{ color: accentColor }}>
+                  {(dsp.autoPreamp ? computedAutoPreamp : dsp.preampDb).toFixed(1)} dB
+                </span>
+              </div>
             </div>
             <input
               id="preamp-slider"
               type="range"
-              min={-12}
+              min={-16}
               max={6}
               step={0.5}
               disabled={dsp.autoPreamp}

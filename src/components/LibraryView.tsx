@@ -19,12 +19,14 @@ import {
   Music,
   Pencil,
   Play,
+  Plus,
   RefreshCw,
   Search,
   ShieldAlert,
   Shuffle,
-  SlidersHorizontal,
   Sparkles,
+  Trash2,
+  Check,
   Upload,
   X,
 } from 'lucide-react';
@@ -79,6 +81,9 @@ interface LibraryViewProps {
   onNavigateSettings: () => void;
   onNavigateSearch: () => void;
   customPlaylists: { id: string; name: string; trackIds: string[] }[];
+  onCreatePlaylist?: (name: string, trackIds: string[]) => void;
+  onDeletePlaylist?: (id: string) => void;
+  onUpdatePlaylistTracks?: (id: string, trackIds: string[]) => void;
 }
 
 const HUB_MENU_ITEMS: { id: Exclude<LibraryTab, 'hub'>; label: string; icon: typeof ListMusic }[] = [
@@ -104,6 +109,11 @@ const CODEC_FILTERS: { id: CodecFilter; label: string }[] = [
   { id: 'flac', label: 'FLAC' },
   { id: 'hires', label: 'Hi-Res 24-bit+' },
   { id: 'dsd', label: 'DSD' },
+  { id: 'mp3', label: 'MP3' },
+  { id: 'opus', label: 'OPUS' },
+  { id: 'aac', label: 'AAC / M4A' },
+  { id: 'alac', label: 'ALAC' },
+  { id: 'wav', label: 'WAV' },
 ];
 
 const SORT_LABELS: Record<SortField, string> = {
@@ -150,6 +160,9 @@ export function LibraryView({
   onNavigateSettings,
   onNavigateSearch,
   customPlaylists,
+  onCreatePlaylist,
+  onDeletePlaylist,
+  onUpdatePlaylistTracks,
 }: LibraryViewProps) {
   const isMaterial = appStyle === 'material';
   const effectiveTab: LibraryTab = isMaterial && activeTab === 'hub' ? 'songs' : activeTab;
@@ -165,6 +178,11 @@ export function LibraryView({
   const [selectedGenre, setSelectedGenre] = useState<string | null>(null);
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string>('hires-flac');
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [isCreatePlaylistOpen, setIsCreatePlaylistOpen] = useState(false);
+  const [newPlaylistName, setNewPlaylistName] = useState('');
+  const [newPlaylistSelectedTrackIds, setNewPlaylistSelectedTrackIds] = useState<string[]>([]);
+  const [playlistSearchQuery, setPlaylistSearchQuery] = useState('');
+  const [trackToAddToPlaylist, setTrackToAddToPlaylist] = useState<Track | null>(null);
 
   const filteredSongs = useMemo(
     () => searchTracks(tracks, isMaterial ? inlineQuery : '', codecFilter, sortBy),
@@ -245,6 +263,13 @@ export function LibraryView({
     }
     return [];
   }, [tracks, customPlaylists, selectedPlaylistId]);
+
+  const selectedPlaylistTitle = useMemo(() => {
+    const smart = SMART_PLAYLIST_DEFS.find((p) => p.id === selectedPlaylistId);
+    if (smart) return smart.title;
+    const custom = customPlaylists.find((p) => p.id === selectedPlaylistId);
+    return custom?.name ?? 'Playlist';
+  }, [selectedPlaylistId, customPlaylists]);
 
   const handleExportM3u = () => {
     const label =
@@ -345,12 +370,6 @@ export function LibraryView({
     const order: SortField[] = ['addedAt', 'title', 'artist', 'sampleRate'];
     const next = order[(order.indexOf(sortBy) + 1) % order.length];
     setSortBy(next);
-  };
-
-  const cycleCodecFilter = () => {
-    const order: CodecFilter[] = ['all', 'flac', 'hires', 'dsd'];
-    const next = order[(order.indexOf(codecFilter) + 1) % order.length];
-    setCodecFilter(next);
   };
 
   const playlistTotalCount = SMART_PLAYLIST_DEFS.length + customPlaylists.length;
@@ -869,14 +888,18 @@ export function LibraryView({
                   <span>{SORT_LABELS[sortBy]}</span>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={cycleCodecFilter}
-                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-slate-700 dark:text-zinc-200 hover:bg-slate-200/70 dark:hover:bg-white/[0.08]"
+                <select
+                  aria-label="Filter audio format"
+                  value={codecFilter}
+                  onChange={(e) => setCodecFilter(e.target.value as CodecFilter)}
+                  className="min-h-[44px] rounded-full border border-[var(--mat-border)] bg-white/90 dark:bg-zinc-900 px-3.5 text-xs font-medium text-slate-900 dark:text-zinc-100"
                 >
-                  <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{CODEC_FILTERS.find((c) => c.id === codecFilter)?.label ?? 'Filters'}</span>
-                </button>
+                  {CODEC_FILTERS.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      Format: {f.label}
+                    </option>
+                  ))}
+                </select>
 
                 <button
                   type="button"
@@ -985,33 +1008,24 @@ export function LibraryView({
         ) : (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap gap-1.5">
+              <select
+                aria-label="Filter audio format"
+                value={codecFilter}
+                onChange={(e) => setCodecFilter(e.target.value as CodecFilter)}
+                className="min-h-[44px] rounded-full border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-zinc-900 px-3.5 text-xs font-medium text-slate-900 dark:text-zinc-100"
+              >
                 {CODEC_FILTERS.map((f) => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    onClick={() => setCodecFilter(f.id)}
-                    style={
-                      codecFilter === f.id
-                        ? { backgroundColor: accentColor, color: accentInkColor }
-                        : undefined
-                    }
-                    className={`min-h-[34px] rounded-full px-3 text-xs font-medium transition-colors ${
-                      codecFilter === f.id
-                        ? ''
-                        : 'border border-slate-200 dark:border-white/[0.08] bg-white/70 dark:bg-white/[0.05] text-slate-600 dark:text-zinc-300'
-                    }`}
-                  >
-                    {f.label}
-                  </button>
+                  <option key={f.id} value={f.id}>
+                    Format: {f.label}
+                  </option>
                 ))}
-              </div>
+              </select>
 
               <select
                 aria-label="Sort songs"
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value as SortField)}
-                className="h-9 rounded-full border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-zinc-900 px-3 text-xs text-slate-900 dark:text-zinc-100"
+                className="min-h-[44px] rounded-full border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-zinc-900 px-3.5 text-xs text-slate-900 dark:text-zinc-100"
               >
                 <option value="title">Sort: Title</option>
                 <option value="artist">Sort: Artist</option>
@@ -1238,174 +1252,250 @@ export function LibraryView({
         </div>
       )}
 
-      {/* SUB-VIEW 4: ALBUMS GRID (2×2 on mobile in both Material & Verspor Glass) */}
-      {effectiveTab === 'albums' && (
-        <div className="space-y-6">
+      {/* SUB-VIEW 4: ALBUMS (Dedicated Drill-Down or 2×2 Grid) */}
+      {effectiveTab === 'albums' && selectedAlbum && (() => {
+        const activeAlbumObj = albums.find((a) => a.album === selectedAlbum);
+        if (!activeAlbumObj) return null;
+        const first = activeAlbumObj.tracks[0];
+        return (
+          <div className="space-y-4 animate-in fade-in duration-200">
+            <button
+              type="button"
+              onClick={() => setSelectedAlbum(null)}
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl px-3 text-sm font-semibold text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-white/[0.08] transition-colors"
+            >
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              <span>Back to Albums</span>
+            </button>
+
+            <div className="vesper-glass rounded-2xl p-4 sm:p-6 flex flex-col sm:flex-row items-center sm:items-start gap-4 sm:gap-6">
+              <div className="relative aspect-square w-36 sm:w-44 shrink-0 overflow-hidden rounded-xl shadow-xl">
+                <AlbumCover
+                  artUrl={activeAlbumObj.artUrl}
+                  title={activeAlbumObj.album}
+                  dominantColor={activeAlbumObj.dominantColor}
+                  size="lg"
+                  className="h-full w-full rounded-none"
+                />
+              </div>
+              <div className="flex-1 min-w-0 text-center sm:text-left space-y-2">
+                <div className="text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-zinc-500">
+                  Album Master
+                </div>
+                <h2 className="font-display text-xl sm:text-2xl md:text-3xl font-bold text-slate-900 dark:text-zinc-50 truncate">
+                  {activeAlbumObj.album}
+                </h2>
+                <div className="text-sm sm:text-base font-medium text-slate-700 dark:text-zinc-200">
+                  {activeAlbumObj.artist}
+                </div>
+                <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 text-xs text-slate-500 dark:text-zinc-400 font-mono">
+                  <span>{activeAlbumObj.year || 'Audiophile Master'}</span>
+                  <span>·</span>
+                  <span>{activeAlbumObj.tracks.length} tracks</span>
+                  <span>·</span>
+                  <span>{first.codec} {first.bitDepth}bit/{formatSampleRate(first.sampleRateHz)}</span>
+                </div>
+                <div className="flex flex-wrap items-center justify-center sm:justify-start gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => onPlayTrack(activeAlbumObj.tracks[0], activeAlbumObj.tracks)}
+                    style={
+                      isMaterial
+                        ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
+                        : { backgroundColor: accentColor, color: accentInkColor }
+                    }
+                    className="inline-flex min-h-[44px] items-center gap-2 rounded-full px-5 text-sm font-semibold shadow-md hover:opacity-90 active:scale-95 transition-transform"
+                  >
+                    <Play className="h-4 w-4 fill-current ml-0.5" aria-hidden="true" />
+                    <span>Play Album</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const shuffled = [...activeAlbumObj.tracks].sort(() => Math.random() - 0.5);
+                      onPlayTrack(shuffled[0], shuffled);
+                    }}
+                    className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-white/[0.05] px-4 text-sm font-medium text-slate-800 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.1] transition-colors"
+                  >
+                    <Shuffle className="h-4 w-4" aria-hidden="true" />
+                    <span>Shuffle</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <TrackListTable
+              tracks={activeAlbumObj.tracks}
+              activeTrackId={activeTrackId}
+              isPlaying={isPlaying}
+              accentColor={accentColor}
+              onPlayTrack={(t) => onPlayTrack(t, activeAlbumObj.tracks)}
+              onAddToQueueNext={onAddToQueueNext}
+              onEditTags={onEditTags}
+              onAddToPlaylist={(t) => setTrackToAddToPlaylist(t)}
+              emptyMessage="No tracks in this album."
+            />
+          </div>
+        );
+      })()}
+
+      {effectiveTab === 'albums' && !selectedAlbum && (
+        <div className="space-y-4">
           <div
             data-testid="albums-grid"
             data-album-grid-cols="2"
             className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 lg:grid-cols-4"
           >
-            {albums.map((alb) => {
-              const isOpen = selectedAlbum === alb.album;
-              return (
-                <div
-                  key={alb.album}
-                  style={isOpen ? { borderColor: accentColor, boxShadow: `0 0 0 1px ${accentColor}` } : undefined}
-                  className="vesper-glass group relative flex flex-col rounded-2xl p-2.5 sm:p-3 transition-transform hover:-translate-y-0.5"
-                >
-                  <div className="relative aspect-square w-full overflow-hidden rounded-xl">
-                    <button
-                      type="button"
-                      onClick={() => setSelectedAlbum(isOpen ? null : alb.album)}
-                      aria-label={`View album ${alb.album} by ${alb.artist}`}
-                      className="block h-full w-full text-left focus-visible:outline-2"
-                    >
-                      <AlbumCover
-                        artUrl={alb.artUrl}
-                        title={alb.album}
-                        dominantColor={alb.dominantColor}
-                        size="md"
-                        className="h-full w-full rounded-none"
-                      />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onPlayTrack(alb.tracks[0], alb.tracks);
-                      }}
-                      style={
-                        isMaterial
-                          ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
-                          : { backgroundColor: accentColor, color: accentInkColor }
-                      }
-                      aria-label={`Play album ${alb.album}`}
-                      className="absolute bottom-2 right-2 flex h-9 w-9 items-center justify-center rounded-full shadow-md transition-transform hover:scale-105 active:scale-95"
-                    >
-                      <Play className="h-4 w-4 fill-current ml-0.5" aria-hidden="true" />
-                    </button>
-                  </div>
+            {albums.map((alb) => (
+              <div
+                key={alb.album}
+                className="vesper-glass group relative flex flex-col rounded-2xl p-2.5 sm:p-3 transition-transform hover:-translate-y-0.5"
+              >
+                <div className="relative aspect-square w-full overflow-hidden rounded-xl">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedAlbum(alb.album)}
+                    aria-label={`View album ${alb.album} by ${alb.artist}`}
+                    className="block h-full w-full text-left focus-visible:outline-2"
+                  >
+                    <AlbumCover
+                      artUrl={alb.artUrl}
+                      title={alb.album}
+                      dominantColor={alb.dominantColor}
+                      size="md"
+                      className="h-full w-full rounded-none"
+                    />
+                  </button>
 
                   <button
                     type="button"
-                    onClick={() => setSelectedAlbum(isOpen ? null : alb.album)}
-                    className="mt-2.5 w-full text-left min-w-0 px-0.5"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onPlayTrack(alb.tracks[0], alb.tracks);
+                    }}
+                    style={
+                      isMaterial
+                        ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
+                        : { backgroundColor: accentColor, color: accentInkColor }
+                    }
+                    aria-label={`Play album ${alb.album}`}
+                    className="absolute bottom-2 right-2 flex h-9 w-9 items-center justify-center rounded-full shadow-md transition-transform hover:scale-105 active:scale-95"
                   >
-                    <div className="truncate font-display text-xs sm:text-sm font-semibold leading-tight text-slate-900 dark:text-zinc-100">
-                      {alb.album}
-                    </div>
-                    <div className="mt-0.5 truncate text-[11px] sm:text-xs text-slate-500 dark:text-zinc-400">
-                      {alb.artist}
-                    </div>
+                    <Play className="h-4 w-4 fill-current ml-0.5" aria-hidden="true" />
                   </button>
                 </div>
-              );
-            })}
-          </div>
 
-          {selectedAlbum && (() => {
-            const activeAlbumObj = albums.find((a) => a.album === selectedAlbum);
-            if (!activeAlbumObj) return null;
-            const first = activeAlbumObj.tracks[0];
-            return (
-              <div className="space-y-3">
-                <div className="vesper-glass flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3">
-                  <div className="min-w-0">
-                    <h2 className="truncate font-display text-base sm:text-lg font-semibold text-slate-900 dark:text-zinc-100">
-                      {activeAlbumObj.album}
-                    </h2>
-                    <div className="truncate font-mono text-[11px] text-slate-500 dark:text-zinc-400">
-                      {activeAlbumObj.artist} · {activeAlbumObj.year} · {activeAlbumObj.tracks.length} tracks ·{' '}
-                      {first.codec} {first.bitDepth}bit/{formatSampleRate(first.sampleRateHz)}
-                    </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedAlbum(alb.album)}
+                  className="mt-2.5 w-full text-left min-w-0 px-0.5"
+                >
+                  <div className="truncate font-display text-xs sm:text-sm font-semibold leading-tight text-slate-900 dark:text-zinc-100">
+                    {alb.album}
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => onPlayTrack(activeAlbumObj.tracks[0], activeAlbumObj.tracks)}
-                      style={
-                        isMaterial
-                          ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
-                          : { backgroundColor: accentColor, color: accentInkColor }
-                      }
-                      className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold hover:opacity-90"
-                    >
-                      <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-                      <span>Play Album</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedAlbum(null)}
-                      className="rounded-full px-2.5 py-1.5 text-xs text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200"
-                    >
-                      Close
-                    </button>
+                  <div className="mt-0.5 truncate text-[11px] sm:text-xs text-slate-500 dark:text-zinc-400">
+                    {alb.artist}
                   </div>
-                </div>
-                <TrackListTable
-                  tracks={activeAlbumObj.tracks}
-                  activeTrackId={activeTrackId}
-                  isPlaying={isPlaying}
-                  accentColor={accentColor}
-                  onPlayTrack={(t) => onPlayTrack(t, activeAlbumObj.tracks)}
-                  onAddToQueueNext={onAddToQueueNext}
-                  onEditTags={onEditTags}
-                  emptyMessage=""
-                />
+                </button>
               </div>
-            );
-          })()}
+            ))}
+          </div>
         </div>
       )}
 
-      {/* SUB-VIEW 5: ARTISTS */}
-      {effectiveTab === 'artists' && (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          <div className="vesper-glass min-w-0 lg:col-span-4 rounded-2xl p-3 divide-y divide-slate-200/70 dark:divide-white/[0.06]">
-            {artists.map((ar) => {
-              const active = (selectedArtist ?? artists[0]?.artist) === ar.artist;
-              return (
-                <button
-                  key={ar.artist}
-                  type="button"
-                  onClick={() => setSelectedArtist(ar.artist)}
-                  className={`flex w-full min-h-[52px] items-center justify-between px-3 py-2.5 text-left rounded-xl transition-colors ${
-                    active
-                      ? 'bg-slate-100 dark:bg-white/[0.08] text-slate-900 dark:text-zinc-50'
-                      : 'text-slate-600 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-white/[0.04]'
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <div className="truncate text-sm font-medium">{ar.artist}</div>
-                    <div className="text-xs text-slate-400 dark:text-zinc-500">
-                      {ar.albums.size} {ar.albums.size === 1 ? 'album' : 'albums'} · {ar.tracks.length} tracks
-                    </div>
-                  </div>
-                  <ChevronRight className="h-4 w-4 text-slate-400 dark:text-zinc-500 shrink-0" aria-hidden="true" />
-                </button>
-              );
-            })}
-          </div>
+      {/* SUB-VIEW 5: ARTISTS (Dedicated Drill-Down or Catalog List) */}
+      {effectiveTab === 'artists' && selectedArtist && (() => {
+        const activeArtistObj = artists.find((a) => a.artist === selectedArtist);
+        if (!activeArtistObj) return null;
+        return (
+          <div className="space-y-4 animate-in fade-in duration-200">
+            <button
+              type="button"
+              onClick={() => setSelectedArtist(null)}
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl px-3 text-sm font-semibold text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-white/[0.08] transition-colors"
+            >
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              <span>Back to Artists</span>
+            </button>
 
-          <div className="min-w-0 lg:col-span-8">
+            <div className="vesper-glass rounded-2xl p-4 sm:p-6 flex flex-col sm:flex-row items-center sm:items-start gap-4 sm:gap-6">
+              <div className="flex h-28 w-28 sm:h-36 sm:w-36 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500/20 via-purple-500/20 to-pink-500/20 shadow-xl overflow-hidden border border-white/10">
+                <Mic2 className="h-12 w-12 text-slate-500 dark:text-zinc-300" aria-hidden="true" />
+              </div>
+              <div className="flex-1 min-w-0 text-center sm:text-left space-y-2">
+                <div className="text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-zinc-500">
+                  Artist Catalog
+                </div>
+                <h2 className="font-display text-xl sm:text-2xl md:text-3xl font-bold text-slate-900 dark:text-zinc-50 truncate">
+                  {activeArtistObj.artist}
+                </h2>
+                <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 text-xs text-slate-500 dark:text-zinc-400 font-mono">
+                  <span>{activeArtistObj.albums.size} {activeArtistObj.albums.size === 1 ? 'album' : 'albums'}</span>
+                  <span>·</span>
+                  <span>{activeArtistObj.tracks.length} lossless tracks</span>
+                </div>
+                <div className="flex flex-wrap items-center justify-center sm:justify-start gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => onPlayTrack(activeArtistObj.tracks[0], activeArtistObj.tracks)}
+                    style={
+                      isMaterial
+                        ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
+                        : { backgroundColor: accentColor, color: accentInkColor }
+                    }
+                    className="inline-flex min-h-[44px] items-center gap-2 rounded-full px-5 text-sm font-semibold shadow-md hover:opacity-90 active:scale-95 transition-transform"
+                  >
+                    <Play className="h-4 w-4 fill-current ml-0.5" aria-hidden="true" />
+                    <span>Play Artist</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const shuffled = [...activeArtistObj.tracks].sort(() => Math.random() - 0.5);
+                      onPlayTrack(shuffled[0], shuffled);
+                    }}
+                    className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-white/[0.05] px-4 text-sm font-medium text-slate-800 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.1] transition-colors"
+                  >
+                    <Shuffle className="h-4 w-4" aria-hidden="true" />
+                    <span>Shuffle</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
             <TrackListTable
-              tracks={artists.find((a) => a.artist === (selectedArtist ?? artists[0]?.artist))?.tracks ?? []}
+              tracks={activeArtistObj.tracks}
               activeTrackId={activeTrackId}
               isPlaying={isPlaying}
               accentColor={accentColor}
-              onPlayTrack={(t) =>
-                onPlayTrack(
-                  t,
-                  artists.find((a) => a.artist === (selectedArtist ?? artists[0]?.artist))?.tracks ?? []
-                )
-              }
+              onPlayTrack={(t) => onPlayTrack(t, activeArtistObj.tracks)}
               onAddToQueueNext={onAddToQueueNext}
               onEditTags={onEditTags}
-              emptyMessage="Select an artist to view their lossless catalog."
+              onAddToPlaylist={(t) => setTrackToAddToPlaylist(t)}
+              emptyMessage="No tracks found for this artist."
             />
           </div>
+        );
+      })()}
+
+      {effectiveTab === 'artists' && !selectedArtist && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+          {artists.map((ar) => (
+            <button
+              key={ar.artist}
+              type="button"
+              onClick={() => setSelectedArtist(ar.artist)}
+              className="vesper-glass flex min-h-[58px] items-center justify-between p-3.5 text-left rounded-2xl hover:scale-[1.01] transition-all"
+            >
+              <div className="min-w-0 pr-2">
+                <div className="truncate text-sm font-semibold text-slate-900 dark:text-zinc-100">{ar.artist}</div>
+                <div className="text-xs text-slate-500 dark:text-zinc-400">
+                  {ar.albums.size} {ar.albums.size === 1 ? 'album' : 'albums'} · {ar.tracks.length} tracks
+                </div>
+              </div>
+              <ChevronRight className="h-4 w-4 text-slate-400 shrink-0" aria-hidden="true" />
+            </button>
+          ))}
         </div>
       )}
 
@@ -1413,48 +1503,88 @@ export function LibraryView({
       {effectiveTab === 'playlists' && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           <div className="min-w-0 lg:col-span-4 space-y-4">
-            <div className="vesper-glass rounded-2xl p-4 space-y-2">
-              <div className="px-2 pb-1 text-xs font-medium text-slate-500 dark:text-zinc-400">
-                Smart & Saved Playlists
+            <div className="vesper-glass rounded-2xl p-4 space-y-3">
+              <div className="flex items-center justify-between pb-1 border-b border-slate-200/60 dark:border-white/[0.06]">
+                <div className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
+                  Playlists
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNewPlaylistName('');
+                    setNewPlaylistSelectedTrackIds([]);
+                    setPlaylistSearchQuery('');
+                    setIsCreatePlaylistOpen(true);
+                  }}
+                  style={{ backgroundColor: accentColor, color: accentInkColor }}
+                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-3 text-xs font-semibold shadow hover:opacity-90 active:scale-95 transition-transform"
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>New Playlist</span>
+                </button>
               </div>
-              {SMART_PLAYLIST_DEFS.map((sp) => (
-                <button
-                  key={sp.id}
-                  type="button"
-                  onClick={() => setSelectedPlaylistId(sp.id)}
-                  className={`flex w-full min-h-[50px] items-center justify-between rounded-xl px-3 py-2 text-left transition-colors ${
-                    selectedPlaylistId === sp.id
-                      ? 'bg-slate-100 dark:bg-white/[0.09] text-slate-900 dark:text-zinc-50'
-                      : 'text-slate-600 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-white/[0.04]'
-                  }`}
-                >
-                  <div>
-                    <div className="flex items-center gap-2 text-sm font-medium">
-                      <Sparkles className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
-                      <span>{sp.title}</span>
-                    </div>
-                    <div className="text-xs text-slate-400 dark:text-zinc-500">{sp.subtitle}</div>
-                  </div>
-                </button>
-              ))}
 
-              {customPlaylists.map((cp) => (
-                <button
-                  key={cp.id}
-                  type="button"
-                  onClick={() => setSelectedPlaylistId(cp.id)}
-                  className={`flex w-full min-h-[48px] items-center justify-between rounded-xl px-3 py-2 text-left transition-colors ${
-                    selectedPlaylistId === cp.id
-                      ? 'bg-slate-100 dark:bg-white/[0.09] text-slate-900 dark:text-zinc-50'
-                      : 'text-slate-600 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-white/[0.04]'
-                  }`}
-                >
-                  <div className="text-sm font-medium">{cp.name}</div>
-                  <span className="font-mono text-xs tabular-nums text-slate-400 dark:text-zinc-400">
-                    {cp.trackIds.length}
-                  </span>
-                </button>
-              ))}
+              <div className="space-y-1">
+                {SMART_PLAYLIST_DEFS.map((sp) => (
+                  <button
+                    key={sp.id}
+                    type="button"
+                    onClick={() => setSelectedPlaylistId(sp.id)}
+                    className={`flex w-full min-h-[50px] items-center justify-between rounded-xl px-3 py-2 text-left transition-colors ${
+                      selectedPlaylistId === sp.id
+                        ? 'bg-slate-100 dark:bg-white/[0.09] text-slate-900 dark:text-zinc-50'
+                        : 'text-slate-600 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-white/[0.04]'
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-center gap-2 text-sm font-medium">
+                        <Sparkles className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
+                        <span>{sp.title}</span>
+                      </div>
+                      <div className="text-xs text-slate-400 dark:text-zinc-500">{sp.subtitle}</div>
+                    </div>
+                  </button>
+                ))}
+
+                {customPlaylists.map((cp) => (
+                  <div
+                    key={cp.id}
+                    className={`flex w-full min-h-[48px] items-center justify-between rounded-xl px-3 py-1.5 transition-colors ${
+                      selectedPlaylistId === cp.id
+                        ? 'bg-slate-100 dark:bg-white/[0.09] text-slate-900 dark:text-zinc-50'
+                        : 'text-slate-600 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-white/[0.04]'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setSelectedPlaylistId(cp.id)}
+                      className="flex-1 min-w-0 text-left py-1"
+                    >
+                      <div className="text-sm font-medium truncate">{cp.name}</div>
+                      <div className="text-xs text-slate-400 dark:text-zinc-500 font-mono">
+                        {cp.trackIds.length} {cp.trackIds.length === 1 ? 'track' : 'tracks'}
+                      </div>
+                    </button>
+                    {onDeletePlaylist && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onDeletePlaylist(cp.id);
+                          if (selectedPlaylistId === cp.id) {
+                            setSelectedPlaylistId('hires-flac');
+                          }
+                        }}
+                        aria-label={`Delete ${cp.name}`}
+                        title="Delete playlist"
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-500/10 transition-colors"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
             </div>
 
             <div className="vesper-glass rounded-2xl p-4 space-y-3">
@@ -1503,7 +1633,48 @@ export function LibraryView({
             )}
           </div>
 
-          <div className="min-w-0 lg:col-span-8">
+          <div className="min-w-0 lg:col-span-8 space-y-3">
+            <div className="vesper-glass rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h2 className="text-base sm:text-lg font-bold truncate text-slate-900 dark:text-zinc-100">
+                  {selectedPlaylistTitle}
+                </h2>
+                <div className="text-xs text-slate-500 dark:text-zinc-400 font-mono">
+                  {activePlaylistTracks.length} tracks
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                {activePlaylistTracks.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onPlayTrack(activePlaylistTracks[0], activePlaylistTracks)}
+                      style={
+                        isMaterial
+                          ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
+                          : { backgroundColor: accentColor, color: accentInkColor }
+                      }
+                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-4 text-xs font-semibold shadow hover:opacity-90 active:scale-95 transition-transform"
+                    >
+                      <Play className="h-3.5 w-3.5 fill-current ml-0.5" aria-hidden="true" />
+                      <span>Play All</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const shuffled = [...activePlaylistTracks].sort(() => Math.random() - 0.5);
+                        onPlayTrack(shuffled[0], shuffled);
+                      }}
+                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-white/[0.05] px-3.5 text-xs font-medium text-slate-800 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.1] transition-colors"
+                    >
+                      <Shuffle className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Shuffle</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+
             <TrackListTable
               tracks={activePlaylistTracks}
               activeTrackId={activeTrackId}
@@ -1512,8 +1683,227 @@ export function LibraryView({
               onPlayTrack={(t) => onPlayTrack(t, activePlaylistTracks)}
               onAddToQueueNext={onAddToQueueNext}
               onEditTags={onEditTags}
+              onAddToPlaylist={(t) => setTrackToAddToPlaylist(t)}
               emptyMessage="No tracks in this playlist yet."
             />
+          </div>
+        </div>
+      )}
+
+      {/* CREATE PLAYLIST MODAL */}
+      {isCreatePlaylistOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
+          <div className="vesper-glass w-full max-w-md max-h-[85vh] flex flex-col rounded-3xl p-5 shadow-2xl border border-white/20 dark:border-white/10 bg-white/95 dark:bg-[#121420]/95">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200/80 dark:border-white/[0.08]">
+              <div className="flex items-center gap-2">
+                <ListPlus className="h-5 w-5" style={{ color: accentColor }} aria-hidden="true" />
+                <h3 className="font-display text-lg font-bold text-slate-900 dark:text-zinc-100">
+                  Create Playlist
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsCreatePlaylistOpen(false)}
+                className="p-1 rounded-full text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200"
+              >
+                <X className="h-5 w-5" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="py-4 space-y-3 overflow-y-auto">
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-zinc-400 mb-1">
+                  Playlist Name
+                </label>
+                <input
+                  type="text"
+                  value={newPlaylistName}
+                  onChange={(e) => setNewPlaylistName(e.target.value)}
+                  placeholder="e.g. Audiophile Favorites, Night Drive..."
+                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-white/[0.12] bg-slate-50 dark:bg-white/[0.06] text-sm text-slate-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between text-xs font-medium text-slate-600 dark:text-zinc-400 mb-1">
+                  <span>Select Tracks ({newPlaylistSelectedTrackIds.length} selected)</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (newPlaylistSelectedTrackIds.length === tracks.length) {
+                        setNewPlaylistSelectedTrackIds([]);
+                      } else {
+                        setNewPlaylistSelectedTrackIds(tracks.map((t) => t.id));
+                      }
+                    }}
+                    className="text-xs hover:underline"
+                    style={{ color: accentColor }}
+                  >
+                    {newPlaylistSelectedTrackIds.length === tracks.length ? 'Deselect All' : 'Select All'}
+                  </button>
+                </div>
+                <div className="relative mb-2">
+                  <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                  <input
+                    type="text"
+                    value={playlistSearchQuery}
+                    onChange={(e) => setPlaylistSearchQuery(e.target.value)}
+                    placeholder="Search tracks to add..."
+                    className="w-full min-h-[36px] pl-9 pr-3 rounded-lg border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-white/[0.04] text-xs text-slate-900 dark:text-zinc-100 focus:outline-none"
+                  />
+                </div>
+                <div className="max-h-56 overflow-y-auto space-y-1 pr-1 divide-y divide-slate-100 dark:divide-white/[0.04]">
+                  {tracks
+                    .filter((t) =>
+                      playlistSearchQuery
+                        ? t.title.toLowerCase().includes(playlistSearchQuery.toLowerCase()) ||
+                          t.artist.toLowerCase().includes(playlistSearchQuery.toLowerCase())
+                        : true
+                    )
+                    .slice(0, 100)
+                    .map((t) => {
+                      const isSelected = newPlaylistSelectedTrackIds.includes(t.id);
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => {
+                            setNewPlaylistSelectedTrackIds((prev) =>
+                              isSelected ? prev.filter((id) => id !== t.id) : [...prev, t.id]
+                            );
+                          }}
+                          className={`w-full flex items-center justify-between p-2 rounded-lg text-left transition-colors ${
+                            isSelected
+                              ? 'bg-slate-100 dark:bg-white/[0.08]'
+                              : 'hover:bg-slate-50 dark:hover:bg-white/[0.03]'
+                          }`}
+                        >
+                          <div className="min-w-0 pr-2">
+                            <div className="text-xs font-medium text-slate-900 dark:text-zinc-100 truncate">
+                              {t.title}
+                            </div>
+                            <div className="text-[11px] text-slate-500 dark:text-zinc-400 truncate">
+                              {t.artist} · {t.codec}
+                            </div>
+                          </div>
+                          <div
+                            className={`h-5 w-5 shrink-0 rounded flex items-center justify-center border transition-colors ${
+                              isSelected
+                                ? 'border-transparent text-white'
+                                : 'border-slate-300 dark:border-white/20'
+                            }`}
+                            style={isSelected ? { backgroundColor: accentColor } : undefined}
+                          >
+                            {isSelected && <Check className="h-3.5 w-3.5 stroke-[3]" aria-hidden="true" />}
+                          </div>
+                        </button>
+                      );
+                    })}
+                </div>
+              </div>
+            </div>
+
+            <div className="pt-3 border-t border-slate-200/80 dark:border-white/[0.08] flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setIsCreatePlaylistOpen(false)}
+                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-zinc-400 hover:bg-slate-100 dark:hover:bg-white/[0.05]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!newPlaylistName.trim()}
+                onClick={() => {
+                  if (!newPlaylistName.trim()) return;
+                  if (onCreatePlaylist) {
+                    onCreatePlaylist(newPlaylistName.trim(), newPlaylistSelectedTrackIds);
+                  }
+                  setIsCreatePlaylistOpen(false);
+                  setNewPlaylistName('');
+                  setNewPlaylistSelectedTrackIds([]);
+                }}
+                style={newPlaylistName.trim() ? { backgroundColor: accentColor, color: accentInkColor } : undefined}
+                className="px-5 py-2 rounded-xl text-xs font-semibold shadow disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                Create Playlist
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ADD TRACK TO PLAYLIST MODAL */}
+      {trackToAddToPlaylist && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
+          <div className="vesper-glass w-full max-w-sm rounded-3xl p-5 shadow-2xl border border-white/20 dark:border-white/10 bg-white/95 dark:bg-[#121420]/95">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200/80 dark:border-white/[0.08]">
+              <div>
+                <h3 className="font-display text-base font-bold text-slate-900 dark:text-zinc-100">
+                  Add to Playlist
+                </h3>
+                <div className="text-xs text-slate-500 dark:text-zinc-400 truncate max-w-[240px]">
+                  {trackToAddToPlaylist.title}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTrackToAddToPlaylist(null)}
+                className="p-1 rounded-full text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200"
+              >
+                <X className="h-5 w-5" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="py-3 max-h-60 overflow-y-auto space-y-1">
+              {customPlaylists.length === 0 ? (
+                <div className="py-6 text-center text-xs text-slate-500 dark:text-zinc-400">
+                  No custom playlists yet. Create one first!
+                </div>
+              ) : (
+                customPlaylists.map((cp) => {
+                  const alreadyIn = cp.trackIds.includes(trackToAddToPlaylist.id);
+                  return (
+                    <button
+                      key={cp.id}
+                      type="button"
+                      onClick={() => {
+                        if (onUpdatePlaylistTracks) {
+                          const updated = alreadyIn
+                            ? cp.trackIds.filter((id) => id !== trackToAddToPlaylist.id)
+                            : [...cp.trackIds, trackToAddToPlaylist.id];
+                          onUpdatePlaylistTracks(cp.id, updated);
+                        }
+                        setTrackToAddToPlaylist(null);
+                      }}
+                      className="w-full flex items-center justify-between p-2.5 rounded-xl text-left hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors"
+                    >
+                      <div>
+                        <div className="text-sm font-medium text-slate-900 dark:text-zinc-100 truncate">
+                          {cp.name}
+                        </div>
+                        <div className="text-xs text-slate-400 dark:text-zinc-500 font-mono">
+                          {cp.trackIds.length} tracks
+                        </div>
+                      </div>
+                      <span className="text-xs font-semibold" style={{ color: accentColor }}>
+                        {alreadyIn ? 'Remove' : '+ Add'}
+                      </span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="pt-2 border-t border-slate-200/80 dark:border-white/[0.08] flex justify-end">
+              <button
+                type="button"
+                onClick={() => setTrackToAddToPlaylist(null)}
+                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-zinc-400 hover:bg-slate-100 dark:hover:bg-white/[0.05]"
+              >
+                Close
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -1529,6 +1919,7 @@ interface TrackListTableProps {
   onPlayTrack: (track: Track) => void;
   onAddToQueueNext: (track: Track) => void;
   onEditTags: (track: Track) => void;
+  onAddToPlaylist?: (track: Track) => void;
   emptyMessage: string;
 }
 
@@ -1540,6 +1931,7 @@ function TrackListTable({
   onPlayTrack,
   onAddToQueueNext,
   onEditTags,
+  onAddToPlaylist,
   emptyMessage,
 }: TrackListTableProps) {
   if (tracks.length === 0) {
@@ -1609,6 +2001,17 @@ function TrackListTable({
                 {formatDuration(track.durationSec)}
               </div>
               <div className="flex items-center gap-1 shrink-0">
+                {onAddToPlaylist && (
+                  <button
+                    type="button"
+                    onClick={() => onAddToPlaylist(track)}
+                    aria-label={`Add ${track.title} to playlist`}
+                    title="Add to Playlist"
+                    className="flex h-10 w-10 items-center justify-center rounded-lg text-slate-500 dark:text-zinc-400 hover:bg-slate-100 dark:hover:bg-white/[0.08] hover:text-slate-900 dark:hover:text-zinc-100 transition-colors"
+                  >
+                    <Plus className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => onAddToQueueNext(track)}

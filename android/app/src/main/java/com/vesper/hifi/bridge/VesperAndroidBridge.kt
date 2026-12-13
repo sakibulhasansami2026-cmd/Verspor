@@ -46,7 +46,9 @@ class VesperAndroidBridge(
   private val onSetHardwareVolume: (step100: Int, vendorId: Int, productId: Int, exclusive: Boolean) -> Int,
   private val onGetHardwareVolume: () -> Int,
   private val onGetUsbHardwareStatus: () -> String,
-  private val onSetVolumeInterceptEnabled: (enabled: Boolean) -> Unit
+  private val onSetVolumeInterceptEnabled: (enabled: Boolean) -> Unit,
+  private val onOpenSystemAudioEffects: () -> Boolean,
+  private val onGetSystemAudioEffectsInfo: () -> String
 ) {
   @JavascriptInterface
   fun hasAudioPermission(): Boolean {
@@ -316,6 +318,16 @@ class VesperAndroidBridge(
   @JavascriptInterface
   fun downloadAndInstallApk(apkUrl: String, versionName: String): Boolean {
     return onDownloadAndInstallApk(apkUrl, versionName)
+  }
+
+  @JavascriptInterface
+  fun openSystemAudioEffects(): Boolean {
+    return onOpenSystemAudioEffects()
+  }
+
+  @JavascriptInterface
+  fun getSystemAudioEffectsInfo(): String {
+    return onGetSystemAudioEffectsInfo()
   }
 
   private fun isUsbAudioDevice(udev: UsbDevice): Boolean {

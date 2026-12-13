@@ -154,6 +154,9 @@ export const DEFAULT_EXCLUDED_FOLDERS = [
 export const DEFAULT_EQ_PRESETS: EqPreset[] = [
   { id: 'flat', name: 'Studio Flat', gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
   { id: 'harman', name: 'Harman Target (IE)', gains: [3.5, 2.5, 0.5, -1.0, -0.5, 0.5, 2.0, 3.0, 2.0, 0.5] },
+  { id: 'deepfield-panoramic', name: 'DeepField: Panoramic 360°', gains: [2.0, 1.5, 0.5, 0, 0.5, 1.5, 2.5, 3.0, 3.5, 3.0] },
+  { id: 'deepfield-mega-bass', name: 'DeepField: Mega Bass', gains: [6.0, 5.0, 3.0, 1.0, 0, 0, 0.5, 1.0, 1.0, 0.5] },
+  { id: 'deepfield-clear-voice', name: 'DeepField: Clear Voice', gains: [-2.0, -1.5, -0.5, 1.5, 3.0, 3.5, 3.0, 1.5, 1.0, 0.5] },
   { id: 'vocal-air', name: 'Vocal & Air', gains: [-1.5, -1.0, 0, 1.0, 2.0, 2.5, 3.0, 2.0, 2.5, 3.0] },
   { id: 'sub-bass', name: 'Sub-Bass Shelf', gains: [5.5, 4.5, 2.5, 0.5, 0, 0, 0.5, 1.0, 1.0, 0.5] },
   { id: 'warm-tube', name: 'Warm Analog', gains: [2.0, 2.5, 1.5, 1.0, 0.5, -0.5, -1.0, -1.5, -1.0, 0] },

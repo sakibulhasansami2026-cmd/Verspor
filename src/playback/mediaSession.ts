@@ -68,6 +68,8 @@ function getFallbackArtworkUrl(title: string, colorHex: string): string {
   return url;
 }
 
+export const V_PLAY_MEDIA_ARTWORK_PATH = '/assets/aistudio/Glossy_V_Play_Ribbon_Logo_9d99496d.png';
+
 export function resolveAbsoluteArtworkUrl(track: Track): string {
   if (track.artUrl) {
     if (track.artUrl.startsWith('blob:') || track.artUrl.startsWith('data:') || track.artUrl.startsWith('http')) {
@@ -79,6 +81,13 @@ export function resolveAbsoluteArtworkUrl(track: Track): string {
       } catch {
         // Fallback below
       }
+    }
+  }
+  if (typeof window !== 'undefined') {
+    try {
+      return new URL(V_PLAY_MEDIA_ARTWORK_PATH, window.location.origin).href;
+    } catch {
+      // Fall through to canvas/SVG fallback
     }
   }
   return getFallbackArtworkUrl(track.album || track.title, track.dominantColor || '#f59e0b');

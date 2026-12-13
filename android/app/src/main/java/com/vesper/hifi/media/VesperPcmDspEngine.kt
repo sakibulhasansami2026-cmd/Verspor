@@ -48,9 +48,11 @@ class VesperPcmDspEngine(
     val pureMode: Boolean = true,
     val speed: Float = 1.0f,
     val preampDb: Double = 0.0,
+    val autoPreamp: Boolean = true,
     val replayGainDb: Double = 0.0,
     val eqEnabled: Boolean = true,
     val eqMode: String = "graphic",
+    val equalizerEngine: String = "studio",
     val bandGains: DoubleArray = DoubleArray(10) { 0.0 },
     val parametricSpecs: List<BiquadSpec> = emptyList(),
     val msebSpecs: List<BiquadSpec> = emptyList(),
@@ -62,7 +64,9 @@ class VesperPcmDspEngine(
     val balance: Double = 0.0,
     val loudnessEnabled: Boolean = false,
     val limiterEnabled: Boolean = true,
-    val digitalGainLinear: Double = 1.0
+    val digitalGainLinear: Double = 1.0,
+    val skipSilence: Boolean = false,
+    val gaplessPlayback: Boolean = true
   )
 
   private class BiquadFilter {
@@ -174,6 +178,20 @@ class VesperPcmDspEngine(
       z1R = 0.0
       z2R = 0.0
     }
+
+    fun magnitudeSquaredAt(omega: Double): Double {
+      val cosW = cos(omega)
+      val sinW = sin(omega)
+      val cos2W = cos(2.0 * omega)
+      val sin2W = sin(2.0 * omega)
+      val numRe = b0 + b1 * cosW + b2 * cos2W
+      val numIm = -b1 * sinW - b2 * sin2W
+      val denRe = 1.0 + a1 * cosW + a2 * cos2W
+      val denIm = -a1 * sinW - a2 * sin2W
+      val denMag = denRe * denRe + denIm * denIm
+      if (denMag < 1e-18) return 1.0
+      return (numRe * numRe + numIm * numIm) / denMag
+    }
   }
 
   data class StreamTelemetry(
@@ -202,6 +220,9 @@ class VesperPcmDspEngine(
   @Volatile private var decodedChannels: Int = 0
   @Volatile private var liveRmsL: Double = 0.0
   @Volatile private var liveRmsR: Double = 0.0
+  @Volatile private var hasAudibleStart = false
+  @Volatile private var leadOutSilentFrames = 0L
+  @Volatile private var leadOutSilenceReached = false
 
   private var workerThread: Thread? = null
   private var audioTrack: AudioTrack? = null
@@ -212,6 +233,8 @@ class VesperPcmDspEngine(
   private var activeFilters: Array<BiquadFilter> = emptyArray()
   private var builtForVersion = -1L
   private var builtForRate = 0
+  @Volatile private var computedAutoHeadroomDb = 0.0
+  @Volatile var onAudioTrackSessionChanged: ((audioSessionId: Int) -> Unit)? = null
 
   // Crossfeed delay ring buffer & 1-pole low-pass state
   private var delayBufL = DoubleArray(64)
@@ -230,7 +253,24 @@ class VesperPcmDspEngine(
   }
   fun getStereoRms(): Pair<Double, Double> = if (isPlaying()) Pair(liveRmsL, liveRmsR) else Pair(0.0, 0.0)
 
+  fun getAudioSessionId(): Int = audioTrack?.audioSessionId ?: AudioManager.AUDIO_SESSION_ID_GENERATE
+
   fun setPreferredDevice(device: AudioDeviceInfo?) {
+    preferredDevice = device
+    controlLock.lock()
+    try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        try {
+          audioTrack?.setPreferredDevice(device)
+        } catch (_: Exception) {
+        }
+      }
+    } finally {
+      controlLock.unlock()
+    }
+  }
+
+  fun forceDeviceRebind(device: AudioDeviceInfo?) {
     preferredDevice = device
     controlLock.lock()
     try {
@@ -289,6 +329,9 @@ class VesperPcmDspEngine(
     prepared = false
     liveRmsL = 0.0
     liveRmsR = 0.0
+    hasAudibleStart = startAtMs > 2000L
+    leadOutSilentFrames = 0L
+    leadOutSilenceReached = false
 
     val t = Thread({
       try {
@@ -518,6 +561,9 @@ class VesperPcmDspEngine(
           outputDone = false
           baseTrackUs = seekTargetMs * 1000L
           framesWrittenSinceAnchor = 0L
+          hasAudibleStart = seekTargetMs > 2000L
+          leadOutSilentFrames = 0L
+          leadOutSilenceReached = false
           resetFilterHistory()
         }
 
@@ -580,7 +626,7 @@ class VesperPcmDspEngine(
               }
             }
             codec.releaseOutputBuffer(outIdx, false)
-            if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+            if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0 || leadOutSilenceReached) {
               outputDone = true
             }
           }
@@ -701,6 +747,7 @@ class VesperPcmDspEngine(
     } finally {
       controlLock.unlock()
     }
+    onAudioTrackSessionChanged?.invoke(at.audioSessionId)
     return usingFloat
   }
 
@@ -728,7 +775,15 @@ class VesperPcmDspEngine(
     val outFloats = if (trackUseFloat) FloatArray(frameCount * 2) else null
     val outShorts = if (!trackUseFloat) ShortArray(frameCount * 2) else null
 
-    val preampLin = 10.0.pow((cfg.preampDb + cfg.replayGainDb) / 20.0)
+    val useSystemEq = cfg.equalizerEngine == "system"
+    val effectivePreampDb = when {
+      cfg.pureMode -> 0.0
+      useSystemEq -> 0.0
+      cfg.autoPreamp -> min(cfg.preampDb, computedAutoHeadroomDb)
+      else -> cfg.preampDb
+    }
+    val effectiveRgDb = if (cfg.pureMode || useSystemEq) 0.0 else cfg.replayGainDb
+    val preampLin = 10.0.pow((effectivePreampDb + effectiveRgDb) / 20.0)
     val cfAlpha = (2.0 * PI * 1800.0) / (2.0 * PI * 1800.0 + sampleRate)
     val delaySamples = max(4, min(delayBufL.size - 1, (0.0003 * sampleRate).roundToInt()))
     val cfMix = (cfg.crossfeedPct / 100.0) * 0.35
@@ -749,14 +804,16 @@ class VesperPcmDspEngine(
       }
 
       if (!cfg.pureMode) {
-        l *= preampLin
-        r *= preampLin
+        if (!useSystemEq) {
+          l *= preampLin
+          r *= preampLin
 
-        val chain = activeFilters
-        for (idx in chain.indices) {
-          val bq = chain[idx]
-          l = bq.processLeft(l)
-          r = bq.processRight(r)
+          val chain = activeFilters
+          for (idx in chain.indices) {
+            val bq = chain[idx]
+            l = bq.processLeft(l)
+            r = bq.processRight(r)
+          }
         }
 
         if (cfg.monoMode) {
@@ -797,7 +854,7 @@ class VesperPcmDspEngine(
         l *= balGainL * digGain
         r *= balGainR * digGain
 
-        if (cfg.limiterEnabled) {
+        if (!useSystemEq && cfg.limiterEnabled) {
           l = softLimit(l)
           r = softLimit(r)
         } else {
@@ -821,8 +878,25 @@ class VesperPcmDspEngine(
         outShorts[f * 2 + 1] = (r.coerceIn(-1.0, 1.0) * 32767.0).roundToInt().toShort()
       }
     }
+    val blockRms = sqrt((sumSqL + sumSqR) / max(1, frameCount * 2))
     liveRmsL = min(1.0, sqrt(sumSqL / frameCount) * 2.8)
     liveRmsR = min(1.0, sqrt(sumSqR / frameCount) * 2.8)
+
+    if (cfg.skipSilence) {
+      if (!hasAudibleStart && currentPositionMs < 10000L && blockRms < 0.0022) {
+        return frameCount
+      }
+      hasAudibleStart = true
+      if (durationMs > 15000L && (durationMs - currentPositionMs) in 1..10000L && blockRms < 0.0018) {
+        leadOutSilentFrames += frameCount.toLong()
+        if (leadOutSilentFrames >= (sampleRate * 0.35).toLong()) {
+          leadOutSilenceReached = true
+          return frameCount
+        }
+      } else {
+        leadOutSilentFrames = 0L
+      }
+    }
 
     val at = audioTrack ?: return 0
     if (!running || at.state != AudioTrack.STATE_INITIALIZED) return 0
@@ -864,9 +938,9 @@ class VesperPcmDspEngine(
 
   private fun softLimit(x: Double): Double {
     val ax = abs(x)
-    if (ax <= 0.90) return x
-    val excess = (ax - 0.90) / 0.10
-    val compressed = 0.90 + 0.095 * tanh(excess)
+    if (ax <= 0.965) return x
+    val excess = (ax - 0.965) / 0.05
+    val compressed = 0.965 + 0.033 * tanh(excess)
     return if (x >= 0.0) compressed else -compressed
   }
 
@@ -876,8 +950,9 @@ class VesperPcmDspEngine(
     builtForVersion = ver
     builtForRate = sampleRate
 
-    if (cfg.pureMode) {
+    if (cfg.pureMode || cfg.equalizerEngine == "system") {
       activeFilters = emptyArray()
+      computedAutoHeadroomDb = 0.0
       return
     }
 
@@ -899,7 +974,8 @@ class VesperPcmDspEngine(
               geqFreqs.lastIndex -> "highshelf"
               else -> "peaking"
             }
-            list.add(BiquadFilter().apply { configure(BiquadSpec(type, geqFreqs[i], 1.4, g), sampleRate.toDouble()) })
+            val qVal = if (type == "peaking") 1.41 else 0.71
+            list.add(BiquadFilter().apply { configure(BiquadSpec(type, geqFreqs[i], qVal, g), sampleRate.toDouble()) })
           }
         }
       }
@@ -907,20 +983,45 @@ class VesperPcmDspEngine(
 
     for (spec in cfg.msebSpecs) {
       if (abs(spec.gainDb) >= 0.05) {
-        list.add(BiquadFilter().apply { configure(spec, sampleRate.toDouble()) })
+        val safeSpec = if (spec.type == "lowshelf" || spec.type == "highshelf") {
+          spec.copy(q = min(spec.q, 0.75))
+        } else {
+          spec
+        }
+        list.add(BiquadFilter().apply { configure(safeSpec, sampleRate.toDouble()) })
       }
     }
 
     if (cfg.bassBoostDb > 0.05) {
-      list.add(BiquadFilter().apply { configure(BiquadSpec("lowshelf", 85.0, 1.0, cfg.bassBoostDb), sampleRate.toDouble()) })
+      list.add(BiquadFilter().apply { configure(BiquadSpec("lowshelf", 85.0, 0.71, cfg.bassBoostDb), sampleRate.toDouble()) })
     }
 
     if (cfg.loudnessEnabled) {
-      list.add(BiquadFilter().apply { configure(BiquadSpec("lowshelf", 65.0, 0.9, 3.2), sampleRate.toDouble()) })
-      list.add(BiquadFilter().apply { configure(BiquadSpec("highshelf", 12000.0, 0.9, 2.2), sampleRate.toDouble()) })
+      list.add(BiquadFilter().apply { configure(BiquadSpec("lowshelf", 65.0, 0.71, 3.2), sampleRate.toDouble()) })
+      list.add(BiquadFilter().apply { configure(BiquadSpec("highshelf", 12000.0, 0.71, 2.2), sampleRate.toDouble()) })
     }
 
-    activeFilters = list.toTypedArray()
+    val built = list.toTypedArray()
+    activeFilters = built
+
+    // Measure exact cascaded peak response across 24 Hz..18 kHz so overlapping bass boosts never clip
+    var maxPeakDb = 0.0
+    val sr = max(8000.0, sampleRate.toDouble())
+    if (built.isNotEmpty()) {
+      for (step in 0..32) {
+        val freq = 24.0 * 750.0.pow(step / 32.0)
+        if (freq >= sr * 0.48) break
+        val omega = 2.0 * PI * freq / sr
+        var magSq = 1.0
+        for (bq in built) {
+          magSq *= bq.magnitudeSquaredAt(omega)
+        }
+        val db = 10.0 * kotlin.math.log10(max(1e-9, magSq))
+        if (db > maxPeakDb) maxPeakDb = db
+      }
+    }
+    val positiveBoostDb = max(0.0, maxPeakDb + max(0.0, cfg.replayGainDb))
+    computedAutoHeadroomDb = if (positiveBoostDb > 0.3) -min(18.0, positiveBoostDb + 0.5) else 0.0
   }
 
   private fun resetFilterHistory() {
@@ -977,9 +1078,11 @@ class VesperPcmDspEngine(
         pureMode = obj.optBoolean("pureMode", true),
         speed = obj.optDouble("speed", 1.0).toFloat().coerceIn(0.5f, 2.0f),
         preampDb = obj.optDouble("preampDb", 0.0),
+        autoPreamp = obj.optBoolean("autoPreamp", true),
         replayGainDb = obj.optDouble("replayGainDb", 0.0),
         eqEnabled = obj.optBoolean("eqEnabled", true),
         eqMode = obj.optString("eqMode", "graphic"),
+        equalizerEngine = obj.optString("equalizerEngine", "studio"),
         bandGains = bandGains,
         parametricSpecs = parametricSpecs,
         msebSpecs = msebSpecs,
@@ -991,7 +1094,9 @@ class VesperPcmDspEngine(
         balance = obj.optDouble("balance", 0.0),
         loudnessEnabled = obj.optBoolean("loudnessEnabled", false),
         limiterEnabled = obj.optBoolean("limiterEnabled", true),
-        digitalGainLinear = obj.optDouble("digitalGainLinear", 1.0)
+        digitalGainLinear = obj.optDouble("digitalGainLinear", 1.0),
+        skipSilence = obj.optBoolean("skipSilence", false),
+        gaplessPlayback = obj.optBoolean("gaplessPlayback", true)
       )
     }
   }

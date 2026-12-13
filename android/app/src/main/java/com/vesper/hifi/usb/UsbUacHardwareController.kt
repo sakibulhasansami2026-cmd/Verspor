@@ -55,9 +55,9 @@ class UsbUacHardwareController(private val context: Context) {
 
   fun findPreferredUsbOutputDeviceInfo(): AudioDeviceInfo? {
     val audioMgr = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    return audioMgr.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull {
-      it.type == AudioDeviceInfo.TYPE_USB_DEVICE || it.type == AudioDeviceInfo.TYPE_USB_HEADSET
-    }
+    val outputs = audioMgr.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+    return outputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_USB_HEADSET }
+      ?: outputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_USB_DEVICE }
   }
 
   fun hasConnectedUsbDac(): Boolean {
@@ -114,21 +114,22 @@ class UsbUacHardwareController(private val context: Context) {
         return false
       }
 
+      // CRITICAL: Never pass force=true to claimInterface! Passing force=true sends USBDEVFS_DISCONNECT
+      // and detaches the kernel snd_usb_audio driver, breaking ALSA/AudioFlinger and forcing audio out
+      // of the phone speaker. Try non-forcing claim only; EP0 controlTransfer still works directly
+      // when snd_usb_audio retains ownership of the AudioStreaming interfaces.
       val claimed = try {
-        conn.claimInterface(controlIface, true)
+        conn.claimInterface(controlIface, false)
       } catch (_: Exception) {
         false
-      }
-      if (!claimed) {
-        conn.close()
-        return false
       }
 
       val raw = conn.rawDescriptors
       val fids = if (raw != null) extractUacFeatureUnitIds(raw) else emptyList()
       isUac2 = controlIface.interfaceProtocol == 0x20
       activeConnection = conn
-      claimedControlInterface = controlIface
+      claimedControlInterface = if (claimed) controlIface else null
+      controlInterfaceId = controlIface.id
       featureUnitIds = fids
       activeDeviceKey = key
       cachedMinDb = -60.0
@@ -142,6 +143,8 @@ class UsbUacHardwareController(private val context: Context) {
     }
   }
 
+  private var controlInterfaceId: Int = 0
+
   fun setHardwareVolume(
     step100: Int,
     vendorId: Int = 0,
@@ -153,13 +156,27 @@ class UsbUacHardwareController(private val context: Context) {
 
     synchronized(lock) {
       currentStep100 = clamped
+      if (!hasConnectedUsbDac()) {
+        releaseConnectionLocked()
+        restoreSystemStreamIfLocked(audioMgr)
+        setOsStreamStepLocked(audioMgr, clamped)
+        val span = (cachedMaxDb - cachedMinDb).coerceAtLeast(1.0)
+        return HardwareVolumeStatus(
+          step100 = clamped,
+          currentDb = cachedMinDb + (clamped / 100.0) * span,
+          uacHardwareActive = false,
+          minDb = cachedMinDb,
+          maxDb = cachedMaxDb
+        )
+      }
+
       val connected = ensureControlConnection(vendorId, productId)
       var sentToUac = false
 
       if (connected) {
         val conn = activeConnection
-        val iface = claimedControlInterface
-        if (conn != null && iface != null) {
+        val ifaceId = claimedControlInterface?.id ?: controlInterfaceId
+        if (conn != null) {
           val span = (cachedMaxDb - cachedMinDb).coerceAtLeast(1.0)
           val dbVal = if (clamped <= 0) -128.0 else cachedMinDb + (clamped / 100.0) * span
           val uacFixed = (dbVal * 256.0).roundToInt().coerceIn(-32768, 32767)
@@ -171,7 +188,7 @@ class UsbUacHardwareController(private val context: Context) {
           val bReqCur = 0x01 // SET_CUR (both UAC1 SET_CUR=0x01 and UAC2 CUR=0x01)
 
           for (unitId in featureUnitIds) {
-            val wIndex = (unitId shl 8) or (iface.id and 0xFF)
+            val wIndex = (unitId shl 8) or (ifaceId and 0xFF)
             for (ch in 0..2) {
               val volRes = conn.controlTransfer(
                 0x21,
@@ -223,7 +240,7 @@ class UsbUacHardwareController(private val context: Context) {
   fun syncUnityLockForPlayback(isPlaying: Boolean, usbExclusive: Boolean) {
     val audioMgr = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     synchronized(lock) {
-      if (isPlaying && usbExclusive && ensureControlConnection() && uacVerified) {
+      if (isPlaying && usbExclusive && hasConnectedUsbDac() && ensureControlConnection() && uacVerified) {
         // Re-apply UAC volume FIRST before locking OS stream to 100% so there is zero sudden loud blast
         setHardwareVolume(currentStep100, 0, 0, true)
       } else {

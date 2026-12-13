@@ -9,6 +9,7 @@ import {
   clampDacVolumeDb,
   clampSeekSec,
   computeAutoPreampDb,
+  computeCumulativeHeadroomDb,
   computeGlassSurfaceTokens,
   computeListeningStats,
   computeMsebFilters,
@@ -94,10 +95,23 @@ test('filterActiveLibrary excludes WhatsApp and Call Recordings folders and supp
   assert.ok(focused.every((t) => t.folderPath.includes('/BD Band/')));
 });
 
-test('searchTracks matches multi-token queries across artist, codec, and folder', () => {
+test('searchTracks matches multi-token queries and supports MP3, OPUS, AAC, ALAC, WAV filters', () => {
   const results = searchTracks(SEED_TRACKS, 'nadia flac', 'flac', 'sampleRate');
   assert.equal(results.length, 2);
   assert.equal(results[0].artist, 'Nadia Rahman');
+
+  const sampleMixed = [
+    { ...SEED_TRACKS[0], id: 'm1', codec: 'MP3' as const },
+    { ...SEED_TRACKS[0], id: 'm2', codec: 'OPUS' as const },
+    { ...SEED_TRACKS[0], id: 'm3', codec: 'AAC' as const },
+    { ...SEED_TRACKS[0], id: 'm4', codec: 'ALAC' as const },
+    { ...SEED_TRACKS[0], id: 'm5', codec: 'WAV' as const },
+  ];
+  assert.equal(searchTracks(sampleMixed, '', 'mp3')[0]?.id, 'm1');
+  assert.equal(searchTracks(sampleMixed, '', 'opus')[0]?.id, 'm2');
+  assert.equal(searchTracks(sampleMixed, '', 'aac')[0]?.id, 'm3');
+  assert.equal(searchTracks(sampleMixed, '', 'alac')[0]?.id, 'm4');
+  assert.equal(searchTracks(sampleMixed, '', 'wav')[0]?.id, 'm5');
 });
 
 test('buildFolderTree groups tracks by exact storage folder path', () => {
@@ -222,6 +236,14 @@ test('MSEB filters and Auto Pre-amp calculate expected biquad bands and headroom
   assert.equal(filters[0].freqHz, 75);
   assert.equal(filters[0].gainDb, 4);
   assert.equal(computeAutoPreampDb(baseDsp), -4);
+
+  const stackedBassHeadroom = computeCumulativeHeadroomDb({
+    ...baseDsp,
+    bassBoostDb: 8,
+    bandGains: [6, 5, 2, 0, 0, 0, 0, 0, 0, 0],
+    mseb: { ...baseDsp.mseb, enabled: true, bass: 6, warmth: 4 },
+  });
+  assert.ok(stackedBassHeadroom < -6 && stackedBassHeadroom >= -16);
 });
 
 test('formatTrackSpec and formatOutputRoute include USB Exclusive and DSD mode', () => {
@@ -429,6 +451,27 @@ test('computeGlassSurfaceTokens scales transparency monotonically from frosted 0
   assert.ok(frostedLight.surfaceAlpha > clearLight.surfaceAlpha);
   assert.equal(clearLight.surfaceAlpha, 0);
   assert.equal(frostedLight.outlineAlpha, 0);
+
+  const noBlurTinted = computeGlassSurfaceTokens({
+    clarityPct: 30,
+    mode: 'dark',
+    alwaysUseBlur: false,
+    glassOutlines: true,
+  });
+  const noBlurClear = computeGlassSurfaceTokens({
+    clarityPct: 100,
+    mode: 'dark',
+    alwaysUseBlur: false,
+    glassOutlines: true,
+  });
+  assert.equal(noBlurTinted.blurPx, 0);
+  assert.ok(noBlurTinted.surfaceAlpha > 0);
+  assert.ok(noBlurTinted.outlineAlpha > 0);
+  assert.equal(noBlurClear.blurPx, 0);
+  assert.equal(noBlurClear.surfaceAlpha, 0);
+  assert.equal(noBlurClear.topRgba, 'rgba(12, 15, 22, 0.000)');
+  assert.equal(noBlurClear.subtleRgba, 'rgba(12, 15, 22, 0.000)');
+  assert.ok(noBlurClear.outlineAlpha > 0);
 });
 
 test('lyrics animation options include all 5 presets and compute line states cleanly', () => {
@@ -511,9 +554,15 @@ test('resolveEffectiveDsp and buildNativeDspPayload forward Mono, Swap, Balance,
 
   const swPayload = buildNativeDspPayload({
     track,
-    dsp: customDsp,
+    dsp: { ...customDsp, equalizerEngine: 'system' },
     dac,
     useHardwareVolume: false,
+    gaplessPlayback: false,
+    skipSilence: true,
   });
   assert.ok(swPayload.digitalGainLinear < 0.2);
+  assert.equal(swPayload.equalizerEngine, 'system');
+  assert.equal(swPayload.autoPreamp, true);
+  assert.equal(swPayload.gaplessPlayback, false);
+  assert.equal(swPayload.skipSilence, true);
 });

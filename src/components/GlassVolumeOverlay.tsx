@@ -5,10 +5,11 @@ interface GlassVolumeOverlayProps {
   visible: boolean;
   dac: DacDeviceProfile;
   accentColor: string;
+  uacActive?: boolean;
 }
 
-export function GlassVolumeOverlay({ visible, dac, accentColor }: GlassVolumeOverlayProps) {
-  if (!visible) return null;
+export function GlassVolumeOverlay({ visible, dac, accentColor, uacActive = true }: GlassVolumeOverlayProps) {
+  if (!visible || !uacActive) return null;
 
   return (
     <div
@@ -19,9 +20,7 @@ export function GlassVolumeOverlay({ visible, dac, accentColor }: GlassVolumeOve
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-xs font-medium text-slate-800 dark:text-zinc-200">
           <Volume2 className="h-4 w-4 shrink-0" style={{ color: accentColor }} aria-hidden="true" />
-          <span className="truncate">
-            {dac.hasHardwareVolume ? 'DAC Hardware Volume' : '64-bit Float Volume'}
-          </span>
+          <span className="truncate">DAC Hardware Volume</span>
         </div>
         <span className="font-mono text-sm font-semibold tabular-nums" style={{ color: accentColor }}>
           Step {dac.volumeStep}/100

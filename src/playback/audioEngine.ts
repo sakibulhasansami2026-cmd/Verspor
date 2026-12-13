@@ -1,6 +1,7 @@
 import {
   buildNativeDspPayload,
   clampSeekSec,
+  computeCumulativeHeadroomDb,
   dbToLinearGain,
   resolveEffectiveDsp,
   shouldUseHardwareVolume,
@@ -86,6 +87,8 @@ class VesperAudioEngine {
   private pureMediaEl: HTMLAudioElement | null = null;
   private dspMediaEl: HTMLAudioElement | null = null;
   private dspMediaSource: MediaElementAudioSourceNode | null = null;
+  private dspStandbyEl: HTMLAudioElement | null = null;
+  private dspStandbySource: MediaElementAudioSourceNode | null = null;
   private activeMode: 'pure' | 'dsp' | 'native' = 'pure';
 
   private activeSinkId: string | null = null;
@@ -103,6 +106,10 @@ class VesperAudioEngine {
   private standbyEl: HTMLAudioElement | null = null;
   private standbyTrackId: string | null = null;
   private standbySrc: string | null = null;
+  private gaplessPlaybackEnabled = true;
+  private skipSilenceEnabled = false;
+  private trailingSilenceStartMs: number | null = null;
+  private lastLeadingSkipAtMs = 0;
   private callbacks: PlaybackEngineCallbacks = {};
 
   public setCallbacks(cb: PlaybackEngineCallbacks): void {
@@ -127,11 +134,50 @@ class VesperAudioEngine {
   }
 
   public prebufferNextTrack(nextTrack: Track | null): void {
-    if (typeof window === 'undefined' || !nextTrack || this.activeMode === 'native') return;
+    if (
+      typeof window === 'undefined' ||
+      !this.gaplessPlaybackEnabled ||
+      !nextTrack ||
+      this.activeMode === 'native'
+    ) {
+      return;
+    }
     if (nextTrack.id === this.currentTrack?.id) return;
     const resolved = this.resolveAudioSrc(nextTrack);
     if (!resolved || resolved.isDemoLoop) return;
     if (this.standbyTrackId === nextTrack.id && this.standbySrc === resolved.src) return;
+
+    if (this.activeMode === 'dsp') {
+      const ctx = this.ensureContext();
+      if (!this.dspStandbyEl) {
+        const el = new Audio();
+        el.preload = 'auto';
+        el.crossOrigin = 'anonymous';
+        el.setAttribute('playsinline', 'true');
+        this.attachElementListeners(el, 'dsp');
+        this.dspStandbyEl = el;
+        if (ctx && this.inputNode && !this.dspStandbySource) {
+          try {
+            this.dspStandbySource = ctx.createMediaElementSource(el);
+            this.dspStandbySource.connect(this.inputNode);
+          } catch {
+            // Ignore if already attached
+          }
+        }
+        if (this.activeSinkId) {
+          void this.applySinkToElement(el, this.activeSinkId);
+        }
+      }
+      this.standbyTrackId = nextTrack.id;
+      this.standbySrc = resolved.src;
+      this.dspStandbyEl.src = resolved.src;
+      try {
+        this.dspStandbyEl.load();
+      } catch {
+        // Ignore preload errors
+      }
+      return;
+    }
 
     if (!this.standbyEl) {
       this.standbyEl = new Audio();
@@ -217,14 +263,57 @@ class VesperAudioEngine {
 
     el.addEventListener('timeupdate', () => {
       if (this.activeMode !== kind) return;
+      if (kind === 'dsp' && el !== this.dspMediaEl) return;
+      if (kind === 'pure' && el !== this.pureMediaEl) return;
       if (this.isDemoLoop) return;
       const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : null;
+      if (
+        kind === 'dsp' &&
+        this.skipSilenceEnabled &&
+        this.isPlaying &&
+        dur !== null &&
+        dur > 14 &&
+        this.vuAnalyserL &&
+        this.vuAnalyserR
+      ) {
+        const nowMs = performance.now();
+        const levels = this.getStereoLevels();
+        const peakLevel = Math.max(levels.left, levels.right);
+        if (el.currentTime < 5 && peakLevel < 0.0055 && nowMs - this.lastLeadingSkipAtMs > 280) {
+          this.lastLeadingSkipAtMs = nowMs;
+          try {
+            el.currentTime = Math.min(dur - 1, el.currentTime + 0.35);
+          } catch {
+            // Ignore seek failure during buffering
+          }
+        }
+        const remaining = dur - el.currentTime;
+        if (remaining > 0.35 && remaining <= 10.0) {
+          if (peakLevel < 0.0055) {
+            if (this.trailingSilenceStartMs === null) {
+              this.trailingSilenceStartMs = nowMs;
+            } else if (nowMs - this.trailingSilenceStartMs >= 350) {
+              this.trailingSilenceStartMs = null;
+              el.pause();
+              this.callbacks.onEnded?.();
+              return;
+            }
+          } else {
+            this.trailingSilenceStartMs = null;
+          }
+        } else {
+          this.trailingSilenceStartMs = null;
+        }
+      }
       this.callbacks.onTimeUpdate?.(el.currentTime, dur);
     });
 
     el.addEventListener('ended', () => {
       if (this.activeMode !== kind) return;
+      if (kind === 'dsp' && el !== this.dspMediaEl) return;
+      if (kind === 'pure' && el !== this.pureMediaEl) return;
       if (this.isDemoLoop) return;
+      this.trailingSilenceStartMs = null;
       this.callbacks.onEnded?.();
     });
 
@@ -264,12 +353,13 @@ class VesperAudioEngine {
       this.inputNode = this.ctx.createGain();
       this.preampNode = this.ctx.createGain();
 
-      // 10-band Graphic EQ
+      // 10-band Graphic EQ (smooth Q=0.71 for outer shelves, Q=1.41 for octave peaks)
       this.geqFilters = EQ_FREQUENCIES.map((freq, idx) => {
         const f = this.ctx!.createBiquadFilter();
+        const isShelf = idx === 0 || idx === EQ_FREQUENCIES.length - 1;
         f.type = idx === 0 ? 'lowshelf' : idx === EQ_FREQUENCIES.length - 1 ? 'highshelf' : 'peaking';
         f.frequency.value = freq;
-        f.Q.value = 1.4;
+        f.Q.value = isShelf ? 0.71 : 1.41;
         f.gain.value = 0;
         return f;
       });
@@ -288,9 +378,10 @@ class VesperAudioEngine {
       const msebFreqs = [75, 240, 1850, 6800, 13000];
       this.msebFilters = msebFreqs.map((freq, i) => {
         const f = this.ctx!.createBiquadFilter();
+        const isShelf = i === 0 || i === msebFreqs.length - 1;
         f.type = i === 0 ? 'lowshelf' : i === msebFreqs.length - 1 ? 'highshelf' : 'peaking';
         f.frequency.value = freq;
-        f.Q.value = 1.0;
+        f.Q.value = isShelf ? 0.71 : 1.0;
         f.gain.value = 0;
         return f;
       });
@@ -298,18 +389,19 @@ class VesperAudioEngine {
       this.bassFilter = this.ctx.createBiquadFilter();
       this.bassFilter.type = 'lowshelf';
       this.bassFilter.frequency.value = 85;
+      this.bassFilter.Q.value = 0.71;
       this.bassFilter.gain.value = 0;
 
       this.loudnessLowFilter = this.ctx.createBiquadFilter();
       this.loudnessLowFilter.type = 'lowshelf';
       this.loudnessLowFilter.frequency.value = 65;
-      this.loudnessLowFilter.Q.value = 0.9;
+      this.loudnessLowFilter.Q.value = 0.71;
       this.loudnessLowFilter.gain.value = 0;
 
       this.loudnessHighFilter = this.ctx.createBiquadFilter();
       this.loudnessHighFilter.type = 'highshelf';
       this.loudnessHighFilter.frequency.value = 12000;
-      this.loudnessHighFilter.Q.value = 0.9;
+      this.loudnessHighFilter.Q.value = 0.71;
       this.loudnessHighFilter.gain.value = 0;
 
       this.virtSplitter = this.ctx.createChannelSplitter(2);
@@ -343,11 +435,11 @@ class VesperAudioEngine {
 
       this.panner = this.ctx.createStereoPanner();
       this.limiterNode = this.ctx.createDynamicsCompressor();
-      this.limiterNode.threshold.value = -0.8;
-      this.limiterNode.knee.value = 2;
-      this.limiterNode.ratio.value = 12;
-      this.limiterNode.attack.value = 0.002;
-      this.limiterNode.release.value = 0.08;
+      this.limiterNode.threshold.value = -0.3;
+      this.limiterNode.knee.value = 6;
+      this.limiterNode.ratio.value = 4;
+      this.limiterNode.attack.value = 0.005;
+      this.limiterNode.release.value = 0.12;
 
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = 1.0;
@@ -448,9 +540,20 @@ class VesperAudioEngine {
     track: Track | null,
     dsp: DspSettings,
     dac: DacDeviceProfile,
-    extraNative?: { repeatMode?: string; shuffle?: boolean }
+    extraNative?: {
+      repeatMode?: string;
+      shuffle?: boolean;
+      gaplessPlayback?: boolean;
+      skipSilence?: boolean;
+    }
   ): void {
     this.playbackSpeed = dsp.playbackSpeed;
+    if (extraNative?.gaplessPlayback !== undefined) {
+      this.gaplessPlaybackEnabled = extraNative.gaplessPlayback;
+    }
+    if (extraNative?.skipSilence !== undefined) {
+      this.skipSilenceEnabled = extraNative.skipSilence;
+    }
     const effective = resolveEffectiveDsp(track, dsp, dac);
 
     if (this.activeMode === 'native') {
@@ -459,6 +562,8 @@ class VesperAudioEngine {
         dsp,
         dac,
         useHardwareVolume: this.usesHardwareVolume(dac),
+        gaplessPlayback: this.gaplessPlaybackEnabled,
+        skipSilence: this.skipSilenceEnabled,
         repeatMode: extraNative?.repeatMode,
         shuffle: extraNative?.shuffle,
       });
@@ -545,7 +650,10 @@ class VesperAudioEngine {
     }
 
     const now = ctx.currentTime;
-    this.preampNode.gain.setTargetAtTime(dbToLinearGain(effective.effectivePreampDb), now, 0.03);
+    const safePreampDb = dsp.autoPreamp
+      ? Math.min(effective.effectivePreampDb, computeCumulativeHeadroomDb(dsp))
+      : effective.effectivePreampDb;
+    this.preampNode.gain.setTargetAtTime(dbToLinearGain(safePreampDb), now, 0.03);
 
     this.geqFilters.forEach((filter, i) => {
       filter.gain.setTargetAtTime(effective.effectiveBandGains[i] ?? 0, now, 0.03);
@@ -569,7 +677,7 @@ class VesperAudioEngine {
       if (m) {
         filter.type = m.type;
         filter.frequency.setTargetAtTime(m.freqHz, now, 0.03);
-        filter.Q.setTargetAtTime(m.q, now, 0.03);
+        filter.Q.setTargetAtTime(m.type === 'peaking' ? m.q : Math.min(0.75, m.q), now, 0.03);
         filter.gain.setTargetAtTime(m.gainDb, now, 0.03);
       } else {
         filter.gain.setTargetAtTime(0, now, 0.03);
@@ -594,7 +702,7 @@ class VesperAudioEngine {
       this.virtRL.gain.setTargetAtTime(cross, now, 0.03);
     }
     this.panner.pan.setTargetAtTime(effective.effectiveBalance, now, 0.03);
-    this.limiterNode.ratio.setTargetAtTime(dsp.limiterEnabled ? 12 : 1, now, 0.04);
+    this.limiterNode.ratio.setTargetAtTime(dsp.limiterEnabled ? 4 : 1, now, 0.04);
 
     if (effective.monoMode) {
       this.crossfeedFilterL.frequency.setTargetAtTime(20000, now, 0.03);
@@ -632,13 +740,27 @@ class VesperAudioEngine {
     dsp: DspSettings,
     dac: DacDeviceProfile,
     startAtSec = 0,
-    options?: { queue?: Track[]; repeatMode?: string; shuffle?: boolean }
+    options?: {
+      queue?: Track[];
+      repeatMode?: string;
+      shuffle?: boolean;
+      gaplessPlayback?: boolean;
+      skipSilence?: boolean;
+    }
   ): void {
     this.stopBothElements();
     this.currentTrack = track;
     this.isPlaying = true;
     this.demoVirtualTimeSec = startAtSec;
     this.lastClockMs = performance.now();
+    this.trailingSilenceStartMs = null;
+    this.lastLeadingSkipAtMs = 0;
+    if (options?.gaplessPlayback !== undefined) {
+      this.gaplessPlaybackEnabled = options.gaplessPlayback;
+    }
+    if (options?.skipSilence !== undefined) {
+      this.skipSilenceEnabled = options.skipSilence;
+    }
 
     const effective = resolveEffectiveDsp(track, dsp, dac);
 
@@ -655,6 +777,8 @@ class VesperAudioEngine {
         dsp,
         dac,
         useHardwareVolume: this.usesHardwareVolume(dac),
+        gaplessPlayback: this.gaplessPlaybackEnabled,
+        skipSilence: this.skipSilenceEnabled,
         repeatMode: options?.repeatMode ?? 'folder',
         shuffle: Boolean(options?.shuffle),
       });
@@ -685,6 +809,7 @@ class VesperAudioEngine {
     const resolved = this.resolveAudioSrc(track);
     // Zero-gap standby promotion in Pure Direct mode if next track is pre-buffered
     if (
+      this.gaplessPlaybackEnabled &&
       this.activeMode === 'pure' &&
       startAtSec === 0 &&
       resolved &&
@@ -713,9 +838,40 @@ class VesperAudioEngine {
       return;
     }
 
+    // Zero-gap standby promotion in WebAudio DSP mode if next track is pre-buffered on standby source
+    if (
+      this.gaplessPlaybackEnabled &&
+      this.activeMode === 'dsp' &&
+      startAtSec === 0 &&
+      resolved &&
+      !resolved.isDemoLoop &&
+      this.dspStandbyEl &&
+      this.standbyTrackId === track.id &&
+      this.standbySrc === resolved.src &&
+      this.dspStandbyEl.readyState >= 2
+    ) {
+      const promoted = this.dspStandbyEl;
+      const promotedSource = this.dspStandbySource;
+      this.dspStandbyEl = this.dspMediaEl;
+      this.dspStandbySource = this.dspMediaSource;
+      this.dspMediaEl = promoted;
+      this.dspMediaSource = promotedSource;
+      this.standbyTrackId = null;
+      this.standbySrc = null;
+      this.applyDspAndVolume(track, dsp, dac, options);
+      promoted.loop = false;
+      promoted.playbackRate = dsp.playbackSpeed;
+      promoted.volume = 1.0;
+      promoted.currentTime = 0;
+      this.isDemoLoop = false;
+      void promoted.play().catch(() => {});
+      notifyNativePlaybackState({ track, isPlaying: true, positionSec: 0 });
+      return;
+    }
+
     const el =
       this.activeMode === 'pure' ? this.ensurePureAudioElement() : this.ensureDspAudioElement();
-    this.applyDspAndVolume(track, dsp, dac);
+    this.applyDspAndVolume(track, dsp, dac, options);
 
     if (el && resolved) {
       this.isDemoLoop = resolved.isDemoLoop;
@@ -737,7 +893,19 @@ class VesperAudioEngine {
     notifyNativePlaybackState({ track, isPlaying: true, positionSec: startAtSec });
   }
 
-  public setPlayingState(playing: boolean, track: Track | null, dsp: DspSettings, dac: DacDeviceProfile): void {
+  public setPlayingState(
+    playing: boolean,
+    track: Track | null,
+    dsp: DspSettings,
+    dac: DacDeviceProfile,
+    options?: {
+      queue?: Track[];
+      repeatMode?: string;
+      shuffle?: boolean;
+      gaplessPlayback?: boolean;
+      skipSilence?: boolean;
+    }
+  ): void {
     this.isPlaying = playing;
     this.lastClockMs = performance.now();
 
@@ -745,10 +913,10 @@ class VesperAudioEngine {
       if (!playing) {
         controlNativePlaybackOnAndroid('pause');
       } else if (track && this.currentTrack?.id === track.id) {
-        this.applyDspAndVolume(track, dsp, dac);
+        this.applyDspAndVolume(track, dsp, dac, options);
         controlNativePlaybackOnAndroid('play');
       } else if (track) {
-        this.startTrack(track, dsp, dac, this.nativePosSec);
+        this.startTrack(track, dsp, dac, this.nativePosSec, options);
       }
       return;
     }
@@ -767,7 +935,7 @@ class VesperAudioEngine {
     if (track) {
       const el = this.getActiveElement();
       if (el && el.src && this.currentTrack?.id === track.id) {
-        this.applyDspAndVolume(track, dsp, dac);
+        this.applyDspAndVolume(track, dsp, dac, options);
         void el.play().catch(() => {});
         notifyNativePlaybackState({
           track,
@@ -775,7 +943,7 @@ class VesperAudioEngine {
           positionSec: this.getLiveTimeSec() ?? 0,
         });
       } else {
-        this.startTrack(track, dsp, dac, this.demoVirtualTimeSec);
+        this.startTrack(track, dsp, dac, this.demoVirtualTimeSec, options);
       }
     }
   }
@@ -978,6 +1146,7 @@ class VesperAudioEngine {
   private stopBothElements(): void {
     if (this.pureMediaEl) this.pureMediaEl.pause();
     if (this.dspMediaEl) this.dspMediaEl.pause();
+    if (this.dspStandbyEl) this.dspStandbyEl.pause();
   }
 }
 

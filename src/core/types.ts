@@ -169,6 +169,7 @@ export interface DspSettings {
   resamplerQuality: ResamplerQuality;
   crossfadeSec: number; // 0..12
   playbackSpeed: number; // 0.5..2.0
+  equalizerEngine?: 'studio' | 'system';
 }
 
 export type ThemeMode = 'system' | 'dark' | 'amoled' | 'light';
@@ -257,6 +258,7 @@ export interface LibrarySettings {
   scrobbleListenBrainzToken?: string;
   sleepTimerMinutes: number | null;
   sleepAfterCurrentTrack: boolean;
+  gaplessPlayback: boolean;
 }
 
 export interface FolderNode {
@@ -291,7 +293,16 @@ export interface LyricLine {
 
 export type AppSection = 'home' | 'library' | 'search' | 'settings' | 'playing' | 'equalizer' | 'dac';
 export type LibraryTab = 'hub' | 'songs' | 'folders' | 'albums' | 'artists' | 'genres' | 'playlists';
-export type CodecFilter = 'all' | 'flac' | 'hires' | 'dsd';
+export type CodecFilter =
+  | 'all'
+  | 'flac'
+  | 'hires'
+  | 'dsd'
+  | 'mp3'
+  | 'opus'
+  | 'aac'
+  | 'alac'
+  | 'wav';
 export type BpmBandFilter = 'all' | 'chill' | 'groove' | 'upbeat';
 export type SortField = 'title' | 'artist' | 'sampleRate' | 'addedAt';
 export type RepeatMode = 'folder' | 'all' | 'one' | 'once' | 'off';

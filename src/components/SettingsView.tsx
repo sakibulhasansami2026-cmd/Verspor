@@ -61,6 +61,7 @@ interface SettingsViewProps {
   onChangeSubPage?: (page: SettingsSubPage) => void;
   onUpdateSettings: (patch: Partial<LibrarySettings>) => void;
   onUpdateDsp: (patch: Partial<DspSettings>) => void;
+  onUpdateDac: (id: string, patch: Partial<DacDeviceProfile>) => void;
   onUpdateTheme: (patch: Partial<ThemeSettings>) => void;
   onGrantAndAutoScan: () => void;
   onPickAudioFiles: () => void;
@@ -98,6 +99,7 @@ export function SettingsView({
   onChangeSubPage,
   onUpdateSettings,
   onUpdateDsp,
+  onUpdateDac,
   onUpdateTheme,
   onGrantAndAutoScan,
   onPickAudioFiles,
@@ -340,6 +342,7 @@ export function SettingsView({
         accentColor={accentColor}
         onUpdateSettings={onUpdateSettings}
         onUpdateDsp={onUpdateDsp}
+        onUpdateDac={onUpdateDac}
         onOpenEqualizer={onOpenEqualizer}
         onOpenDac={onOpenDac}
         onOpenStats={() => setSubPage('stats')}

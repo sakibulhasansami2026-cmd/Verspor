@@ -16,6 +16,7 @@ import android.hardware.usb.UsbManager
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.media.audiofx.AudioEffect
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -291,6 +292,12 @@ class MainActivity : AppCompatActivity() {
         runOnUiThread {
           mediaService?.setVolumeInterceptEnabled(enabled)
         }
+      },
+      onOpenSystemAudioEffects = {
+        openSystemAudioEffectsPanel()
+      },
+      onGetSystemAudioEffectsInfo = {
+        getSystemAudioEffectsInfoJson()
       }
     )
     webView.addJavascriptInterface(bridge, "VesperAndroidBridge")
@@ -700,6 +707,159 @@ class MainActivity : AppCompatActivity() {
       serviceBound = false
     }
     super.onDestroy()
+  }
+
+  private data class SystemAudioEffectsMeta(
+    val supported: Boolean,
+    val panelTitle: String,
+    val packageName: String,
+    val isNativeEffectPanel: Boolean
+  )
+
+  private fun resolveActivityCompat(intent: Intent): android.content.pm.ResolveInfo? {
+    return try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        packageManager.resolveActivity(
+          intent,
+          android.content.pm.PackageManager.ResolveInfoFlags.of(
+            android.content.pm.PackageManager.MATCH_DEFAULT_ONLY.toLong()
+          )
+        )
+      } else {
+        @Suppress("DEPRECATION")
+        packageManager.resolveActivity(intent, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)
+      }
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  private fun detectSystemAudioEffects(): SystemAudioEffectsMeta {
+    val sessionId = mediaService?.getActiveAudioSessionId() ?: 0
+    val effectIntent = Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL).apply {
+      putExtra(AudioEffect.EXTRA_AUDIO_SESSION, sessionId)
+      putExtra(AudioEffect.EXTRA_PACKAGE_NAME, packageName)
+      putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
+    }
+    val resolvedEffect = resolveActivityCompat(effectIntent)
+    if (resolvedEffect != null) {
+      val resolvedPkg = resolvedEffect.activityInfo?.packageName.orEmpty()
+      val pkgLower = resolvedPkg.lowercase()
+      val rawLabel = try {
+        resolvedEffect.loadLabel(packageManager)?.toString()?.trim().orEmpty()
+      } catch (_: Exception) {
+        ""
+      }
+      val labelLower = rawLabel.lowercase()
+      val deviceBrand = "${Build.MANUFACTURER} ${Build.BRAND}".lowercase()
+
+      val friendlyName = when {
+        pkgLower.contains("vivo") ||
+          pkgLower.contains("bbk") ||
+          labelLower.contains("deepfield") ||
+          deviceBrand.contains("vivo") ||
+          deviceBrand.contains("iqoo") -> "DeepField Sound Effects"
+        pkgLower.contains("dolby") ||
+          pkgLower.contains("dax") ||
+          labelLower.contains("dolby") -> "Dolby Atmos"
+        pkgLower.contains("soundalive") ||
+          pkgLower.contains("samsung") ||
+          labelLower.contains("soundalive") -> "Samsung Sound Quality & Effects"
+        pkgLower.contains("miui") ||
+          pkgLower.contains("xiaomi") ||
+          deviceBrand.contains("xiaomi") ||
+          deviceBrand.contains("redmi") ||
+          deviceBrand.contains("poco") -> "Xiaomi Sound Effects"
+        pkgLower.contains("dirac") ||
+          labelLower.contains("dirac") -> "Dirac Sound Effects"
+        pkgLower.contains("oplus") ||
+          pkgLower.contains("oppo") ||
+          pkgLower.contains("realme") ||
+          pkgLower.contains("oneplus") ||
+          deviceBrand.contains("oppo") ||
+          deviceBrand.contains("realme") ||
+          deviceBrand.contains("oneplus") -> "OReality / Dirac Sound Effects"
+        pkgLower.contains("dts") || labelLower.contains("dts") -> "DTS:X Ultra Audio"
+        pkgLower.contains("audiofx") ||
+          pkgLower.contains("cyanogen") ||
+          pkgLower.contains("lineage") -> "AudioFX Equalizer"
+        pkgLower.contains("musicfx") || labelLower.contains("musicfx") -> "MusicFX Sound Effects"
+        rawLabel.isNotBlank() -> rawLabel
+        else -> "Phone Sound Effects"
+      }
+
+      return SystemAudioEffectsMeta(
+        supported = true,
+        panelTitle = friendlyName,
+        packageName = resolvedPkg,
+        isNativeEffectPanel = true
+      )
+    }
+
+    val soundSettingsIntent = Intent(Settings.ACTION_SOUND_SETTINGS)
+    val resolvedSettings = resolveActivityCompat(soundSettingsIntent)
+    if (resolvedSettings != null) {
+      return SystemAudioEffectsMeta(
+        supported = true,
+        panelTitle = "Device Sound Settings",
+        packageName = resolvedSettings.activityInfo?.packageName.orEmpty(),
+        isNativeEffectPanel = false
+      )
+    }
+
+    return SystemAudioEffectsMeta(
+      supported = false,
+      panelTitle = "Device Sound Effects",
+      packageName = "",
+      isNativeEffectPanel = false
+    )
+  }
+
+  private fun getSystemAudioEffectsInfoJson(): String {
+    val info = detectSystemAudioEffects()
+    return JSONObject()
+      .put("supported", info.supported)
+      .put("panelTitle", info.panelTitle)
+      .put("packageName", info.packageName)
+      .put("isNativeEffectPanel", info.isNativeEffectPanel)
+      .put("manufacturer", Build.MANUFACTURER ?: "")
+      .toString()
+  }
+
+  @Suppress("DEPRECATION")
+  private fun openSystemAudioEffectsPanel(): Boolean {
+    val sessionId = mediaService?.getActiveAudioSessionId() ?: 0
+    val effectIntent = Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL).apply {
+      putExtra(AudioEffect.EXTRA_AUDIO_SESSION, sessionId)
+      putExtra(AudioEffect.EXTRA_PACKAGE_NAME, packageName)
+      putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
+    }
+    return try {
+      if (resolveActivityCompat(effectIntent) != null) {
+        runOnUiThread {
+          try {
+            startActivityForResult(effectIntent, 902)
+          } catch (_: Exception) {
+          }
+        }
+        true
+      } else {
+        val settingsIntent = Intent(Settings.ACTION_SOUND_SETTINGS)
+        if (resolveActivityCompat(settingsIntent) != null) {
+          runOnUiThread {
+            try {
+              startActivity(settingsIntent)
+            } catch (_: Exception) {
+            }
+          }
+          true
+        } else {
+          false
+        }
+      }
+    } catch (_: Exception) {
+      false
+    }
   }
 
   companion object {

@@ -100,6 +100,7 @@ interface NowPlayingViewProps {
   onRateTrack: (trackId: string, rating: number) => void;
   onToggleLockQueue?: () => void;
   onSetVolumeStep?: (step: number) => void;
+  usbDacConnected?: boolean;
   onBack: () => void;
 }
 
@@ -172,6 +173,7 @@ export function NowPlayingView({
   onRateTrack,
   onToggleLockQueue,
   onSetVolumeStep,
+  usbDacConnected = false,
   onBack,
 }: NowPlayingViewProps) {
   const [sideTab, setSideTab] = useState<SideTab>('lyrics');
@@ -711,10 +713,12 @@ export function NowPlayingView({
           <div className="min-w-0 w-full flex-1 text-center sm:text-left space-y-2">
             <div className="font-mono text-xs font-medium truncate" style={{ color: accentColor }}>
               {isBitPerfectActive
-                ? dac.usbExclusiveMode
+                ? usbDacConnected && dac.usbExclusiveMode
                   ? 'USB Exclusive · Pure Bit-Perfect'
                   : 'Pure Bit-Perfect Signal Path'
-                : 'HiBy-Class DSP Engine'}
+                : dsp.equalizerEngine === 'system'
+                ? 'Phone System EQ'
+                : 'Studio Headroom DSP Engine'}
               {dsp.playbackSpeed !== 1 ? ` · ${dsp.playbackSpeed.toFixed(2)}x` : ''}
             </div>
 
@@ -1316,8 +1320,8 @@ export function NowPlayingView({
 
             {/* Modal Scrollable Controls Body */}
             <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 space-y-5">
-              {/* 1. Hardware DAC Volume */}
-              {onSetVolumeStep && (
+              {/* 1. Hardware DAC Volume (only when USB DAC is physically attached) */}
+              {usbDacConnected && onSetVolumeStep ? (
                 <div className="vesper-glass-subtle rounded-2xl p-3.5 space-y-2.5">
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800 dark:text-zinc-100">
@@ -1358,6 +1362,16 @@ export function NowPlayingView({
                     </button>
                   </div>
                 </div>
+              ) : (
+                <div className="vesper-glass-subtle flex items-center justify-between gap-3 rounded-2xl p-3.5 text-xs">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800 dark:text-zinc-100">
+                    <Volume2 className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
+                    <span>System Output Volume</span>
+                  </span>
+                  <span className="text-[11px] text-slate-500 dark:text-zinc-400 text-right">
+                    Controlled by phone volume buttons (connect USB DAC for 100-step UAC hardware control)
+                  </span>
+                </div>
               )}
 
               {/* 2. Output DAC, USB Probe, Pure Bit-Perfect & EQ */}
@@ -1378,7 +1392,7 @@ export function NowPlayingView({
                     <Usb className="h-3.5 w-3.5 shrink-0" style={{ color: accentColor }} aria-hidden="true" />
                     <span className="truncate">
                       {dac.name}
-                      {dac.usbExclusiveMode ? ' · USB Exclusive' : ''}
+                      {usbDacConnected && dac.usbExclusiveMode ? ' · USB Exclusive' : ''}
                     </span>
                   </button>
 

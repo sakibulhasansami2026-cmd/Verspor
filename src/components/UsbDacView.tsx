@@ -160,7 +160,7 @@ export function UsbDacView({
         </div>
       </div>
 
-      {detectedUsbDacs.length > 0 && (
+      {detectedUsbDacs.length > 0 ? (
         <div
           className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-4 py-3 text-xs"
           style={{ borderColor: `${accentColor}44`, backgroundColor: `${accentColor}12` }}
@@ -176,6 +176,15 @@ export function UsbDacView({
             {activeDac.usbExclusiveMode && activeDac.bitPerfectEnabled
               ? 'USB Exclusive Bit-Perfect Active'
               : 'Ready'}
+          </span>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-white/75 dark:bg-white/[0.03] px-4 py-3 text-xs text-slate-600 dark:text-zinc-300">
+          <span>
+            No external USB-C DAC plugged in right now — phone speakers and Bluetooth use your normal Android volume slider.
+          </span>
+          <span className="font-mono text-[11px] text-slate-500 dark:text-zinc-400 shrink-0">
+            UAC Hardware HUD Standby
           </span>
         </div>
       )}

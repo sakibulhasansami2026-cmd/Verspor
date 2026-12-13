@@ -52,6 +52,11 @@ export interface PersistedState {
     >
   >;
   savedCustomPlaylists: { id: string; name: string; trackIds: string[] }[];
+  lastPlaybackSession?: {
+    trackId: string;
+    positionSec: number;
+    timestamp: number;
+  };
   diagnosticLogs: DiagnosticLogEntry[];
 }
 
@@ -59,6 +64,7 @@ export const DEFAULT_DSP_SETTINGS: DspSettings = {
   pureMode: true,
   eqEnabled: false,
   eqMode: 'graphic',
+  equalizerEngine: 'studio',
   activePresetId: 'flat',
   bandGains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
   parametricBands: DEFAULT_PARAMETRIC_BANDS,
@@ -155,14 +161,17 @@ export const DEFAULT_LIBRARY_SETTINGS: LibrarySettings = {
   scrobbleListenBrainzToken: '',
   sleepTimerMinutes: null,
   sleepAfterCurrentTrack: false,
+  gaplessPlayback: true,
 };
+
+const DEFAULT_INTERNAL_DAC_ID = 'internal-ldac';
 
 export function loadPersistedState(): PersistedState {
   const fallback: PersistedState = {
     dsp: DEFAULT_DSP_SETTINGS,
     eqPresets: DEFAULT_EQ_PRESETS,
     dacProfiles: SEED_DAC_DEVICES,
-    activeDacId: SEED_DAC_DEVICES[0].id,
+    activeDacId: DEFAULT_INTERNAL_DAC_ID,
     librarySettings: DEFAULT_LIBRARY_SETTINGS,
     repeatMode: 'folder',
     recentlyPlayedIds: [],
@@ -183,6 +192,18 @@ export function loadPersistedState(): PersistedState {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<PersistedState>;
+    const normalizedProfiles =
+      Array.isArray(parsed.dacProfiles) && parsed.dacProfiles.length > 0
+        ? parsed.dacProfiles.map((d, idx) => ({
+            ...SEED_DAC_DEVICES[idx % SEED_DAC_DEVICES.length],
+            ...d,
+            isDetectedLive: false,
+          }))
+        : SEED_DAC_DEVICES;
+    const savedActiveDacId = parsed.activeDacId;
+    const isTransientUsbId =
+      typeof savedActiveDacId === 'string' &&
+      (savedActiveDacId.startsWith('usb-') || savedActiveDacId.startsWith('android-usb-'));
     return {
       dsp: {
         ...DEFAULT_DSP_SETTINGS,
@@ -194,16 +215,18 @@ export function loadPersistedState(): PersistedState {
       },
       eqPresets:
         Array.isArray(parsed.eqPresets) && parsed.eqPresets.length > 0
-          ? parsed.eqPresets
+          ? [
+              ...parsed.eqPresets,
+              ...DEFAULT_EQ_PRESETS.filter(
+                (def) => !parsed.eqPresets!.some((saved) => saved.id === def.id)
+              ),
+            ]
           : DEFAULT_EQ_PRESETS,
-      dacProfiles:
-        Array.isArray(parsed.dacProfiles) && parsed.dacProfiles.length > 0
-          ? parsed.dacProfiles.map((d, idx) => ({
-              ...SEED_DAC_DEVICES[idx % SEED_DAC_DEVICES.length],
-              ...d,
-            }))
-          : SEED_DAC_DEVICES,
-      activeDacId: parsed.activeDacId || SEED_DAC_DEVICES[0].id,
+      dacProfiles: normalizedProfiles,
+      activeDacId:
+        savedActiveDacId && !isTransientUsbId
+          ? savedActiveDacId
+          : DEFAULT_INTERNAL_DAC_ID,
       librarySettings: {
         ...DEFAULT_LIBRARY_SETTINGS,
         ...parsed.librarySettings,
@@ -232,6 +255,14 @@ export function loadPersistedState(): PersistedState {
       savedCustomPlaylists: Array.isArray(parsed.savedCustomPlaylists)
         ? parsed.savedCustomPlaylists
         : fallback.savedCustomPlaylists,
+      lastPlaybackSession:
+        parsed.lastPlaybackSession && typeof parsed.lastPlaybackSession.trackId === 'string'
+          ? {
+              trackId: parsed.lastPlaybackSession.trackId,
+              positionSec: Math.max(0, Number(parsed.lastPlaybackSession.positionSec) || 0),
+              timestamp: Number(parsed.lastPlaybackSession.timestamp) || Date.now(),
+            }
+          : undefined,
       diagnosticLogs: Array.isArray(parsed.diagnosticLogs)
         ? parsed.diagnosticLogs.slice(-80)
         : fallback.diagnosticLogs,

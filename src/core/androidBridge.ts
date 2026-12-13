@@ -101,6 +101,8 @@ export interface VesperAndroidBridgeApi {
   getNativePlaybackSnapshot?: () => string;
   getAppVersionInfo?: () => string;
   downloadAndInstallApk?: (apkUrl: string, versionName: string) => boolean;
+  openSystemAudioEffects?: () => boolean;
+  getSystemAudioEffectsInfo?: () => string;
 }
 
 type IntOrNum = number;
@@ -475,6 +477,45 @@ export function triggerNativeApkUpdate(apkUrl: string, versionName: string): boo
   if (!bridge?.downloadAndInstallApk) return false;
   try {
     return Boolean(bridge.downloadAndInstallApk(apkUrl, versionName));
+  } catch {
+    return false;
+  }
+}
+
+export interface SystemAudioEffectsInfo {
+  supported: boolean;
+  panelTitle: string;
+  packageName: string;
+  isNativeEffectPanel: boolean;
+  manufacturer: string;
+}
+
+export function getSystemAudioEffectsInfo(): SystemAudioEffectsInfo | null {
+  const bridge = getAndroidBridge();
+  if (!bridge?.getSystemAudioEffectsInfo) return null;
+  try {
+    const raw = bridge.getSystemAudioEffectsInfo();
+    const parsed = JSON.parse(raw) as Partial<SystemAudioEffectsInfo>;
+    if (typeof parsed.supported === 'boolean' && typeof parsed.panelTitle === 'string') {
+      return {
+        supported: parsed.supported,
+        panelTitle: parsed.panelTitle,
+        packageName: typeof parsed.packageName === 'string' ? parsed.packageName : '',
+        isNativeEffectPanel: Boolean(parsed.isNativeEffectPanel),
+        manufacturer: typeof parsed.manufacturer === 'string' ? parsed.manufacturer : '',
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function openSystemAudioEffectsPanel(): boolean {
+  const bridge = getAndroidBridge();
+  if (!bridge?.openSystemAudioEffects) return false;
+  try {
+    return Boolean(bridge.openSystemAudioEffects());
   } catch {
     return false;
   }

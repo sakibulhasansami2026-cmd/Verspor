@@ -433,7 +433,7 @@ export function AppearanceSettingsPage({
                   Glass transparency
                 </div>
                 <p className="text-xs text-slate-500 dark:text-zinc-400">
-                  Control panel opacity from frosted tint to pure clear crystal without changing screen brightness.
+                  Adjust panel transparency from tinted (0%) to pure see-through crystal (100%) in both blur and no-blur modes.
                 </p>
               </div>
 
@@ -446,19 +446,21 @@ export function AppearanceSettingsPage({
                 <div
                   className="flex items-center justify-between rounded-xl px-4 py-2.5 text-white transition-colors duration-150"
                   style={{
-                    backgroundColor: `rgba(15, 18, 25, ${(
-                      0.86 * Math.pow(1 - theme.glassClarityPct / 100, 1.35)
+                    backgroundColor: `rgba(12, 15, 22, ${(
+                      0.78 * Math.pow(1 - theme.glassClarityPct / 100, 1.5)
                     ).toFixed(3)})`,
                     border: theme.glassOutlines
-                      ? `1px solid rgba(255, 255, 255, ${(0.18 + (theme.glassClarityPct / 100) * 0.26).toFixed(3)})`
+                      ? `1px solid rgba(255, 255, 255, ${(0.14 + (theme.glassClarityPct / 100) * 0.22).toFixed(3)})`
                       : '1px solid transparent',
                     backdropFilter: theme.alwaysUseBlur
-                      ? `blur(${Math.round(8 + (theme.glassClarityPct / 100) * 8)}px)`
+                      ? `blur(${Math.round(7 + (theme.glassClarityPct / 100) * 8)}px)`
                       : 'none',
                   }}
                 >
                   <span className="text-sm font-medium">Verspor Glass</span>
-                  <span className="font-mono text-xs tabular-nums">{theme.glassClarityPct}%</span>
+                  <span className="font-mono text-xs tabular-nums">
+                    {theme.glassClarityPct}%{theme.alwaysUseBlur ? '' : ' · No Blur'}
+                  </span>
                 </div>
               </div>
 
@@ -477,9 +479,25 @@ export function AppearanceSettingsPage({
                   className="vesper-slider w-full"
                 />
                 <div className="flex justify-between text-[11px] text-slate-500 dark:text-zinc-400">
-                  <span>Frosted (0%)</span>
+                  <span>Tinted (0%)</span>
                   <span>Pure Clear (100%)</span>
                 </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 pt-2">
+                <div className="min-w-0">
+                  <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                    Pure Transparent / Clear Glass (No Blur)
+                  </div>
+                  <div className="text-xs text-slate-500 dark:text-zinc-400">
+                    Turn off frosted blur and dial transparency above from subtle tint to 100% crystal clear.
+                  </div>
+                </div>
+                <GreenSwitch
+                  checked={!theme.alwaysUseBlur}
+                  label="Pure transparent clear glass no blur"
+                  onToggle={() => onUpdateTheme({ alwaysUseBlur: !theme.alwaysUseBlur })}
+                />
               </div>
             </div>
 

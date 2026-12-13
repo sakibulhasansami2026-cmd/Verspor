@@ -136,6 +136,11 @@ export function searchTracks(
     if (codecFilter === 'flac' && t.codec !== 'FLAC') return false;
     if (codecFilter === 'hires' && !isHiResTrack(t)) return false;
     if (codecFilter === 'dsd' && t.codec !== 'DSD') return false;
+    if (codecFilter === 'mp3' && t.codec !== 'MP3') return false;
+    if (codecFilter === 'opus' && t.codec !== 'OPUS') return false;
+    if (codecFilter === 'aac' && t.codec !== 'AAC') return false;
+    if (codecFilter === 'alac' && t.codec !== 'ALAC') return false;
+    if (codecFilter === 'wav' && t.codec !== 'WAV') return false;
 
     if (!q) return true;
     const haystack = `${t.title} ${t.artist} ${t.album} ${t.genre} ${t.codec} ${t.folderPath} ${t.fileName}`.toLowerCase();
@@ -459,6 +464,52 @@ export function computeAutoPreampDb(dsp: DspSettings): number {
   return Math.max(-12, -Math.round(maxPositiveGain * 10) / 10);
 }
 
+/**
+ * Estimates worst-case cumulative peak boost across overlapping bass, mid, and treble filters
+ * (GEQ/PEQ + Bass Boost + MSEB + Loudness) so bass-heavy tracks never clip into a limiter.
+ */
+export function computeCumulativeHeadroomDb(dsp: DspSettings): number {
+  let lowPeak = dsp.bassBoostDb > 0 ? dsp.bassBoostDb : 0;
+  let midPeak = 0;
+  let highPeak = 0;
+
+  if (dsp.loudnessEnabled) {
+    lowPeak += 3.2;
+    highPeak += 2.2;
+  }
+
+  if (dsp.mseb.enabled) {
+    if (dsp.mseb.bass > 0) lowPeak += dsp.mseb.bass * 0.8;
+    if (dsp.mseb.warmth > 0) midPeak += dsp.mseb.warmth * 0.65;
+    if (dsp.mseb.vocal > 0) midPeak += dsp.mseb.vocal * 0.6;
+    if (dsp.mseb.sibilance > 0) highPeak += dsp.mseb.sibilance * 0.65;
+    if (dsp.mseb.air > 0) highPeak += dsp.mseb.air * 0.75;
+  }
+
+  if (dsp.eqEnabled) {
+    if (dsp.eqMode === 'graphic') {
+      const g = dsp.bandGains;
+      const bandLow = Math.max(0, (g[0] ?? 0) + (g[1] ?? 0) * 0.55 + (g[2] ?? 0) * 0.25);
+      const bandMid = Math.max(0, (g[3] ?? 0) * 0.35 + (g[4] ?? 0) * 0.6 + (g[5] ?? 0) * 0.6 + (g[6] ?? 0) * 0.35);
+      const bandHigh = Math.max(0, (g[7] ?? 0) * 0.35 + (g[8] ?? 0) * 0.6 + (g[9] ?? 0));
+      lowPeak += Math.max(bandLow, Math.max(0, g[0] ?? 0, g[1] ?? 0, g[2] ?? 0));
+      midPeak += bandMid;
+      highPeak += Math.max(bandHigh, Math.max(0, g[8] ?? 0, g[9] ?? 0));
+    } else {
+      for (const band of dsp.parametricBands) {
+        if (!band.enabled || band.gainDb <= 0) continue;
+        if (band.freqHz < 220) lowPeak += band.gainDb * 0.85;
+        else if (band.freqHz < 3500) midPeak += band.gainDb * 0.75;
+        else highPeak += band.gainDb * 0.85;
+      }
+    }
+  }
+
+  const worstBand = Math.max(lowPeak, midPeak, highPeak);
+  if (worstBand <= 0.4) return 0;
+  return Math.max(-16, -Math.round((worstBand + 0.5) * 10) / 10);
+}
+
 export interface EffectiveDspChain {
   eqActive: boolean;
   eqMode: 'graphic' | 'parametric';
@@ -539,9 +590,11 @@ export interface NativeDspPayload {
   pureMode: boolean;
   speed: number;
   preampDb: number;
+  autoPreamp: boolean;
   replayGainDb: number;
   eqEnabled: boolean;
   eqMode: 'graphic' | 'parametric';
+  equalizerEngine: 'studio' | 'system';
   bandGains: number[];
   parametricBands: DspSettings['parametricBands'];
   msebFilters: MsebBiquadBand[];
@@ -555,6 +608,8 @@ export interface NativeDspPayload {
   limiterEnabled: boolean;
   digitalGainLinear: number;
   usbExclusiveMode: boolean;
+  gaplessPlayback?: boolean;
+  skipSilence?: boolean;
   repeatMode?: string;
   shuffle?: boolean;
 }
@@ -564,10 +619,12 @@ export function buildNativeDspPayload(params: {
   dsp: DspSettings;
   dac: DacDeviceProfile;
   useHardwareVolume: boolean;
+  gaplessPlayback?: boolean;
+  skipSilence?: boolean;
   repeatMode?: string;
   shuffle?: boolean;
 }): NativeDspPayload {
-  const { track, dsp, dac, useHardwareVolume, repeatMode, shuffle } = params;
+  const { track, dsp, dac, useHardwareVolume, gaplessPlayback, skipSilence, repeatMode, shuffle } = params;
   const effective = resolveEffectiveDsp(track, dsp, dac);
   const digitalGainLinear = useHardwareVolume
     ? 1.0
@@ -577,9 +634,11 @@ export function buildNativeDspPayload(params: {
     pureMode: effective.isBitPerfectPath,
     speed: dsp.playbackSpeed,
     preampDb: effective.effectivePreampDb,
+    autoPreamp: dsp.autoPreamp,
     replayGainDb: effective.effectiveReplayGainDb,
     eqEnabled: effective.eqActive,
     eqMode: effective.eqMode,
+    equalizerEngine: dsp.equalizerEngine ?? 'studio',
     bandGains: effective.effectiveBandGains,
     parametricBands: dsp.parametricBands,
     msebFilters: effective.msebFilters,
@@ -593,6 +652,8 @@ export function buildNativeDspPayload(params: {
     limiterEnabled: effective.limiterEnabled,
     digitalGainLinear,
     usbExclusiveMode: dac.usbExclusiveMode,
+    ...(gaplessPlayback !== undefined ? { gaplessPlayback } : {}),
+    ...(skipSilence !== undefined ? { skipSilence } : {}),
     ...(repeatMode ? { repeatMode } : {}),
     ...(shuffle !== undefined ? { shuffle } : {}),
   };
@@ -1071,7 +1132,7 @@ export function computeGlassSurfaceTokens(params: {
     const surfaceAlpha = Math.round(0.72 * Math.pow(1 - clarity, 1.45) * 1000) / 1000;
     const midAlpha = Math.round(surfaceAlpha * 0.84 * 1000) / 1000;
     const botAlpha = Math.round(surfaceAlpha * 0.92 * 1000) / 1000;
-    const subtleAlpha = Math.round((surfaceAlpha * 0.72 + 0.03) * 1000) / 1000;
+    const subtleAlpha = Math.round((surfaceAlpha * 0.72 + (1 - clarity) * 0.03) * 1000) / 1000;
     const outlineAlpha = params.glassOutlines
       ? Math.round((0.12 + clarity * 0.07) * 1000) / 1000
       : 0;
@@ -1088,11 +1149,11 @@ export function computeGlassSurfaceTokens(params: {
   }
 
   // Dark & AMOLED: crystal-clear tint strictly from 0.78 (frosted) -> 0.00 (pure clear)
-  // with crisp edge reflection and zero milky wash.
+  // with crisp edge reflection and zero milky wash, usable both with blur and no-blur.
   const surfaceAlpha = Math.round(0.78 * Math.pow(1 - clarity, 1.5) * 1000) / 1000;
   const midAlpha = Math.round(surfaceAlpha * 0.88 * 1000) / 1000;
   const botAlpha = Math.round(surfaceAlpha * 0.96 * 1000) / 1000;
-  const subtleAlpha = Math.round((surfaceAlpha * 0.76 + 0.015) * 1000) / 1000;
+  const subtleAlpha = Math.round((surfaceAlpha * 0.76 + (1 - clarity) * 0.015) * 1000) / 1000;
   const outlineAlpha = params.glassOutlines
     ? Math.round((0.14 + clarity * 0.08) * 1000) / 1000
     : 0;

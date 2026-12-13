@@ -24,7 +24,9 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.PlaybackParams
+import android.media.audiofx.AudioEffect
 import android.media.audiofx.Equalizer
+import android.media.audiofx.Virtualizer
 import android.net.Uri
 import android.os.Binder
 import android.os.Build
@@ -87,9 +89,13 @@ class VesperMediaService : Service() {
 
   private var mediaPlayer: MediaPlayer? = null
   private var equalizer: Equalizer? = null
+  private var virtualizer: Virtualizer? = null
+  private var equalizerSessionId: Int = AudioManager.AUDIO_SESSION_ID_GENERATE
+  private var activeEffectSessionId: Int = AudioManager.AUDIO_SESSION_ID_GENERATE
   private var usingDspEngine = true
   private var nativePlaybackActive = false
   private var isPrepared = false
+  private var gaplessPlayback = true
 
   private val queue: MutableList<NativeTrack> = mutableListOf()
   private var currentIndex: Int = -1
@@ -117,6 +123,7 @@ class VesperMediaService : Service() {
   private var lastTrackId: String? = null
   private var lastArtUrl: String? = null
   private var cachedBitmap: Bitmap? = null
+  private var fallbackBrandBitmap: Bitmap? = null
   private var isForegroundStarted = false
 
   private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
@@ -224,7 +231,14 @@ class VesperMediaService : Service() {
     notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
     usbUacController = UsbUacHardwareController(applicationContext)
-    dspEngine = VesperPcmDspEngine(applicationContext)
+    dspEngine = VesperPcmDspEngine(applicationContext).apply {
+      onAudioTrackSessionChanged = { sessionId ->
+        mainHandler.post {
+          openAudioEffectSession(sessionId)
+          syncSystemEqualizerForSession(sessionId)
+        }
+      }
+    }
 
     val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
     wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "VersporHiFi::PlaybackWakeLock").apply {
@@ -340,6 +354,7 @@ class VesperMediaService : Service() {
       audioManager.unregisterAudioDeviceCallback(outputDeviceCallback)
     } catch (_: Exception) {
     }
+    closeAudioEffectSession()
     dspEngine.release()
     releaseMediaPlayerFallback()
     usbUacController.release()
@@ -462,9 +477,13 @@ class VesperMediaService : Service() {
           if (obj.has("usbExclusiveMode")) {
             usbExclusiveMode = obj.optBoolean("usbExclusiveMode", usbExclusiveMode)
           }
+          if (obj.has("gaplessPlayback")) {
+            gaplessPlayback = obj.optBoolean("gaplessPlayback", gaplessPlayback)
+          }
           currentDspConfig = VesperPcmDspEngine.parseDspConfig(obj).copy(
             pureMode = pureMode,
-            speed = playbackSpeed
+            speed = playbackSpeed,
+            gaplessPlayback = gaplessPlayback
           )
         } catch (_: Exception) {
         }
@@ -479,6 +498,7 @@ class VesperMediaService : Service() {
         userPausedExplicitly = true
         pausedByTransientFocus = false
         nativePlaybackActive = false
+        closeAudioEffectSession()
         dspEngine.release()
         releaseMediaPlayerFallback()
         usbUacController.syncUnityLockForPlayback(false, usbExclusiveMode)
@@ -540,9 +560,7 @@ class VesperMediaService : Service() {
   }
 
   fun shouldInterceptHardwareVolumeKeys(): Boolean {
-    return volumeInterceptEnabled ||
-      (usbExclusiveMode && usbUacController.hasConnectedUsbDac()) ||
-      (usbExclusiveMode && usbUacController.isUacHardwareVolumeVerified())
+    return usbUacController.hasConnectedUsbDac() && (usbExclusiveMode || volumeInterceptEnabled)
   }
 
   fun getUsbHardwareStatusJson(): String {
@@ -551,7 +569,11 @@ class VesperMediaService : Service() {
 
   fun onUsbAudioDevicesChanged() {
     val preferred = usbUacController.findPreferredUsbOutputDeviceInfo()
-    dspEngine.setPreferredDevice(preferred)
+    if (preferred != null) {
+      dspEngine.forceDeviceRebind(preferred)
+    } else {
+      dspEngine.setPreferredDevice(null)
+    }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
       try {
         mediaPlayer?.setPreferredDevice(preferred)
@@ -647,18 +669,23 @@ class VesperMediaService : Service() {
       if (obj.has("usbExclusiveMode")) {
         usbExclusiveMode = obj.optBoolean("usbExclusiveMode", usbExclusiveMode)
       }
+      if (obj.has("gaplessPlayback")) {
+        gaplessPlayback = obj.optBoolean("gaplessPlayback", gaplessPlayback)
+      }
       val parsed = VesperPcmDspEngine.parseDspConfig(obj)
       val hasAnyBandGain = obj.has("bandGains")
       parsed.copy(
         pureMode = if (obj.has("pureMode")) parsed.pureMode else pureMode,
         speed = if (obj.has("speed")) parsed.speed else playbackSpeed,
-        bandGains = if (hasAnyBandGain) parsed.bandGains else bandGainsDb.copyOf()
+        bandGains = if (hasAnyBandGain) parsed.bandGains else bandGainsDb.copyOf(),
+        gaplessPlayback = gaplessPlayback
       )
     } catch (_: Exception) {
       VesperPcmDspEngine.DspConfig(
         pureMode = pureMode,
         speed = playbackSpeed,
-        bandGains = bandGainsDb.copyOf()
+        bandGains = bandGainsDb.copyOf(),
+        gaplessPlayback = gaplessPlayback
       )
     }
   }
@@ -918,7 +945,7 @@ class VesperMediaService : Service() {
     desiredPlaying = true
     userPausedExplicitly = false
     pausedByTransientFocus = false
-    prepareAndStartCurrentTrack(preserveAudioTrack = !fromUser)
+    prepareAndStartCurrentTrack(preserveAudioTrack = !fromUser && gaplessPlayback)
   }
 
   private fun skipPrevNative() {
@@ -955,9 +982,163 @@ class VesperMediaService : Service() {
   private fun applyActiveDspAndParams() {
     if (usingDspEngine) {
       dspEngine.updateDsp(currentDspConfig)
+      syncSystemEqualizerForSession(dspEngine.getAudioSessionId())
     } else {
       mediaPlayer?.let { applyMediaPlayerParamsAndEq(it) }
     }
+  }
+
+  fun getActiveAudioSessionId(): Int {
+    if (usingDspEngine) {
+      val id = dspEngine.getAudioSessionId()
+      if (id != AudioManager.AUDIO_SESSION_ID_GENERATE && id != 0) return id
+    }
+    val mpId = try {
+      mediaPlayer?.audioSessionId ?: AudioManager.AUDIO_SESSION_ID_GENERATE
+    } catch (_: Exception) {
+      AudioManager.AUDIO_SESSION_ID_GENERATE
+    }
+    if (mpId != AudioManager.AUDIO_SESSION_ID_GENERATE && mpId != 0) return mpId
+    return if (activeEffectSessionId != AudioManager.AUDIO_SESSION_ID_GENERATE) activeEffectSessionId else 0
+  }
+
+  private fun openAudioEffectSession(sessionId: Int) {
+    if (sessionId == AudioManager.AUDIO_SESSION_ID_GENERATE || sessionId == 0) return
+    if (activeEffectSessionId == sessionId) return
+    closeAudioEffectSession()
+    activeEffectSessionId = sessionId
+    try {
+      sendBroadcast(
+        Intent(AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION).apply {
+          putExtra(AudioEffect.EXTRA_AUDIO_SESSION, sessionId)
+          putExtra(AudioEffect.EXTRA_PACKAGE_NAME, packageName)
+          putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
+        }
+      )
+    } catch (_: Exception) {
+    }
+  }
+
+  private fun closeAudioEffectSession() {
+    val prev = activeEffectSessionId
+    if (prev == AudioManager.AUDIO_SESSION_ID_GENERATE || prev == 0) return
+    activeEffectSessionId = AudioManager.AUDIO_SESSION_ID_GENERATE
+    try {
+      sendBroadcast(
+        Intent(AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION).apply {
+          putExtra(AudioEffect.EXTRA_AUDIO_SESSION, prev)
+          putExtra(AudioEffect.EXTRA_PACKAGE_NAME, packageName)
+        }
+      )
+    } catch (_: Exception) {
+    }
+  }
+
+  private fun syncSystemEqualizerForSession(sessionId: Int) {
+    if (sessionId == AudioManager.AUDIO_SESSION_ID_GENERATE || sessionId == 0) return
+    val useSystemEq = !currentDspConfig.pureMode &&
+      currentDspConfig.equalizerEngine == "system" &&
+      currentDspConfig.eqEnabled
+
+    if (!useSystemEq) {
+      try {
+        equalizer?.enabled = false
+      } catch (_: Exception) {
+      }
+    } else {
+      if (equalizer == null || equalizerSessionId != sessionId) {
+        try {
+          equalizer?.release()
+        } catch (_: Exception) {
+        }
+        equalizer = null
+        try {
+          virtualizer?.release()
+        } catch (_: Exception) {
+        }
+        virtualizer = null
+        equalizerSessionId = sessionId
+        try {
+          equalizer = Equalizer(0, sessionId)
+        } catch (_: Exception) {
+        }
+        try {
+          virtualizer = Virtualizer(0, sessionId)
+        } catch (_: Exception) {
+        }
+      }
+
+      equalizer?.let { eq ->
+        try {
+          eq.enabled = true
+          val numBands = eq.numberOfBands.toInt()
+          if (numBands > 0) {
+            val range = eq.bandLevelRange
+            val minLevel = range[0].toInt()
+            val maxLevel = range[1].toInt()
+            val geqFreqs = doubleArrayOf(31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0)
+            val isParametric = currentDspConfig.eqMode == "parametric" && currentDspConfig.parametricSpecs.isNotEmpty()
+
+            for (b in 0 until numBands) {
+              val centerHz = (eq.getCenterFreq(b.toShort()) / 1000.0).coerceIn(20.0, 20000.0)
+              val eqContribution = if (isParametric) {
+                var sum = 0.0
+                for (pb in currentDspConfig.parametricSpecs) {
+                  val ratio = kotlin.math.abs(kotlin.math.ln(centerHz / pb.freqHz.coerceAtLeast(20.0)))
+                  val width = 1.1 / pb.q.coerceIn(0.3, 12.0)
+                  sum += when (pb.type) {
+                    "lowshelf" -> if (centerHz <= pb.freqHz * 1.4) pb.gainDb else pb.gainDb * kotlin.math.exp(-ratio * 2.0)
+                    "highshelf" -> if (centerHz >= pb.freqHz * 0.7) pb.gainDb else pb.gainDb * kotlin.math.exp(-ratio * 2.0)
+                    else -> pb.gainDb * kotlin.math.exp(-(ratio * ratio) / (width * width).coerceAtLeast(0.08))
+                  }
+                }
+                sum
+              } else {
+                interpolateBandGainHz(centerHz, geqFreqs, currentDspConfig.bandGains)
+              }
+              val gainDb = eqContribution +
+                (if (currentDspConfig.bassBoostDb > 0.1 && centerHz <= 140.0) currentDspConfig.bassBoostDb * 0.7 else 0.0)
+              val millibels = (gainDb * 100.0).toInt().coerceIn(minLevel, maxLevel)
+              eq.setBandLevel(b.toShort(), millibels.toShort())
+            }
+          }
+        } catch (_: Exception) {
+        }
+      }
+    }
+
+    // Native Virtualizer follows spatial setting when System EQ mode is selected
+    try {
+      val virtActive = !currentDspConfig.pureMode &&
+        currentDspConfig.equalizerEngine == "system" &&
+        currentDspConfig.virtualizerPct > 5.0
+      virtualizer?.let { virt ->
+        virt.enabled = virtActive
+        if (virtActive && virt.strengthSupported) {
+          val strength = (currentDspConfig.virtualizerPct * 10.0).toInt().coerceIn(0, 1000).toShort()
+          virt.setStrength(strength)
+        }
+      }
+    } catch (_: Exception) {
+    }
+  }
+
+  private fun interpolateBandGainHz(freqHz: Double, freqs: DoubleArray, gains: DoubleArray): Double {
+    if (gains.isEmpty()) return 0.0
+    if (freqHz <= freqs.first()) return gains.first()
+    if (freqHz >= freqs.last()) return gains.last()
+    val logF = kotlin.math.ln(freqHz)
+    for (i in 0 until freqs.size - 1) {
+      val f0 = freqs[i]
+      val f1 = freqs[i + 1]
+      if (freqHz in f0..f1) {
+        val t = (logF - kotlin.math.ln(f0)) / (kotlin.math.ln(f1) - kotlin.math.ln(f0))
+        val g0 = gains.getOrNull(i) ?: 0.0
+        val g1 = gains.getOrNull(i + 1) ?: 0.0
+        return g0 + (g1 - g0) * t
+      }
+    }
+    return 0.0
   }
 
   private fun applyMediaPlayerParamsAndEq(mp: MediaPlayer) {
@@ -970,28 +1151,8 @@ class VesperMediaService : Service() {
       } catch (_: Exception) {
       }
     }
-    if (equalizer == null) {
-      try {
-        equalizer = Equalizer(0, mp.audioSessionId)
-      } catch (_: Exception) {
-      }
-    }
-    val eq = equalizer ?: return
-    try {
-      eq.enabled = !pureMode
-      if (pureMode) return
-      val numBands = eq.numberOfBands.toInt()
-      val range = eq.bandLevelRange
-      val minLevel = range[0].toInt()
-      val maxLevel = range[1].toInt()
-      for (b in 0 until numBands) {
-        val mappedIdx = ((b.toDouble() / numBands.coerceAtLeast(1)) * bandGainsDb.size).toInt()
-          .coerceIn(0, bandGainsDb.size - 1)
-        val millibels = (bandGainsDb[mappedIdx] * 100.0).toInt().coerceIn(minLevel, maxLevel)
-        eq.setBandLevel(b.toShort(), millibels.toShort())
-      }
-    } catch (_: Exception) {
-    }
+    openAudioEffectSession(mp.audioSessionId)
+    syncSystemEqualizerForSession(mp.audioSessionId)
   }
 
   private fun parseBandGains(jsonStr: String) {
@@ -1006,7 +1167,7 @@ class VesperMediaService : Service() {
 
   private fun updateMediaSessionVolumeRouting() {
     val shouldUseRemote = usbExclusiveMode &&
-      (usbUacController.hasConnectedUsbDac() || volumeInterceptEnabled) &&
+      usbUacController.hasConnectedUsbDac() &&
       (desiredPlaying || mediaSession.isActive)
 
     if (shouldUseRemote) {
@@ -1168,6 +1329,19 @@ class VesperMediaService : Service() {
     }
   }
 
+  private fun getFallbackBrandArtwork(): Bitmap? {
+    fallbackBrandBitmap?.let { return it }
+    return try {
+      val bmp = BitmapFactory.decodeResource(resources, R.drawable.vesper_notification_fallback_art)
+      if (bmp != null) {
+        fallbackBrandBitmap = bmp
+      }
+      bmp
+    } catch (_: Exception) {
+      null
+    }
+  }
+
   private fun publishMetadataAndNotification(
     title: String,
     artist: String,
@@ -1176,18 +1350,19 @@ class VesperMediaService : Service() {
     isPlaying: Boolean,
     artwork: Bitmap?
   ) {
+    val resolvedArtwork = artwork ?: getFallbackBrandArtwork()
     val metaBuilder = MediaMetadataCompat.Builder()
       .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
       .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, artist)
       .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, album)
       .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, durationMs)
-    if (artwork != null) {
-      metaBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, artwork)
-      metaBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON, artwork)
+    if (resolvedArtwork != null) {
+      metaBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, resolvedArtwork)
+      metaBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON, resolvedArtwork)
     }
     mediaSession.setMetadata(metaBuilder.build())
 
-    val notification = buildMediaNotification(title, artist, album, isPlaying, artwork)
+    val notification = buildMediaNotification(title, artist, album, isPlaying, resolvedArtwork)
     if (isPlaying && !isForegroundStarted) {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
@@ -1340,6 +1515,11 @@ class VesperMediaService : Service() {
     } catch (_: Exception) {
     }
     equalizer = null
+    try {
+      virtualizer?.release()
+    } catch (_: Exception) {
+    }
+    virtualizer = null
     try {
       mediaPlayer?.release()
     } catch (_: Exception) {

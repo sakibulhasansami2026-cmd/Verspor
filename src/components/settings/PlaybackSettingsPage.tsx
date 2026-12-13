@@ -1,4 +1,6 @@
-import { ArrowLeft, Check, ChevronRight } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { ArrowLeft, Check, ChevronRight, Volume2 } from 'lucide-react';
+import { getSystemAudioEffectsInfo, openSystemAudioEffectsPanel } from '../../core/androidBridge';
 import {
   LYRICS_ANIMATION_OPTIONS,
   resolveLyricsAnimationStyle,
@@ -20,6 +22,7 @@ interface PlaybackSettingsPageProps {
   accentColor: string;
   onUpdateSettings: (patch: Partial<LibrarySettings>) => void;
   onUpdateDsp: (patch: Partial<DspSettings>) => void;
+  onUpdateDac: (id: string, patch: Partial<DacDeviceProfile>) => void;
   onOpenEqualizer: () => void;
   onOpenDac: () => void;
   onOpenStats: () => void;
@@ -62,11 +65,18 @@ export function PlaybackSettingsPage({
   accentColor,
   onUpdateSettings,
   onUpdateDsp,
+  onUpdateDac,
   onOpenEqualizer,
   onOpenDac,
   onOpenStats,
   onBack,
 }: PlaybackSettingsPageProps) {
+  const [effectsNotice, setEffectsNotice] = useState<string | null>(null);
+  const systemEffectsInfo = useMemo(() => getSystemAudioEffectsInfo(), []);
+  const isGaplessActive = settings.gaplessPlayback && !settings.autoMixEnabled && dsp.crossfadeSec === 0;
+  const isHiResBitPerfectActive = dsp.pureMode && activeDac.bitPerfectEnabled;
+  const isSpatialActive =
+    settings.spatialAudio && !dsp.pureMode && (dsp.virtualizerPct > 0 || dsp.crossfeedPct > 0);
   return (
     <section className="mx-auto max-w-3xl space-y-6 min-w-0">
       <div className="space-y-2">
@@ -663,11 +673,16 @@ export function PlaybackSettingsPage({
             </div>
           </div>
           <GreenSwitch
-            checked={!settings.autoMixEnabled && dsp.crossfadeSec === 0}
+            checked={isGaplessActive}
             label="Gapless playback"
             onToggle={() => {
-              onUpdateSettings({ autoMixEnabled: false });
-              onUpdateDsp({ crossfadeSec: 0 });
+              const next = !isGaplessActive;
+              if (next) {
+                onUpdateSettings({ gaplessPlayback: true, autoMixEnabled: false });
+                onUpdateDsp({ crossfadeSec: 0 });
+              } else {
+                onUpdateSettings({ gaplessPlayback: false });
+              }
             }}
           />
         </div>
@@ -684,7 +699,10 @@ export function PlaybackSettingsPage({
             label="AutoMix"
             onToggle={() => {
               const next = !settings.autoMixEnabled;
-              onUpdateSettings({ autoMixEnabled: next });
+              onUpdateSettings({
+                autoMixEnabled: next,
+                gaplessPlayback: next ? false : settings.gaplessPlayback,
+              });
               onUpdateDsp({ crossfadeSec: next ? Math.max(4, dsp.crossfadeSec) : 0 });
             }}
           />
@@ -705,9 +723,18 @@ export function PlaybackSettingsPage({
               </div>
             </div>
             <GreenSwitch
-              checked={dsp.pureMode}
+              checked={isHiResBitPerfectActive}
               label="Hi-res and bit-perfect audio"
-              onToggle={() => onUpdateDsp({ pureMode: !dsp.pureMode })}
+              onToggle={() => {
+                const nextPure = !isHiResBitPerfectActive;
+                if (nextPure) {
+                  onUpdateDac(activeDac.id, { bitPerfectEnabled: true });
+                  onUpdateSettings({ spatialAudio: false });
+                  onUpdateDsp({ pureMode: true, crossfeedPct: 0, virtualizerPct: 0 });
+                } else {
+                  onUpdateDsp({ pureMode: false });
+                }
+              }}
             />
           </div>
 
@@ -729,19 +756,68 @@ export function PlaybackSettingsPage({
             <div className="min-w-0">
               <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">Spatial audio</div>
               <div className="text-xs text-slate-500 dark:text-zinc-400">
-                Enable gentle binaural headphone crossfeed staging
+                Widen stereo stage with Mid-Side virtualizer and binaural headphone crossfeed
               </div>
             </div>
             <GreenSwitch
-              checked={settings.spatialAudio}
+              checked={isSpatialActive}
               label="Spatial audio"
               onToggle={() => {
-                const next = !settings.spatialAudio;
+                const next = !isSpatialActive;
                 onUpdateSettings({ spatialAudio: next });
-                onUpdateDsp({ crossfeedPct: next ? 30 : 0 });
+                onUpdateDsp({
+                  pureMode: next ? false : dsp.pureMode,
+                  virtualizerPct: next ? 45 : 0,
+                  crossfeedPct: next ? 30 : 0,
+                });
               }}
             />
           </div>
+
+          {(systemEffectsInfo === null || systemEffectsInfo.supported) && (
+            <div className="pt-4 space-y-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const opened = openSystemAudioEffectsPanel();
+                  if (!opened) {
+                    setEffectsNotice(
+                      systemEffectsInfo === null
+                        ? 'Phone sound effects launch automatically inside the Android APK for whatever engine your device supports.'
+                        : 'This phone does not expose an external audio effects panel. Use Verspor Equalizer above.'
+                    );
+                  } else {
+                    setEffectsNotice(null);
+                  }
+                }}
+                className="flex w-full min-h-[44px] items-center justify-between gap-3 text-left hover:opacity-85"
+              >
+                <div className="min-w-0">
+                  <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                    {systemEffectsInfo?.panelTitle ?? 'Phone Sound Effects & OEM Equalizer'}
+                  </div>
+                  <div className="text-xs text-slate-500 dark:text-zinc-400">
+                    {systemEffectsInfo
+                      ? systemEffectsInfo.isNativeEffectPanel
+                        ? `Open your phone’s built-in ${systemEffectsInfo.panelTitle} panel attached to Verspor’s audio session`
+                        : `Open ${systemEffectsInfo.panelTitle} for device audio adjustments`
+                      : 'Automatically detects Dolby Atmos, DeepField, SoundAlive, Xiaomi Sound, or MusicFX in Android APK'}
+                  </div>
+                </div>
+                <span
+                  className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-slate-100 dark:bg-white/[0.08]"
+                  style={{ color: accentColor }}
+                >
+                  <Volume2 className="h-4 w-4" aria-hidden="true" />
+                </span>
+              </button>
+              {effectsNotice && (
+                <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-slate-700 dark:text-amber-200">
+                  {effectsNotice}
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="flex items-center justify-between gap-3 pt-4">
             <div className="min-w-0">

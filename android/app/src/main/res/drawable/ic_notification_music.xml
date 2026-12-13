@@ -5,7 +5,12 @@
   android:viewportWidth="24"
   android:viewportHeight="24"
   android:tint="#FFFFFF">
+  <!-- Sweeping V Ribbon Arm -->
   <path
     android:fillColor="#FFFFFF"
-    android:pathData="M12,3v10.55c-0.59,-0.34 -1.27,-0.55 -2,-0.55 -2.21,0 -4,1.79 -4,4s1.79,4 4,4 4,-1.79 4,-4V7h4V3h-6z" />
+    android:pathData="M1.6,3.2 C2.8,3.0 5.7,3.0 6.8,3.6 C8.1,4.3 9.0,6.2 10.6,9.5 L12.9,14.5 C13.5,15.8 14.3,16.4 15.2,15.9 L20.1,13.3 C18.2,15.5 14.9,18.7 13.5,20.0 C12.0,21.4 10.1,21.4 8.7,19.4 C6.9,16.8 3.6,8.9 1.6,3.2 Z" />
+  <!-- Rounded Play Triangle -->
+  <path
+    android:fillColor="#FFFFFF"
+    android:pathData="M13.8,4.6 C13.8,3.1 15.4,2.2 16.7,3.0 L21.7,6.2 C22.9,7.0 22.9,8.7 21.7,9.5 L16.7,12.7 C15.4,13.5 13.8,12.6 13.8,11.1 Z" />
 </vector>

@@ -12,7 +12,7 @@ import {
   Sun,
   X,
 } from 'lucide-react';
-import { formatDuration, formatTrackSpec, shouldScrollMarqueeTitle } from '../core/libraryEngine';
+import { formatDuration, formatTrackSpec } from '../core/libraryEngine';
 import type { DacDeviceProfile, DspSettings, Track } from '../core/types';
 import { AlbumCover } from './AlbumCover';
 
@@ -60,7 +60,6 @@ export function CarModeOverlay({
   const activeColor = amberNight ? '#f59e0b' : accentColor;
   const activeInk = amberNight ? '#090a0f' : accentInkColor;
   const isFavorite = (track?.rating ?? 0) >= 5;
-  const isScrollingTitle = track ? shouldScrollMarqueeTitle(track.title) : false;
 
   const abReady = abRepeat.aSec !== null && abRepeat.bSec !== null;
   const dur = Math.max(1, track?.durationSec ?? 1);
@@ -142,9 +141,7 @@ export function CarModeOverlay({
 
           <div className="w-full space-y-2 overflow-hidden px-2">
             <h2
-              className={`font-display text-3xl sm:text-4xl font-bold tracking-tight ${
-                isScrollingTitle ? 'truncate' : 'truncate'
-              }`}
+              className="truncate font-display text-3xl sm:text-4xl font-bold tracking-tight"
               style={{ color: amberNight ? '#fde68a' : '#ffffff' }}
             >
               {track.title}
