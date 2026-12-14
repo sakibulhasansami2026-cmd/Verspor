@@ -69,7 +69,8 @@ class VesperMediaService : Service() {
     val artist: String,
     val album: String,
     val artUrl: String,
-    val durationSec: Double
+    val durationSec: Double,
+    val specLine: String = ""
   )
 
   inner class LocalBinder : Binder() {
@@ -124,6 +125,7 @@ class VesperMediaService : Service() {
   private var lastTitle: String? = null
   private var lastArtist: String? = null
   private var lastArtUrl: String? = null
+  private var lastSpecLine: String = ""
   private var cachedBitmap: Bitmap? = null
   private var fallbackBrandBitmap: Bitmap? = null
   private var isForegroundStarted = false
@@ -326,11 +328,12 @@ class VesperMediaService : Service() {
         stopForegroundCompat()
       }
     }
-    return START_STICKY
+    return START_NOT_STICKY
   }
 
   override fun onTaskRemoved(rootIntent: Intent?) {
-    // Keep foreground music service alive when user removes app from Recents ONLY while playing
+    // Keep foreground music service alive when user removes app from Recents ONLY while actively playing.
+    // If paused or idle, clean up foreground notification and stop service so nothing lingers in background.
     if (desiredPlaying && nativePlaybackActive) {
       val track = currentTrack()
       if (track != null) {
@@ -343,6 +346,9 @@ class VesperMediaService : Service() {
           cachedBitmap
         )
       }
+    } else {
+      stopForegroundCompat()
+      stopSelf()
     }
     super.onTaskRemoved(rootIntent)
   }
@@ -374,7 +380,8 @@ class VesperMediaService : Service() {
       lastTitle ?: "Verspor Hi-Fi",
       lastArtist ?: "Tap to play lossless audio",
       false,
-      cachedBitmap ?: getFallbackBrandArtwork()
+      cachedBitmap ?: getFallbackBrandArtwork(),
+      lastSpecLine
     )
     super.onDestroy()
   }
@@ -405,7 +412,8 @@ class VesperMediaService : Service() {
             artist = o.optString("artist", "Unknown Artist"),
             album = o.optString("album", ""),
             artUrl = o.optString("artUrl", ""),
-            durationSec = o.optDouble("durationSec", 180.0).coerceAtLeast(1.0)
+            durationSec = o.optDouble("durationSec", 180.0).coerceAtLeast(1.0),
+            specLine = o.optString("specLine", "")
           )
         )
       }
@@ -443,7 +451,20 @@ class VesperMediaService : Service() {
           mediaPlayer?.setVolume(1f, 1f)
         } catch (_: Exception) {
         }
+        if (extraJson.isNotBlank() && extraJson.startsWith("{")) {
+          try {
+            val obj = JSONObject(extraJson)
+            if (obj.has("startSec")) {
+              val requestedSec = obj.optDouble("startSec", -1.0)
+              if (requestedSec >= 0.0 && (!isPrepared || (usingDspEngine && !dspEngine.isPrepared()))) {
+                pendingSeekMs = (requestedSec * 1000.0).toInt().coerceAtLeast(0)
+              }
+            }
+          } catch (_: Exception) {
+          }
+        }
         if (!nativePlaybackActive && queue.isNotEmpty()) {
+          nativePlaybackActive = true
           desiredPlaying = true
           userPausedExplicitly = false
           pausedByTransientFocus = false
@@ -609,7 +630,14 @@ class VesperMediaService : Service() {
   }
 
   fun getUsbHardwareStatusJson(): String {
-    return usbUacController.getStatusJson(usbExclusiveMode)
+    return usbUacController.getStatusJson(
+      usbExclusive = usbExclusiveMode,
+      driverPath = currentDspConfig.driverPath,
+      bitPerfectMixerActive = dspEngine.isBitPerfectMixerActive(),
+      mixerModeLabel = dspEngine.getMixerModeLabel(),
+      activeOutputRateHz = dspEngine.getOutputSampleRateHz(),
+      activeOutputBitDepth = dspEngine.getOutputBitDepth()
+    )
   }
 
   fun onUsbAudioDevicesChanged() {
@@ -648,15 +676,17 @@ class VesperMediaService : Service() {
 
   fun getPlaybackSnapshotJson(): String {
     val track = currentTrack()
-    val posSec = if (nativePlaybackActive && isPrepared) {
-      if (usingDspEngine) {
+    val posSec = if (nativePlaybackActive) {
+      if (usingDspEngine && (isPrepared || dspEngine.getCurrentPositionMs() > 0L)) {
         dspEngine.getCurrentPositionMs().coerceAtLeast(0L) / 1000.0
-      } else {
+      } else if (!usingDspEngine && isPrepared) {
         try {
           (mediaPlayer?.currentPosition ?: pendingSeekMs).coerceAtLeast(0) / 1000.0
         } catch (_: Exception) {
           pendingSeekMs / 1000.0
         }
+      } else {
+        pendingSeekMs / 1000.0
       }
     } else {
       pendingSeekMs / 1000.0
@@ -674,6 +704,16 @@ class VesperMediaService : Service() {
       .put("bitDepth", telemetry?.bitDepth ?: JSONObject.NULL)
       .put("bitrateKbps", telemetry?.bitrateKbps ?: JSONObject.NULL)
       .put("channels", telemetry?.channels ?: JSONObject.NULL)
+      .put(
+        "outputSampleRateHz",
+        if (usingDspEngine && isPrepared) dspEngine.getOutputSampleRateHz().takeIf { it > 0 } ?: JSONObject.NULL else JSONObject.NULL
+      )
+      .put(
+        "outputBitDepth",
+        if (usingDspEngine && isPrepared) dspEngine.getOutputBitDepth().takeIf { it > 0 } ?: JSONObject.NULL else JSONObject.NULL
+      )
+      .put("bitPerfectMixerActive", usingDspEngine && isPrepared && dspEngine.isBitPerfectMixerActive())
+      .put("mixerModeLabel", if (usingDspEngine && isPrepared) dspEngine.getMixerModeLabel() else JSONObject.NULL)
       .put("rmsL", rms.first)
       .put("rmsR", rms.second)
       .toString()
@@ -771,8 +811,8 @@ class VesperMediaService : Service() {
         mainHandler.post {
           if (!nativePlaybackActive || !usingDspEngine) return@post
           isPrepared = true
-          pendingSeekMs = 0
           if (desiredPlaying) {
+            pendingSeekMs = 0
             startPositionLoop()
           }
           publishCurrentNativeState(notifyUi = true)
@@ -907,6 +947,22 @@ class VesperMediaService : Service() {
   }
 
   private fun pauseNative(userInitiated: Boolean) {
+    // Capture live playback position BEFORE stopping loop or pausing underlying engine
+    val capturedMs = if (isPrepared) {
+      if (usingDspEngine) {
+        dspEngine.getCurrentPositionMs().coerceAtLeast(0L).toInt()
+      } else {
+        try {
+          (mediaPlayer?.currentPosition ?: pendingSeekMs).coerceAtLeast(0)
+        } catch (_: Exception) {
+          pendingSeekMs
+        }
+      }
+    } else {
+      pendingSeekMs
+    }
+    pendingSeekMs = capturedMs
+
     desiredPlaying = false
     if (userInitiated) {
       userPausedExplicitly = true
@@ -929,7 +985,18 @@ class VesperMediaService : Service() {
     usbUacController.syncUnityLockForPlayback(false, usbExclusiveMode)
     if (userInitiated) {
       abandonAudioFocusCompat()
-      mediaSession.isActive = false
+    }
+    // Keep mediaSession active while a native track is loaded/paused so lockscreen/notification Play/Pause
+    // stays bound cleanly, while detaching foreground priority so paused state never behaves like active playback.
+    mediaSession.isActive = nativePlaybackActive && currentTrack() != null
+    if (isForegroundStarted) {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+        stopForeground(STOP_FOREGROUND_DETACH)
+      } else {
+        @Suppress("DEPRECATION")
+        stopForeground(false)
+      }
+      isForegroundStarted = false
     }
     updateMediaSessionVolumeRouting()
     releaseWakeLock()
@@ -1255,7 +1322,23 @@ class VesperMediaService : Service() {
     mainHandler.postDelayed(positionSyncRunnable, 200L)
   }
 
+  private fun resolveSpecLine(fallbackSpec: String = ""): String {
+    if (nativePlaybackActive && usingDspEngine && isPrepared) {
+      val tel = dspEngine.getStreamTelemetry()
+      val outRate = dspEngine.getOutputSampleRateHz()
+      val outBits = dspEngine.getOutputBitDepth()
+      if (tel != null && tel.sampleRateHz > 0) {
+        val khzStr = if (outRate > 0) String.format("%.1f", outRate / 1000.0) else String.format("%.1f", tel.sampleRateHz / 1000.0)
+        val bits = if (outBits > 0) outBits else tel.bitDepth
+        val bpTag = if (dspEngine.isBitPerfectMixerActive()) " · Bit-Perfect" else ""
+        return "${bits}-bit / ${khzStr} kHz$bpTag"
+      }
+    }
+    return fallbackSpec.ifBlank { lastSpecLine }
+  }
+
   private fun publishTrackMetadataQuick(track: NativeTrack) {
+    val spec = resolveSpecLine(track.specLine)
     updateTrackArtAndNotify(
       trackId = track.id,
       title = track.title,
@@ -1264,7 +1347,8 @@ class VesperMediaService : Service() {
       artUrl = track.artUrl,
       durationMs = (track.durationSec * 1000.0).toLong().coerceAtLeast(1000L),
       positionMs = pendingSeekMs.toLong(),
-      isPlaying = desiredPlaying
+      isPlaying = desiredPlaying,
+      specLine = spec
     )
   }
 
@@ -1284,6 +1368,7 @@ class VesperMediaService : Service() {
       pendingSeekMs.toLong()
     }
     val durMs = currentDurationMs(track)
+    val spec = resolveSpecLine(track.specLine)
     updateTrackArtAndNotify(
       trackId = track.id,
       title = track.title,
@@ -1292,7 +1377,8 @@ class VesperMediaService : Service() {
       artUrl = track.artUrl,
       durationMs = durMs,
       positionMs = posMs,
-      isPlaying = desiredPlaying
+      isPlaying = desiredPlaying,
+      specLine = spec
     )
     if (notifyUi) {
       onNativeStateChanged?.invoke(getPlaybackSnapshotJson())
@@ -1311,6 +1397,7 @@ class VesperMediaService : Service() {
     val artist = payload.optString("artist", "Lossless Audio")
     val album = payload.optString("album", "")
     val artUrl = payload.optString("artUrl", "")
+    val specLine = payload.optString("specLine", "")
     val durationMs = (payload.optDouble("durationSec", 0.0) * 1000.0).toLong().coerceAtLeast(1000L)
     val positionMs = (payload.optDouble("positionSec", 0.0) * 1000.0).toLong().coerceAtLeast(0L)
     val isPlaying = payload.optBoolean("isPlaying", false)
@@ -1323,7 +1410,7 @@ class VesperMediaService : Service() {
       usbUacController.syncUnityLockForPlayback(true, usbExclusiveMode)
     }
     updateMediaSessionVolumeRouting()
-    updateTrackArtAndNotify(trackId, title, artist, album, artUrl, durationMs, positionMs, isPlaying)
+    updateTrackArtAndNotify(trackId, title, artist, album, artUrl, durationMs, positionMs, isPlaying, specLine)
   }
 
   private fun updateTrackArtAndNotify(
@@ -1334,7 +1421,8 @@ class VesperMediaService : Service() {
     artUrl: String,
     durationMs: Long,
     positionMs: Long,
-    isPlaying: Boolean
+    isPlaying: Boolean,
+    specLine: String = ""
   ) {
     val actions = PlaybackStateCompat.ACTION_PLAY or
       PlaybackStateCompat.ACTION_PAUSE or
@@ -1357,10 +1445,13 @@ class VesperMediaService : Service() {
     val trackChanged = trackId != lastTrackId || artUrl != lastArtUrl
     lastTrackId = trackId
     lastArtUrl = artUrl
+    if (specLine.isNotBlank()) {
+      lastSpecLine = specLine
+    }
 
     if (trackChanged) {
       cachedBitmap = null
-      publishMetadataAndNotification(title, artist, album, durationMs, isPlaying, null)
+      publishMetadataAndNotification(title, artist, album, durationMs, isPlaying, null, specLine)
       if (artUrl.isNotEmpty()) {
         artExecutor.execute {
           val bmp = loadArtworkBitmap(artUrl)
@@ -1368,14 +1459,14 @@ class VesperMediaService : Service() {
             mainHandler.post {
               if (lastTrackId == trackId) {
                 cachedBitmap = bmp
-                publishMetadataAndNotification(title, artist, album, durationMs, isPlaying, bmp)
+                publishMetadataAndNotification(title, artist, album, durationMs, isPlaying, bmp, specLine)
               }
             }
           }
         }
       }
     } else {
-      publishMetadataAndNotification(title, artist, album, durationMs, isPlaying, cachedBitmap)
+      publishMetadataAndNotification(title, artist, album, durationMs, isPlaying, cachedBitmap, specLine)
     }
   }
 
@@ -1398,10 +1489,14 @@ class VesperMediaService : Service() {
     album: String,
     durationMs: Long,
     isPlaying: Boolean,
-    artwork: Bitmap?
+    artwork: Bitmap?,
+    specLine: String = lastSpecLine
   ) {
     lastTitle = title
     lastArtist = artist
+    if (specLine.isNotBlank()) {
+      lastSpecLine = specLine
+    }
     val resolvedArtwork = artwork ?: getFallbackBrandArtwork()
     val metaBuilder = MediaMetadataCompat.Builder()
       .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
@@ -1431,7 +1526,8 @@ class VesperMediaService : Service() {
       title,
       artist,
       isPlaying,
-      resolvedArtwork
+      resolvedArtwork,
+      lastSpecLine
     )
   }
 
@@ -1600,7 +1696,8 @@ class VesperMediaService : Service() {
       lastTitle ?: "Verspor Hi-Fi",
       lastArtist ?: "Tap to play lossless audio",
       false,
-      cachedBitmap ?: getFallbackBrandArtwork()
+      cachedBitmap ?: getFallbackBrandArtwork(),
+      lastSpecLine
     )
   }
 

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ArrowLeft, Check, Headphones, Plus, RotateCcw, Save, Search, ShieldCheck, Sliders, Sparkles, Trash2, Upload, Volume2 } from 'lucide-react';
+import { ArrowLeft, Check, Headphones, Music2, Plus, RotateCcw, Save, Search, ShieldCheck, Sliders, Sparkles, Trash2, Upload, Volume2 } from 'lucide-react';
 import { getSystemAudioEffectsInfo, openSystemAudioEffectsPanel } from '../core/androidBridge';
 import {
   AUTO_EQ_PROFILES,
@@ -18,12 +18,14 @@ import type {
   ParametricFilterType,
   ReplayGainMode,
   ResamplerQuality,
+  ReverbPreset,
 } from '../core/types';
 
 interface EqualizerViewProps {
   dsp: DspSettings;
   presets: EqPreset[];
   isDacBitPerfect: boolean;
+  savedProfileDeviceName?: string | null;
   accentColor: string;
   accentInkColor: string;
   onChangeDsp: (patch: Partial<DspSettings>) => void;
@@ -42,6 +44,7 @@ export function EqualizerView({
   dsp,
   presets,
   isDacBitPerfect,
+  savedProfileDeviceName = null,
   accentColor,
   accentInkColor,
   onChangeDsp,
@@ -619,11 +622,15 @@ export function EqualizerView({
                       onChangeDsp({
                         mseb: {
                           enabled: false,
+                          overallTemp: 0,
                           bass: 0,
+                          bassTexture: 0,
                           warmth: 0,
                           vocal: 0,
-                          air: 0,
+                          femaleOvertones: 0,
+                          sibilanceLf: 0,
                           sibilance: 0,
+                          air: 0,
                           soundstage: 0,
                         },
                       })
@@ -636,18 +643,22 @@ export function EqualizerView({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                 {(
                   [
-                    { key: 'bass', label: 'Overall Bass (Sub & Punch)', left: 'Lean', right: 'Deep', min: -10, max: 10 },
-                    { key: 'warmth', label: 'Temperature / Warmth', left: 'Cool', right: 'Warm', min: -10, max: 10 },
-                    { key: 'vocal', label: 'Vocal Presence', left: 'Recessed', right: 'Forward', min: -10, max: 10 },
-                    { key: 'air', label: 'Ultra-High Air', left: 'Smooth', right: 'Airy', min: -10, max: 10 },
-                    { key: 'sibilance', label: 'Sibilance / Crispness', left: 'Softened', right: 'Crisp', min: -10, max: 10 },
-                    { key: 'soundstage', label: 'Soundstage Spatial Width', left: 'Intimate', right: 'Wide', min: 0, max: 100 },
+                    { key: 'overallTemp', label: 'Overall Temperature', left: 'Cool', right: 'Warm', min: -10, max: 10 },
+                    { key: 'bass', label: 'Bass Extension', left: 'Light', right: 'Deep', min: -10, max: 10 },
+                    { key: 'bassTexture', label: 'Bass Texture', left: 'Fast', right: 'Lush', min: -10, max: 10 },
+                    { key: 'warmth', label: 'Note Thickness', left: 'Thin', right: 'Thick', min: -10, max: 10 },
+                    { key: 'vocal', label: 'Vocals (Mid Presence)', left: 'Recessed', right: 'Forward', min: -10, max: 10 },
+                    { key: 'femaleOvertones', label: 'Female Overtones', left: 'Dry', right: 'Bright', min: -10, max: 10 },
+                    { key: 'sibilanceLf', label: 'Sibilance LF (5.2 kHz)', left: 'Soft', right: 'Crisp', min: -10, max: 10 },
+                    { key: 'sibilance', label: 'Sibilance HF (7.8 kHz)', left: 'Smooth', right: 'Crisp', min: -10, max: 10 },
+                    { key: 'air', label: 'HF Impulse & Air', left: 'Dark', right: 'Airy', min: -10, max: 10 },
+                    { key: 'soundstage', label: 'Soundstage / Crossfeed', left: 'Intimate', right: 'Wide', min: 0, max: 100 },
                   ] as const
                 ).map((item) => {
-                  const val = dsp.mseb[item.key];
+                  const val = dsp.mseb[item.key] ?? 0;
                   return (
                     <div
                       key={item.key}
@@ -1249,6 +1260,187 @@ export function EqualizerView({
             >
               Limiter
             </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Studio Pitch Shift & Room Reverb (Slowed + Reverb) */}
+      <div className="rounded-3xl border border-slate-200 dark:border-white/[0.08] bg-white/85 dark:bg-white/[0.04] p-5 backdrop-blur-md space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <Music2 className="h-4 w-4 shrink-0" style={{ color: accentColor }} aria-hidden="true" />
+            <div className="min-w-0">
+              <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-zinc-100">
+                Pitch Shift &amp; Room Acoustics
+              </h3>
+              <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+                {savedProfileDeviceName
+                  ? `Active output profile: ${savedProfileDeviceName}`
+                  : 'Real-time semitone shifting & impulse reverb chamber'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                onChangeDsp({
+                  pureMode: false,
+                  playbackSpeed: 0.85,
+                  pitchSemitones: -2,
+                  reverbPreset: 'slowed-reverb',
+                  reverbWetPct: 35,
+                })
+              }
+              style={
+                dsp.reverbPreset === 'slowed-reverb' && dsp.playbackSpeed <= 0.9
+                  ? { backgroundColor: accentColor, color: accentInkColor }
+                  : undefined
+              }
+              className={`min-h-[38px] rounded-xl px-3.5 text-xs font-semibold transition-colors ${
+                dsp.reverbPreset === 'slowed-reverb' && dsp.playbackSpeed <= 0.9
+                  ? ''
+                  : 'border border-slate-200 dark:border-white/[0.1] bg-slate-100 dark:bg-white/[0.06] text-slate-800 dark:text-zinc-200'
+              }`}
+            >
+              Slowed + Reverb Preset
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onChangeDsp({
+                  playbackSpeed: 1.0,
+                  pitchSemitones: 0,
+                  reverbPreset: 'off',
+                  reverbWetPct: 0,
+                })
+              }
+              className="min-h-[38px] rounded-xl border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-white/[0.04] px-3 text-xs font-medium text-slate-600 dark:text-zinc-300"
+            >
+              Reset
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {/* Pitch Semitone Slider */}
+          <div className="rounded-2xl border border-slate-200/80 dark:border-white/[0.08] bg-slate-50/75 dark:bg-black/25 p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between text-xs">
+              <label htmlFor="pitch-semitones-slider" className="font-semibold text-slate-800 dark:text-zinc-100">
+                Pitch Shift
+              </label>
+              <span className="font-mono font-semibold tabular-nums" style={{ color: accentColor }}>
+                {(dsp.pitchSemitones ?? 0) > 0 ? `+${(dsp.pitchSemitones ?? 0).toFixed(1)}` : (dsp.pitchSemitones ?? 0).toFixed(1)} st
+              </span>
+            </div>
+            <input
+              id="pitch-semitones-slider"
+              type="range"
+              min={-12}
+              max={12}
+              step={0.5}
+              value={dsp.pitchSemitones ?? 0}
+              onChange={(e) => onChangeDsp({ pureMode: false, pitchSemitones: Number(e.target.value) })}
+              className="vesper-slider w-full"
+            />
+            <div className="flex items-center gap-1.5">
+              {[-4, -2, 0, 2, 4].map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => onChangeDsp({ pureMode: st === 0 ? dsp.pureMode : false, pitchSemitones: st })}
+                  className={`min-h-[32px] flex-1 rounded-lg font-mono text-[11px] font-semibold ${
+                    (dsp.pitchSemitones ?? 0) === st
+                      ? 'bg-blue-500/20 text-blue-600 dark:text-blue-300'
+                      : 'bg-white dark:bg-white/[0.06] text-slate-600 dark:text-zinc-300 border border-slate-200/70 dark:border-white/[0.08]'
+                  }`}
+                >
+                  {st > 0 ? `+${st}` : st}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Room Acoustic Reverb */}
+          <div className="rounded-2xl border border-slate-200/80 dark:border-white/[0.08] bg-slate-50/75 dark:bg-black/25 p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold text-slate-800 dark:text-zinc-100">Room Acoustic Chamber</span>
+              <span className="font-mono font-semibold tabular-nums" style={{ color: accentColor }}>
+                {(dsp.reverbPreset ?? 'off') === 'off' ? 'Bypassed' : `${Math.round(dsp.reverbWetPct ?? 0)}% Wet`}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  { id: 'off', label: 'Off' },
+                  { id: 'studio', label: 'Studio' },
+                  { id: 'concert-hall', label: 'Hall' },
+                  { id: 'cathedral', label: 'Cathedral' },
+                  { id: 'slowed-reverb', label: 'Slowed' },
+                ] as { id: ReverbPreset; label: string }[]
+              ).map((room) => {
+                const active = (dsp.reverbPreset ?? 'off') === room.id;
+                return (
+                  <button
+                    key={room.id}
+                    type="button"
+                    onClick={() =>
+                      onChangeDsp({
+                        pureMode: room.id === 'off' ? dsp.pureMode : false,
+                        reverbPreset: room.id,
+                        reverbWetPct:
+                          room.id === 'off'
+                            ? 0
+                            : (dsp.reverbWetPct ?? 0) > 0
+                            ? dsp.reverbWetPct
+                            : room.id === 'slowed-reverb'
+                            ? 35
+                            : 24,
+                      })
+                    }
+                    style={active ? { backgroundColor: accentColor, color: accentInkColor } : undefined}
+                    className={`min-h-[34px] flex-1 rounded-lg px-2 text-[11px] font-semibold ${
+                      active
+                        ? ''
+                        : 'bg-white dark:bg-white/[0.06] text-slate-700 dark:text-zinc-300 border border-slate-200/70 dark:border-white/[0.08]'
+                    }`}
+                  >
+                    {room.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-3 pt-0.5">
+              <label htmlFor="reverb-wet-slider" className="text-[11px] text-slate-500 dark:text-zinc-400 shrink-0">
+                Wet Mix
+              </label>
+              <input
+                id="reverb-wet-slider"
+                type="range"
+                min={0}
+                max={60}
+                step={2}
+                value={dsp.reverbWetPct ?? 0}
+                onChange={(e) => {
+                  const nextWet = Number(e.target.value);
+                  onChangeDsp({
+                    pureMode: nextWet > 0 ? false : dsp.pureMode,
+                    reverbWetPct: nextWet,
+                    reverbPreset:
+                      nextWet > 0 && (dsp.reverbPreset ?? 'off') === 'off'
+                        ? 'studio'
+                        : dsp.reverbPreset,
+                  });
+                }}
+                className="vesper-slider flex-1 min-w-0"
+              />
+              <span className="font-mono text-xs tabular-nums text-slate-700 dark:text-zinc-200 w-10 text-right">
+                {Math.round(dsp.reverbWetPct ?? 0)}%
+              </span>
+            </div>
           </div>
         </div>
       </div>

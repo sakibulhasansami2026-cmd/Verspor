@@ -7,7 +7,7 @@ import {
   shouldUseHardwareVolume,
 } from '../core/libraryEngine';
 import { EQ_FREQUENCIES } from '../core/types';
-import type { DacDeviceProfile, DspSettings, Track } from '../core/types';
+import type { DacDeviceProfile, DspSettings, ReverbPreset, Track } from '../core/types';
 import {
   controlNativePlaybackOnAndroid,
   getAndroidBridge,
@@ -77,6 +77,10 @@ class VesperAudioEngine {
   private crossfeedFilterR: BiquadFilterNode | null = null;
 
   private panner: StereoPannerNode | null = null;
+  private reverbDryGain: GainNode | null = null;
+  private reverbWetGain: GainNode | null = null;
+  private reverbConvolver: ConvolverNode | null = null;
+  private activeReverbImpulseKey: string | null = null;
   private limiterNode: DynamicsCompressorNode | null = null;
   private masterGain: GainNode | null = null;
   private analyser: AnalyserNode | null = null;
@@ -99,6 +103,7 @@ class VesperAudioEngine {
   private demoVirtualTimeSec = 0;
   private lastClockMs = 0;
   private pendingWebSeekSec: number | null = null;
+  private nativeTrackId: string | null = null;
   private nativePosSec = 0;
   private nativeDurationSec: number | null = null;
   private nativeRmsL = 0;
@@ -119,10 +124,21 @@ class VesperAudioEngine {
     this.callbacks = cb;
   }
 
+  public isNativeMode(): boolean {
+    return this.activeMode === 'native';
+  }
+
+  public getNativeTrackId(): string | null {
+    return this.nativeTrackId;
+  }
+
   public syncNativeSnapshot(snapshot: NativePlaybackSnapshot): void {
     if (!snapshot.nativeActive) return;
     this.activeMode = 'native';
     this.isPlaying = snapshot.isPlaying;
+    if (snapshot.trackId) {
+      this.nativeTrackId = snapshot.trackId;
+    }
     this.nativePosSec = Math.max(0, snapshot.positionSec || 0);
     if (snapshot.durationSec > 0) {
       this.nativeDurationSec = snapshot.durationSec;
@@ -377,14 +393,24 @@ class VesperAudioEngine {
         return f;
       });
 
-      // 5 MSEB tonal shaping slots
-      const msebFreqs = [75, 240, 1850, 6800, 13000];
-      this.msebFilters = msebFreqs.map((freq, i) => {
+      // 10 MageSound 8-Band+ MSEB tonal shaping slots
+      const msebDefs: Array<{ freq: number; type: BiquadFilterType; q: number }> = [
+        { freq: 260, type: 'lowshelf', q: 0.65 },
+        { freq: 4200, type: 'highshelf', q: 0.65 },
+        { freq: 55, type: 'lowshelf', q: 0.7 },
+        { freq: 110, type: 'peaking', q: 0.95 },
+        { freq: 240, type: 'peaking', q: 1.0 },
+        { freq: 1450, type: 'peaking', q: 1.15 },
+        { freq: 3400, type: 'peaking', q: 1.25 },
+        { freq: 5200, type: 'peaking', q: 2.0 },
+        { freq: 7800, type: 'peaking', q: 2.3 },
+        { freq: 13000, type: 'highshelf', q: 0.7 },
+      ];
+      this.msebFilters = msebDefs.map((def) => {
         const f = this.ctx!.createBiquadFilter();
-        const isShelf = i === 0 || i === msebFreqs.length - 1;
-        f.type = i === 0 ? 'lowshelf' : i === msebFreqs.length - 1 ? 'highshelf' : 'peaking';
-        f.frequency.value = freq;
-        f.Q.value = isShelf ? 0.71 : 1.0;
+        f.type = def.type;
+        f.frequency.value = def.freq;
+        f.Q.value = def.q;
         f.gain.value = 0;
         return f;
       });
@@ -437,6 +463,13 @@ class VesperAudioEngine {
       this.crossfeedFilterR.frequency.value = 1800;
 
       this.panner = this.ctx.createStereoPanner();
+      this.reverbDryGain = this.ctx.createGain();
+      this.reverbDryGain.gain.value = 1;
+      this.reverbWetGain = this.ctx.createGain();
+      this.reverbWetGain.gain.value = 0;
+      this.reverbConvolver = this.ctx.createConvolver();
+      this.reverbConvolver.normalize = true;
+
       this.limiterNode = this.ctx.createDynamicsCompressor();
       this.limiterNode.threshold.value = -0.3;
       this.limiterNode.knee.value = 6;
@@ -497,7 +530,11 @@ class VesperAudioEngine {
       this.rlGain.connect(this.merger, 0, 0);
 
       this.merger.connect(this.panner);
-      this.panner.connect(this.limiterNode);
+      this.panner.connect(this.reverbDryGain);
+      this.reverbDryGain.connect(this.limiterNode);
+      this.panner.connect(this.reverbWetGain);
+      this.reverbWetGain.connect(this.reverbConvolver);
+      this.reverbConvolver.connect(this.limiterNode);
       this.limiterNode.connect(this.masterGain);
 
       this.masterGain.connect(this.analyser);
@@ -510,6 +547,75 @@ class VesperAudioEngine {
     } catch {
       return null;
     }
+  }
+
+  private ensureReverbImpulse(ctx: AudioContext, preset: ReverbPreset): void {
+    if (!this.reverbConvolver || preset === 'off') return;
+    const key = `${preset}:${ctx.sampleRate}`;
+    if (this.activeReverbImpulseKey === key && this.reverbConvolver.buffer) return;
+
+    const specs: Record<
+      Exclude<ReverbPreset, 'off'>,
+      { durationSec: number; decay: number; dampHz: number; preDelayMs: number }
+    > = {
+      studio: { durationSec: 0.95, decay: 3.6, dampHz: 5200, preDelayMs: 10 },
+      'concert-hall': { durationSec: 2.05, decay: 2.5, dampHz: 4200, preDelayMs: 22 },
+      cathedral: { durationSec: 3.35, decay: 1.75, dampHz: 3200, preDelayMs: 32 },
+      'slowed-reverb': { durationSec: 2.7, decay: 2.1, dampHz: 2600, preDelayMs: 18 },
+    };
+    const cfg = specs[preset];
+    const sr = ctx.sampleRate;
+    const length = Math.max(1024, Math.floor(sr * cfg.durationSec));
+    const preDelaySamples = Math.floor((cfg.preDelayMs / 1000) * sr);
+    const buffer = ctx.createBuffer(2, length, sr);
+
+    const alpha = Math.min(0.95, Math.max(0.05, (2 * Math.PI * cfg.dampHz) / (2 * Math.PI * cfg.dampHz + sr)));
+    for (let ch = 0; ch < 2; ch++) {
+      const data = buffer.getChannelData(ch);
+      let lp = 0;
+      let seed = ch === 0 ? 0x9e3779b9 : 0x85ebca6b;
+      for (let i = 0; i < length; i++) {
+        if (i < preDelaySamples) {
+          data[i] = 0;
+          continue;
+        }
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        const white = (seed / 0xffffffff) * 2 - 1;
+        lp += alpha * (white - lp);
+        const progress = (i - preDelaySamples) / Math.max(1, length - preDelaySamples);
+        const env = Math.pow(1 - progress, cfg.decay);
+        data[i] = lp * env * 0.65;
+      }
+    }
+
+    this.reverbConvolver.buffer = buffer;
+    this.activeReverbImpulseKey = key;
+  }
+
+  private applyElementSpeedAndPitch(
+    el: HTMLAudioElement,
+    speed: number,
+    pitchSemitones: number,
+    isPure: boolean
+  ): void {
+    const extEl = el as HTMLAudioElement & {
+      preservesPitch?: boolean;
+      webkitPreservesPitch?: boolean;
+      mozPreservesPitch?: boolean;
+    };
+    const effectivePitch = isPure ? 0 : pitchSemitones;
+    if (Math.abs(effectivePitch) < 0.05) {
+      extEl.preservesPitch = true;
+      extEl.webkitPreservesPitch = true;
+      extEl.mozPreservesPitch = true;
+      el.playbackRate = Math.max(0.5, Math.min(2.0, speed));
+      return;
+    }
+    const pitchRatio = Math.pow(2, effectivePitch / 12);
+    extEl.preservesPitch = false;
+    extEl.webkitPreservesPitch = false;
+    extEl.mozPreservesPitch = false;
+    el.playbackRate = Math.max(0.35, Math.min(2.5, speed * pitchRatio));
   }
 
   private resolveAudioSrc(track: Track): { src: string; isDemoLoop: boolean } | null {
@@ -622,7 +728,12 @@ class VesperAudioEngine {
           targetEl.src = resolved.src;
         }
         targetEl.loop = resolved.isDemoLoop;
-        targetEl.playbackRate = dsp.playbackSpeed;
+        this.applyElementSpeedAndPitch(
+          targetEl,
+          dsp.playbackSpeed,
+          effective.effectivePitchSemitones,
+          desiredMode === 'pure'
+        );
         targetEl.volume = desiredMode === 'pure' ? this.computePureVolume(dac) : 1.0;
         const clampedSeek = resolved.isDemoLoop
           ? resumeTime % Math.max(1, targetEl.duration || 12)
@@ -645,14 +756,19 @@ class VesperAudioEngine {
     }
 
     if (this.pureMediaEl) {
-      this.pureMediaEl.playbackRate = dsp.playbackSpeed;
+      this.applyElementSpeedAndPitch(this.pureMediaEl, dsp.playbackSpeed, 0, true);
       this.pureMediaEl.volume = Math.max(
         0,
         Math.min(1, this.computePureVolume(dac) * this.sleepFadeFactor)
       );
     }
     if (this.dspMediaEl) {
-      this.dspMediaEl.playbackRate = dsp.playbackSpeed;
+      this.applyElementSpeedAndPitch(
+        this.dspMediaEl,
+        dsp.playbackSpeed,
+        effective.effectivePitchSemitones,
+        false
+      );
       this.dspMediaEl.volume = 1.0;
     }
 
@@ -735,6 +851,18 @@ class VesperAudioEngine {
       this.virtRL.gain.setTargetAtTime(cross, now, 0.03);
     }
     this.panner.pan.setTargetAtTime(effective.effectiveBalance, now, 0.03);
+    if (this.reverbDryGain && this.reverbWetGain) {
+      if (effective.effectiveReverbPreset !== 'off' && effective.effectiveReverbWetPct > 0) {
+        this.ensureReverbImpulse(ctx, effective.effectiveReverbPreset);
+        const wet = (effective.effectiveReverbWetPct / 100) * 0.92;
+        const dry = Math.max(0.45, 1 - wet * 0.35);
+        this.reverbDryGain.gain.setTargetAtTime(dry, now, 0.04);
+        this.reverbWetGain.gain.setTargetAtTime(wet, now, 0.04);
+      } else {
+        this.reverbDryGain.gain.setTargetAtTime(1, now, 0.04);
+        this.reverbWetGain.gain.setTargetAtTime(0, now, 0.04);
+      }
+    }
     this.limiterNode.ratio.setTargetAtTime(dsp.limiterEnabled ? 4 : 1, now, 0.04);
 
     if (effective.monoMode) {
@@ -831,11 +959,13 @@ class VesperAudioEngine {
       });
       if (startedNative) {
         this.activeMode = 'native';
+        this.nativeTrackId = track.id;
         this.nativePosSec = startAtSec;
         this.nativeDurationSec = track.durationSec;
         return;
       }
     } else if (this.activeMode === 'native') {
+      this.nativeTrackId = null;
       controlNativePlaybackOnAndroid('stop');
     }
 
@@ -940,6 +1070,7 @@ class VesperAudioEngine {
       shuffle?: boolean;
       gaplessPlayback?: boolean;
       skipSilence?: boolean;
+      resumeAtSec?: number;
     }
   ): void {
     this.isPlaying = playing;
@@ -948,26 +1079,40 @@ class VesperAudioEngine {
       this.setSleepFadeFactor(1.0);
     }
 
-    if (this.activeMode === 'native') {
-      if (!playing) {
+    if (!playing) {
+      // Unconditionally silence BOTH WebAudio <audio> elements AND Android Foreground Service
+      // so background playback can never leak or keep playing on an unselected path.
+      this.stopBothElements();
+      if (this.activeMode === 'native' || hasNativePlaybackEngine()) {
         controlNativePlaybackOnAndroid('pause');
-      } else if (track && this.currentTrack?.id === track.id) {
-        this.applyDspAndVolume(track, dsp, dac, options);
-        controlNativePlaybackOnAndroid('play');
-      } else if (track) {
-        this.startTrack(track, dsp, dac, this.nativePosSec, options);
+      }
+      if (this.activeMode !== 'native') {
+        notifyNativePlaybackState({
+          track,
+          isPlaying: false,
+          positionSec: this.getLiveTimeSec() ?? 0,
+        });
       }
       return;
     }
 
-    if (!playing) {
-      if (this.pureMediaEl) this.pureMediaEl.pause();
-      if (this.dspMediaEl) this.dspMediaEl.pause();
-      notifyNativePlaybackState({
-        track,
-        isPlaying: false,
-        positionSec: this.getLiveTimeSec() ?? 0,
-      });
+    if (this.activeMode === 'native') {
+      if (track && (this.currentTrack?.id === track.id || this.nativeTrackId === track.id)) {
+        this.currentTrack = track;
+        this.nativeTrackId = track.id;
+        this.applyDspAndVolume(track, dsp, dac, options);
+        const extra: Record<string, unknown> | undefined =
+          typeof options?.resumeAtSec === 'number' && Number.isFinite(options.resumeAtSec)
+            ? { startSec: Math.max(0, options.resumeAtSec) }
+            : undefined;
+        controlNativePlaybackOnAndroid('play', 0, extra);
+      } else if (track) {
+        const resumePos = Math.max(
+          0,
+          options?.resumeAtSec ?? (this.nativePosSec > 0 ? this.nativePosSec : this.demoVirtualTimeSec)
+        );
+        this.startTrack(track, dsp, dac, resumePos, options);
+      }
       return;
     }
 
@@ -982,7 +1127,8 @@ class VesperAudioEngine {
           positionSec: this.getLiveTimeSec() ?? 0,
         });
       } else {
-        this.startTrack(track, dsp, dac, this.demoVirtualTimeSec, options);
+        const resumePos = Math.max(0, options?.resumeAtSec ?? this.demoVirtualTimeSec);
+        this.startTrack(track, dsp, dac, resumePos, options);
       }
     }
   }
@@ -1184,6 +1330,7 @@ class VesperAudioEngine {
 
   private stopBothElements(): void {
     if (this.pureMediaEl) this.pureMediaEl.pause();
+    if (this.standbyEl) this.standbyEl.pause();
     if (this.dspMediaEl) this.dspMediaEl.pause();
     if (this.dspStandbyEl) this.dspStandbyEl.pause();
   }

@@ -265,6 +265,7 @@ export async function saveUserCloudBackup(
     interfaceScalePct: clampInt(rawTheme.interfaceScalePct, 85, 115, 100),
     backgroundStyle: rawTheme.backgroundStyle ?? 'ambient',
     wallpaperDimPct: clampInt(rawTheme.wallpaperDimPct, 0, 95, 45),
+    playerLayout: rawTheme.playerLayout ?? 'immersive-blur',
   };
 
   const rawDsp = state.dsp;
@@ -290,6 +291,15 @@ export async function saveUserCloudBackup(
     resamplerQuality: rawDsp.resamplerQuality,
     crossfadeSec: clampNum(rawDsp.crossfadeSec, 0, 15, 0),
     playbackSpeed: clampNum(rawDsp.playbackSpeed, 0.5, 2.0, 1.0),
+    pitchSemitones: clampNum(rawDsp.pitchSemitones, -12, 12, 0),
+    reverbPreset:
+      rawDsp.reverbPreset === 'studio' ||
+      rawDsp.reverbPreset === 'concert-hall' ||
+      rawDsp.reverbPreset === 'cathedral' ||
+      rawDsp.reverbPreset === 'slowed-reverb'
+        ? rawDsp.reverbPreset
+        : 'off',
+    reverbWetPct: clampNum(rawDsp.reverbWetPct, 0, 60, 0),
   };
 
   try {

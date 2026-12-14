@@ -11,6 +11,7 @@ import type {
   DspSettings,
   EqPreset,
   LibrarySettings,
+  OutputAudioProfile,
   PlayHistoryEntry,
   RepeatMode,
   Track,
@@ -52,6 +53,7 @@ export interface PersistedState {
     >
   >;
   savedCustomPlaylists: { id: string; name: string; trackIds: string[] }[];
+  savedOutputProfiles: Record<string, OutputAudioProfile>;
   lastPlaybackSession?: {
     trackId: string;
     positionSec: number;
@@ -70,11 +72,15 @@ export const DEFAULT_DSP_SETTINGS: DspSettings = {
   parametricBands: DEFAULT_PARAMETRIC_BANDS,
   mseb: {
     enabled: false,
+    overallTemp: 0,
     bass: 0,
+    bassTexture: 0,
     warmth: 0,
     vocal: 0,
-    air: 0,
+    femaleOvertones: 0,
+    sibilanceLf: 0,
     sibilance: 0,
+    air: 0,
     soundstage: 0,
   },
   preampDb: 0,
@@ -91,6 +97,9 @@ export const DEFAULT_DSP_SETTINGS: DspSettings = {
   resamplerQuality: 'ultra-64bit',
   crossfadeSec: 0,
   playbackSpeed: 1.0,
+  pitchSemitones: 0,
+  reverbPreset: 'off',
+  reverbWetPct: 0,
   activeAutoEqProfileId: null,
 };
 
@@ -124,6 +133,7 @@ export const DEFAULT_LIBRARY_SETTINGS: LibrarySettings = {
     backgroundStyle: 'ambient',
     customWallpaperDataUrl: null,
     wallpaperDimPct: 45,
+    playerLayout: 'immersive-blur',
   },
   language: 'system',
   historyViewMode: 'grid',
@@ -167,6 +177,7 @@ export const DEFAULT_LIBRARY_SETTINGS: LibrarySettings = {
   sleepAfterCurrentTrack: false,
   sleepFadeOutSec: 15,
   gaplessPlayback: true,
+  autoSwitchProfilePerOutput: true,
 };
 
 const DEFAULT_INTERNAL_DAC_ID = 'internal-ldac';
@@ -183,6 +194,7 @@ export function loadPersistedState(): PersistedState {
     playHistoryEntries: [],
     trackOverrides: {},
     savedCustomPlaylists: [],
+    savedOutputProfiles: {},
     diagnosticLogs: [
       {
         timestamp: new Date().toISOString(),
@@ -260,6 +272,10 @@ export function loadPersistedState(): PersistedState {
       savedCustomPlaylists: Array.isArray(parsed.savedCustomPlaylists)
         ? parsed.savedCustomPlaylists
         : fallback.savedCustomPlaylists,
+      savedOutputProfiles:
+        parsed.savedOutputProfiles && typeof parsed.savedOutputProfiles === 'object'
+          ? parsed.savedOutputProfiles
+          : {},
       lastPlaybackSession:
         parsed.lastPlaybackSession && typeof parsed.lastPlaybackSession.trackId === 'string'
           ? {

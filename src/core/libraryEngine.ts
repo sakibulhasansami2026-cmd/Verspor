@@ -11,7 +11,9 @@ import type {
   LyricsAnimationStyle,
   MsebSettings,
   NestedFolderNode,
+  OutputAudioProfile,
   RepeatMode,
+  ReverbPreset,
   SortField,
   Track,
 } from './types';
@@ -425,12 +427,24 @@ export interface MsebBiquadBand {
 
 export function computeMsebFilters(mseb: MsebSettings): MsebBiquadBand[] {
   if (!mseb.enabled) return [];
+  const temp = mseb.overallTemp ?? 0;
+  const bassTexture = mseb.bassTexture ?? 0;
+  const femaleOvertones = mseb.femaleOvertones ?? 0;
+  const sibilanceLf = mseb.sibilanceLf ?? 0;
+
   return [
-    { freqHz: 75, gainDb: mseb.bass * 0.8, q: 0.7, type: 'lowshelf' },
-    { freqHz: 240, gainDb: mseb.warmth * 0.65, q: 1.0, type: 'peaking' },
-    { freqHz: 1850, gainDb: mseb.vocal * 0.6, q: 1.2, type: 'peaking' },
-    { freqHz: 6800, gainDb: mseb.sibilance * 0.65, q: 2.2, type: 'peaking' },
-    { freqHz: 13000, gainDb: mseb.air * 0.75, q: 0.7, type: 'highshelf' },
+    // Overall Temperature tilt (low warm weight vs upper-mid/treble brightness)
+    { freqHz: 260, gainDb: Math.round(temp * 0.35 * 100) / 100, q: 0.65, type: 'lowshelf' },
+    { freqHz: 4200, gainDb: Math.round(-temp * 0.35 * 100) / 100, q: 0.65, type: 'highshelf' },
+    // 8 core MageSound tonal bands
+    { freqHz: 55, gainDb: Math.round(mseb.bass * 0.75 * 100) / 100, q: 0.7, type: 'lowshelf' },
+    { freqHz: 110, gainDb: Math.round(bassTexture * 0.6 * 100) / 100, q: 0.95, type: 'peaking' },
+    { freqHz: 240, gainDb: Math.round(mseb.warmth * 0.65 * 100) / 100, q: 1.0, type: 'peaking' },
+    { freqHz: 1450, gainDb: Math.round(mseb.vocal * 0.6 * 100) / 100, q: 1.15, type: 'peaking' },
+    { freqHz: 3400, gainDb: Math.round(femaleOvertones * 0.6 * 100) / 100, q: 1.25, type: 'peaking' },
+    { freqHz: 5200, gainDb: Math.round(sibilanceLf * 0.55 * 100) / 100, q: 2.0, type: 'peaking' },
+    { freqHz: 7800, gainDb: Math.round(mseb.sibilance * 0.6 * 100) / 100, q: 2.3, type: 'peaking' },
+    { freqHz: 13000, gainDb: Math.round(mseb.air * 0.75 * 100) / 100, q: 0.7, type: 'highshelf' },
   ];
 }
 
@@ -450,14 +464,11 @@ export function computeAutoPreampDb(dsp: DspSettings): number {
     }
   }
   if (dsp.mseb.enabled) {
-    const msebMax = Math.max(
-      0,
-      dsp.mseb.bass * 0.8,
-      dsp.mseb.warmth * 0.65,
-      dsp.mseb.vocal * 0.6,
-      dsp.mseb.sibilance * 0.65,
-      dsp.mseb.air * 0.75
-    );
+    const msebBands = computeMsebFilters(dsp.mseb);
+    let msebMax = 0;
+    for (const f of msebBands) {
+      if (f.gainDb > msebMax) msebMax = f.gainDb;
+    }
     maxPositiveGain += msebMax * 0.6;
   }
   if (maxPositiveGain <= 0.5) return 0;
@@ -479,11 +490,12 @@ export function computeCumulativeHeadroomDb(dsp: DspSettings): number {
   }
 
   if (dsp.mseb.enabled) {
-    if (dsp.mseb.bass > 0) lowPeak += dsp.mseb.bass * 0.8;
-    if (dsp.mseb.warmth > 0) midPeak += dsp.mseb.warmth * 0.65;
-    if (dsp.mseb.vocal > 0) midPeak += dsp.mseb.vocal * 0.6;
-    if (dsp.mseb.sibilance > 0) highPeak += dsp.mseb.sibilance * 0.65;
-    if (dsp.mseb.air > 0) highPeak += dsp.mseb.air * 0.75;
+    for (const f of computeMsebFilters(dsp.mseb)) {
+      if (f.gainDb <= 0) continue;
+      if (f.freqHz < 220) lowPeak += f.gainDb;
+      else if (f.freqHz < 3800) midPeak += f.gainDb;
+      else highPeak += f.gainDb;
+    }
   }
 
   if (dsp.eqEnabled) {
@@ -521,6 +533,9 @@ export interface EffectiveDspChain {
   effectivePreampDb: number;
   effectiveCrossfeedPct: number;
   effectiveVirtualizerPct: number;
+  effectivePitchSemitones: number;
+  effectiveReverbPreset: ReverbPreset;
+  effectiveReverbWetPct: number;
   loudnessEnabled: boolean;
   limiterEnabled: boolean;
   msebFilters: MsebBiquadBand[];
@@ -547,6 +562,9 @@ export function resolveEffectiveDsp(
       effectivePreampDb: 0,
       effectiveCrossfeedPct: 0,
       effectiveVirtualizerPct: 0,
+      effectivePitchSemitones: 0,
+      effectiveReverbPreset: 'off',
+      effectiveReverbWetPct: 0,
       loudnessEnabled: false,
       limiterEnabled: true,
       msebFilters: [],
@@ -565,6 +583,12 @@ export function resolveEffectiveDsp(
 
   const gainBoostFactor = dac.gainMode === 'high' ? 3.0 : 0;
   const effectivePreamp = dsp.autoPreamp ? computeAutoPreampDb(dsp) : dsp.preampDb;
+  const rawPitch = Number.isFinite(dsp.pitchSemitones) ? dsp.pitchSemitones : 0;
+  const effectivePitchSemitones = Math.max(-12, Math.min(12, Math.round(rawPitch * 2) / 2));
+  const rawReverbPreset: ReverbPreset = dsp.reverbPreset ?? 'off';
+  const rawWet = Number.isFinite(dsp.reverbWetPct) ? dsp.reverbWetPct : 0;
+  const effectiveReverbWetPct =
+    rawReverbPreset === 'off' ? 0 : Math.max(0, Math.min(60, Math.round(rawWet)));
 
   return {
     eqActive: dsp.eqEnabled,
@@ -577,6 +601,9 @@ export function resolveEffectiveDsp(
     effectivePreampDb: effectivePreamp,
     effectiveCrossfeedPct: Math.max(dsp.crossfeedPct, dsp.mseb.enabled ? dsp.mseb.soundstage : 0),
     effectiveVirtualizerPct: dsp.virtualizerPct ?? 0,
+    effectivePitchSemitones,
+    effectiveReverbPreset: rawReverbPreset,
+    effectiveReverbWetPct,
     loudnessEnabled: dsp.loudnessEnabled,
     limiterEnabled: dsp.limiterEnabled,
     msebFilters: computeMsebFilters(dsp.mseb),
@@ -589,6 +616,9 @@ export function resolveEffectiveDsp(
 export interface NativeDspPayload {
   pureMode: boolean;
   speed: number;
+  pitchSemitones: number;
+  reverbPreset: ReverbPreset;
+  reverbWetPct: number;
   preampDb: number;
   autoPreamp: boolean;
   replayGainDb: number;
@@ -608,6 +638,16 @@ export interface NativeDspPayload {
   limiterEnabled: boolean;
   digitalGainLinear: number;
   usbExclusiveMode: boolean;
+  bitPerfectEnabled: boolean;
+  sampleRateAutoSwitch: boolean;
+  maxSampleRateHz: number;
+  maxBitDepth: number;
+  driverPath: DacDeviceProfile['driverPath'];
+  usbBufferMs: DacDeviceProfile['usbBufferMs'];
+  gainMode: DacDeviceProfile['gainMode'];
+  maxVolumeBoostDb: number;
+  dsdMode: DacDeviceProfile['dsdMode'];
+  digitalFilter: DacDeviceProfile['digitalFilter'];
   gaplessPlayback?: boolean;
   skipSilence?: boolean;
   repeatMode?: string;
@@ -633,6 +673,9 @@ export function buildNativeDspPayload(params: {
   return {
     pureMode: effective.isBitPerfectPath,
     speed: dsp.playbackSpeed,
+    pitchSemitones: effective.effectivePitchSemitones,
+    reverbPreset: effective.effectiveReverbPreset,
+    reverbWetPct: effective.effectiveReverbWetPct,
     preampDb: effective.effectivePreampDb,
     autoPreamp: dsp.autoPreamp,
     replayGainDb: effective.effectiveReplayGainDb,
@@ -652,6 +695,16 @@ export function buildNativeDspPayload(params: {
     limiterEnabled: effective.limiterEnabled,
     digitalGainLinear,
     usbExclusiveMode: dac.usbExclusiveMode,
+    bitPerfectEnabled: dac.bitPerfectEnabled,
+    sampleRateAutoSwitch: dac.sampleRateAutoSwitch,
+    maxSampleRateHz: dac.maxSampleRateHz,
+    maxBitDepth: dac.maxBitDepth,
+    driverPath: dac.driverPath,
+    usbBufferMs: dac.usbBufferMs,
+    gainMode: dac.gainMode,
+    maxVolumeBoostDb: dac.maxVolumeBoostDb,
+    dsdMode: dac.dsdMode,
+    digitalFilter: dac.digitalFilter,
     ...(gaplessPlayback !== undefined ? { gaplessPlayback } : {}),
     ...(skipSilence !== undefined ? { skipSilence } : {}),
     ...(repeatMode ? { repeatMode } : {}),
@@ -1244,4 +1297,196 @@ export function shouldScrollMarqueeTitle(
     return false;
   }
   return scrollWidth - clientWidth > tolerancePx;
+}
+
+export function getOutputProfileKey(
+  dac: Pick<DacDeviceProfile, 'id' | 'usbVendorId' | 'usbProductId' | 'connectionType'>
+): string {
+  if (
+    dac.connectionType === 'USB-C OTG' &&
+    typeof dac.usbVendorId === 'number' &&
+    typeof dac.usbProductId === 'number' &&
+    dac.usbVendorId > 0
+  ) {
+    return `usb:${dac.usbVendorId}:${dac.usbProductId}`;
+  }
+  return `dac:${dac.id}`;
+}
+
+export function createOutputAudioProfile(
+  dac: DacDeviceProfile,
+  dsp: DspSettings
+): OutputAudioProfile {
+  return {
+    deviceKey: getOutputProfileKey(dac),
+    deviceName: dac.name,
+    connectionType: dac.connectionType,
+    dsp: {
+      ...dsp,
+      bandGains: [...dsp.bandGains],
+      parametricBands: dsp.parametricBands.map((b) => ({ ...b })),
+      mseb: { ...dsp.mseb },
+    },
+    volumeStep: clampVolumeStep(dac.volumeStep),
+    updatedAt: Date.now(),
+  };
+}
+
+export function formatLrcTimestamp(timeSec: number): string {
+  const safe = Math.max(0, Number.isFinite(timeSec) ? timeSec : 0);
+  const totalCs = Math.round(safe * 100);
+  const mins = Math.floor(totalCs / 6000);
+  const secs = Math.floor((totalCs % 6000) / 100);
+  const cs = totalCs % 100;
+  return `[${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(cs).padStart(2, '0')}]`;
+}
+
+export function buildSyncedLrcFromLines(
+  lines: { timeSec: number | null; text: string }[]
+): string {
+  return lines
+    .map((line) => ({
+      timeSec: line.timeSec,
+      text: line.text.trim(),
+    }))
+    .filter((line) => line.text.length > 0 && line.timeSec !== null)
+    .sort((a, b) => (a.timeSec ?? 0) - (b.timeSec ?? 0))
+    .map((line) => `${formatLrcTimestamp(line.timeSec ?? 0)}${line.text}`)
+    .join('\n');
+}
+
+export interface SignalChainStage {
+  id: 'source' | 'dsp' | 'mixer' | 'output';
+  title: string;
+  primary: string;
+  secondary: string;
+  isBitPerfect: boolean;
+}
+
+export function buildSignalChainStages(params: {
+  track: Track | null;
+  dac: DacDeviceProfile;
+  dsp: DspSettings;
+  nativeActive?: boolean;
+  bitPerfectMixerActive?: boolean;
+  activeOutputRateHz?: number;
+  activeOutputBitDepth?: number;
+  contextSampleRateHz?: number | null;
+  mixerModeLabel?: string;
+}): SignalChainStage[] {
+  const {
+    track,
+    dac,
+    dsp,
+    bitPerfectMixerActive = false,
+    activeOutputRateHz,
+    activeOutputBitDepth,
+    contextSampleRateHz,
+    mixerModeLabel,
+  } = params;
+
+  const effective = resolveEffectiveDsp(track, dsp, dac);
+  const srcRate = track?.sampleRateHz ?? 44100;
+  const srcBits = track?.bitDepth ?? 16;
+  const srcCodec = track?.codec ?? 'FLAC';
+
+  const sourcePrimary = track
+    ? `${srcCodec} · ${srcBits === 1 ? '1-bit DSD' : `${srcBits}-bit`} / ${formatSampleRate(srcRate)}`
+    : 'No Track Loaded';
+  const sourceSecondary = track
+    ? `${track.bitrateKbps.toLocaleString()} kbps · ${track.channels === 1 ? 'Mono' : 'Stereo'}`
+    : 'Select an audio file to inspect signal path';
+
+  const dspActiveMods: string[] = [];
+  if (!effective.isBitPerfectPath) {
+    if (effective.eqActive) dspActiveMods.push(effective.eqMode === 'parametric' ? 'PEQ' : '10-EQ');
+    if (effective.msebFilters.length > 0) dspActiveMods.push('MSEB');
+    if (effective.effectiveBassBoostDb > 0) dspActiveMods.push(`Bass+${effective.effectiveBassBoostDb}`);
+    if (effective.effectiveCrossfeedPct > 0) dspActiveMods.push('Crossfeed');
+    if (effective.effectiveVirtualizerPct > 0) dspActiveMods.push('Spatial');
+    if (effective.effectivePitchSemitones !== 0) {
+      dspActiveMods.push(
+        `Pitch ${effective.effectivePitchSemitones > 0 ? '+' : ''}${effective.effectivePitchSemitones}st`
+      );
+    }
+    if (effective.effectiveReverbPreset !== 'off' && effective.effectiveReverbWetPct > 0) {
+      dspActiveMods.push(`Reverb ${effective.effectiveReverbWetPct}%`);
+    }
+  }
+
+  const dspPrimary = effective.isBitPerfectPath
+    ? 'Pure Bit-Perfect Bypass'
+    : dspActiveMods.length > 0
+    ? `64-bit Float · ${dspActiveMods.slice(0, 3).join(' + ')}`
+    : '64-bit Float Studio Pass';
+  const dspSecondary = effective.isBitPerfectPath
+    ? 'Zero EQ, MSEB, or pitch modification'
+    : `Headroom ${effective.effectivePreampDb.toFixed(1)} dB · ${effective.limiterEnabled ? 'Limiter On' : 'No Limiter'}`;
+
+  const targetOutRate =
+    activeOutputRateHz && activeOutputRateHz > 0
+      ? activeOutputRateHz
+      : contextSampleRateHz && contextSampleRateHz > 0
+      ? contextSampleRateHz
+      : dac.bitPerfectEnabled && dac.sampleRateAutoSwitch
+      ? Math.min(srcRate, dac.maxSampleRateHz)
+      : Math.min(48000, dac.maxSampleRateHz);
+  const outBits =
+    activeOutputBitDepth && activeOutputBitDepth > 0
+      ? activeOutputBitDepth
+      : dac.bitPerfectEnabled
+      ? Math.min(srcBits === 1 ? 24 : srcBits, dac.maxBitDepth)
+      : 16;
+
+  const isDirectClockMatch =
+    bitPerfectMixerActive ||
+    (dac.bitPerfectEnabled && dac.sampleRateAutoSwitch && targetOutRate === srcRate);
+
+  const mixerPrimary = bitPerfectMixerActive
+    ? 'OS Mixer Bypassed (Direct)'
+    : mixerModeLabel
+    ? mixerModeLabel
+    : isDirectClockMatch
+    ? `Native Clock Lock (${formatSampleRate(targetOutRate)})`
+    : `Resampler → ${formatSampleRate(targetOutRate)}`;
+
+  const mixerSecondary = bitPerfectMixerActive
+    ? `Android 14+ Bit-Perfect · ${outBits}-bit/${formatSampleRate(targetOutRate)}`
+    : `${dsp.resamplerQuality === 'ultra-64bit' ? '64-bit Hermite' : dsp.resamplerQuality} · ${outBits}-bit PCM`;
+
+  const outputPrimary = dac.name;
+  const outputSecondary = `${dac.connectionType} · ${
+    dac.usbExclusiveMode && dac.connectionType === 'USB-C OTG' ? 'Exclusive UAC2' : dac.chipset
+  } · Step ${dac.volumeStep}/100`;
+
+  return [
+    {
+      id: 'source',
+      title: '1. Decoder',
+      primary: sourcePrimary,
+      secondary: sourceSecondary,
+      isBitPerfect: true,
+    },
+    {
+      id: 'dsp',
+      title: '2. DSP Core',
+      primary: dspPrimary,
+      secondary: dspSecondary,
+      isBitPerfect: effective.isBitPerfectPath,
+    },
+    {
+      id: 'mixer',
+      title: '3. Transport',
+      primary: mixerPrimary,
+      secondary: mixerSecondary,
+      isBitPerfect: isDirectClockMatch,
+    },
+    {
+      id: 'output',
+      title: '4. Hardware DAC',
+      primary: outputPrimary,
+      secondary: outputSecondary,
+      isBitPerfect: dac.bitPerfectEnabled && (bitPerfectMixerActive || effective.isBitPerfectPath),
+    },
+  ];
 }

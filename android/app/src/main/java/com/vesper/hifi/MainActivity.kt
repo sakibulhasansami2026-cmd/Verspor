@@ -41,6 +41,7 @@ import androidx.core.view.WindowCompat
 import androidx.webkit.WebViewAssetLoader
 import com.vesper.hifi.bridge.VesperAndroidBridge
 import com.vesper.hifi.media.VesperMediaService
+import com.vesper.hifi.widget.VesperWidgetProvider
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -60,6 +61,7 @@ class MainActivity : AppCompatActivity() {
   private var serviceBound = false
   private var filePathCallback: ValueCallback<Array<Uri>>? = null
   private var pendingInstallApkFile: File? = null
+  private var pendingOpenPlayerFromWidget = false
 
   private val permissionLauncher =
     registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
@@ -195,6 +197,9 @@ class MainActivity : AppCompatActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     WindowCompat.setDecorFitsSystemWindows(window, true)
+    if (intent?.getBooleanExtra(VesperWidgetProvider.EXTRA_OPEN_PLAYER, false) == true) {
+      pendingOpenPlayerFromWidget = true
+    }
 
     assetLoader = WebViewAssetLoader.Builder()
       .setDomain("appassets.androidplatform.net")
@@ -321,6 +326,15 @@ class MainActivity : AppCompatActivity() {
         super.onPageFinished(view, url)
         syncActiveServiceSnapshotToWeb()
         notifyHardwareVolumeChanged()
+        if (pendingOpenPlayerFromWidget) {
+          pendingOpenPlayerFromWidget = false
+          webView.post {
+            webView.evaluateJavascript(
+              "window.__vesperOpenNowPlayingFromWidget && window.__vesperOpenNowPlayingFromWidget();",
+              null
+            )
+          }
+        }
       }
 
       override fun shouldInterceptRequest(
@@ -384,6 +398,24 @@ class MainActivity : AppCompatActivity() {
     })
 
     webView.loadUrl("https://appassets.androidplatform.net/index.html")
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    if (intent.getBooleanExtra(VesperWidgetProvider.EXTRA_OPEN_PLAYER, false)) {
+      pendingOpenPlayerFromWidget = false
+      if (::webView.isInitialized) {
+        webView.post {
+          webView.evaluateJavascript(
+            "window.__vesperOpenNowPlayingFromWidget && window.__vesperOpenNowPlayingFromWidget();",
+            null
+          )
+        }
+      } else {
+        pendingOpenPlayerFromWidget = true
+      }
+    }
   }
 
   override fun onResume() {

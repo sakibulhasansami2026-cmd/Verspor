@@ -31,9 +31,10 @@ class VesperWidgetProvider : AppWidgetProvider() {
     val artist = prefs.getString(KEY_ARTIST, context.getString(R.string.widget_default_subtitle))
       ?: context.getString(R.string.widget_default_subtitle)
     val isPlaying = prefs.getBoolean(KEY_PLAYING, false)
+    val specLine = prefs.getString(KEY_SPEC, "") ?: ""
 
     for (widgetId in appWidgetIds) {
-      val views = buildRemoteViews(context, title, artist, isPlaying, null)
+      val views = buildRemoteViews(context, title, artist, isPlaying, null, specLine)
       appWidgetManager.updateAppWidget(widgetId, views)
     }
   }
@@ -67,17 +68,21 @@ class VesperWidgetProvider : AppWidgetProvider() {
     const val ACTION_WIDGET_NEXT = "com.vesper.hifi.widget.NEXT"
     const val ACTION_WIDGET_PREV = "com.vesper.hifi.widget.PREV"
 
+    const val EXTRA_OPEN_PLAYER = "vesper_open_player"
+
     private const val PREFS_NAME = "vesper_widget_state"
     private const val KEY_TITLE = "title"
     private const val KEY_ARTIST = "artist"
     private const val KEY_PLAYING = "is_playing"
+    private const val KEY_SPEC = "spec_line"
 
     fun updateAllWidgets(
       context: Context,
       title: String,
       artist: String,
       isPlaying: Boolean,
-      artwork: Bitmap?
+      artwork: Bitmap?,
+      specLine: String = ""
     ) {
       try {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -85,6 +90,7 @@ class VesperWidgetProvider : AppWidgetProvider() {
           .putString(KEY_TITLE, title)
           .putString(KEY_ARTIST, artist)
           .putBoolean(KEY_PLAYING, isPlaying)
+          .putString(KEY_SPEC, specLine)
           .apply()
 
         val manager = AppWidgetManager.getInstance(context)
@@ -93,7 +99,7 @@ class VesperWidgetProvider : AppWidgetProvider() {
         if (ids == null || ids.isEmpty()) return
 
         val roundedArt = createWidgetThumbnail(context, artwork)
-        val views = buildRemoteViews(context, title, artist, isPlaying, roundedArt)
+        val views = buildRemoteViews(context, title, artist, isPlaying, roundedArt, specLine)
         manager.updateAppWidget(ids, views)
       } catch (_: Exception) {
       }
@@ -104,7 +110,8 @@ class VesperWidgetProvider : AppWidgetProvider() {
       title: String,
       artist: String,
       isPlaying: Boolean,
-      roundedArt: Bitmap?
+      roundedArt: Bitmap?,
+      specLine: String
     ): RemoteViews {
       val views = RemoteViews(context.packageName, R.layout.vesper_widget)
       views.setTextViewText(R.id.widget_title, title.ifBlank { "Verspor Hi-Fi" })
@@ -112,6 +119,12 @@ class VesperWidgetProvider : AppWidgetProvider() {
         R.id.widget_artist,
         artist.ifBlank { context.getString(R.string.widget_default_subtitle) }
       )
+      if (specLine.isNotBlank()) {
+        views.setTextViewText(R.id.widget_spec, specLine)
+        views.setViewVisibility(R.id.widget_spec, android.view.View.VISIBLE)
+      } else {
+        views.setViewVisibility(R.id.widget_spec, android.view.View.GONE)
+      }
       views.setImageViewResource(
         R.id.widget_btn_play,
         if (isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play
@@ -124,6 +137,7 @@ class VesperWidgetProvider : AppWidgetProvider() {
 
       val openAppIntent = Intent(context, MainActivity::class.java).apply {
         flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        putExtra(EXTRA_OPEN_PLAYER, true)
       }
       val openAppPi = PendingIntent.getActivity(
         context,

@@ -57,11 +57,15 @@ const baseDsp: DspSettings = {
   parametricBands: DEFAULT_PARAMETRIC_BANDS,
   mseb: {
     enabled: false,
+    overallTemp: 0,
     bass: 0,
+    bassTexture: 0,
     warmth: 0,
     vocal: 0,
-    air: 0,
+    femaleOvertones: 0,
+    sibilanceLf: 0,
     sibilance: 0,
+    air: 0,
     soundstage: 0,
   },
   preampDb: 0,
@@ -78,6 +82,9 @@ const baseDsp: DspSettings = {
   resamplerQuality: 'ultra-64bit',
   crossfadeSec: 4,
   playbackSpeed: 1,
+  pitchSemitones: 0,
+  reverbPreset: 'off',
+  reverbWetPct: 0,
 };
 
 test('filterActiveLibrary excludes WhatsApp and Call Recordings folders and supports whitelist inclusion', () => {
@@ -222,26 +229,42 @@ test('100-step DAC volume math maps linearly to dB and clamps cleanly', () => {
   assert.equal(dbToLinearGain(-60), 0);
 });
 
-test('MSEB filters and Auto Pre-amp calculate expected biquad bands and headroom', () => {
+test('MSEB filters and Auto Pre-amp calculate expected 10 MageSound biquad bands and headroom', () => {
   const filters = computeMsebFilters({
     enabled: true,
+    overallTemp: 4,
     bass: 5,
+    bassTexture: 3,
     warmth: 2,
     vocal: 3,
-    air: 4,
+    femaleOvertones: 2,
+    sibilanceLf: -1,
     sibilance: -2,
+    air: 4,
     soundstage: 40,
   });
-  assert.equal(filters.length, 5);
-  assert.equal(filters[0].freqHz, 75);
-  assert.equal(filters[0].gainDb, 4);
+  assert.equal(filters.length, 10);
+  // Overall temperature shelves (260 Hz warm lowshelf + 4200 Hz opposing highshelf)
+  assert.equal(filters[0].freqHz, 260);
+  assert.equal(filters[0].gainDb, 1.4);
+  assert.equal(filters[1].freqHz, 4200);
+  assert.equal(filters[1].gainDb, -1.4);
+  // Bass extension (55 Hz), Bass Texture (110 Hz), Vocal (1450 Hz), Air (13000 Hz)
+  assert.equal(filters[2].freqHz, 55);
+  assert.equal(filters[2].gainDb, 3.75);
+  assert.equal(filters[3].freqHz, 110);
+  assert.equal(filters[3].gainDb, 1.8);
+  assert.equal(filters[5].freqHz, 1450);
+  assert.equal(filters[5].gainDb, 1.8);
+  assert.equal(filters[9].freqHz, 13000);
+  assert.equal(filters[9].gainDb, 3);
   assert.equal(computeAutoPreampDb(baseDsp), -4);
 
   const stackedBassHeadroom = computeCumulativeHeadroomDb({
     ...baseDsp,
     bassBoostDb: 8,
     bandGains: [6, 5, 2, 0, 0, 0, 0, 0, 0, 0],
-    mseb: { ...baseDsp.mseb, enabled: true, bass: 6, warmth: 4 },
+    mseb: { ...baseDsp.mseb, enabled: true, bass: 6, bassTexture: 4, warmth: 4 },
   });
   assert.ok(stackedBassHeadroom < -6 && stackedBassHeadroom >= -16);
 });
@@ -548,7 +571,13 @@ test('resolveEffectiveDsp and buildNativeDspPayload forward Mono, Swap, Balance,
   assert.equal(hwPayload.limiterEnabled, false);
   assert.equal(hwPayload.speed, 1.15);
   assert.equal(hwPayload.parametricBands.length, customDsp.parametricBands.length);
-  assert.equal(hwPayload.msebFilters.length, 5);
+  assert.equal(hwPayload.msebFilters.length, 10);
+  assert.equal(hwPayload.driverPath, dac.driverPath);
+  assert.equal(hwPayload.bitPerfectEnabled, dac.bitPerfectEnabled);
+  assert.equal(hwPayload.sampleRateAutoSwitch, dac.sampleRateAutoSwitch);
+  assert.equal(hwPayload.usbBufferMs, dac.usbBufferMs);
+  assert.equal(hwPayload.maxSampleRateHz, dac.maxSampleRateHz);
+  assert.equal(hwPayload.maxBitDepth, dac.maxBitDepth);
   assert.equal(hwPayload.repeatMode, 'folder');
   assert.equal(hwPayload.shuffle, true);
 

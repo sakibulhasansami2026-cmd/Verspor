@@ -1,4 +1,4 @@
-import type { DacDeviceProfile, EqPreset, MaterialPaletteId, ParametricBand, Track } from './types';
+import type { DacDeviceProfile, EqPreset, MaterialPaletteId, ParametricBand, PlayerLayout, Track } from './types';
 
 export interface MaterialPalette {
   id: MaterialPaletteId;
@@ -916,5 +916,49 @@ export const SEED_TRACKS: Track[] = [
       tempoBpm: 80,
       timbre: 'acoustic-pluck',
     },
+  },
+];
+
+export interface PlayerLayoutOption {
+  id: PlayerLayout;
+  name: string;
+  tagline: string;
+}
+
+export const PLAYER_LAYOUT_OPTIONS: PlayerLayoutOption[] = [
+  {
+    id: 'immersive-blur',
+    name: 'Cinema Aura',
+    tagline: 'Floating luminous orb art & docked studio console',
+  },
+  {
+    id: 'full-bleed-poster',
+    name: 'Edge Poster',
+    tagline: 'Full-bleed vertical hero cover fading into backdrop',
+  },
+  {
+    id: 'vinyl-turntable',
+    name: 'Vinyl Deck',
+    tagline: 'Spinning analog platter with tonearm & sleeve label',
+  },
+  {
+    id: 'editorial-cover',
+    name: 'Editorial',
+    tagline: 'Oversized poster typography with hairline studio strip',
+  },
+  {
+    id: 'compact-split',
+    name: 'Split Console',
+    tagline: 'Balanced two-zone showcase & crisp transport dock',
+  },
+  {
+    id: 'retro-cassette',
+    name: 'Cassette Tape',
+    tagline: 'Tactile analog Hi-Fi tape deck with spinning dual reels',
+  },
+  {
+    id: 'visualizer-hero',
+    name: 'Live Spectrum',
+    tagline: 'Prominent real-time spectrum stage & sleek header art',
   },
 ];

@@ -135,17 +135,22 @@ export interface ParametricBand {
 
 export interface MsebSettings {
   enabled: boolean;
-  bass: number; // -10..+10 (Overall bass & sub-bass weight)
-  warmth: number; // -10..+10 (Mid-bass / lower-mid thickness)
-  vocal: number; // -10..+10 (Vocal presence 1-3kHz)
-  air: number; // -10..+10 (Ultra-high air 10-16kHz)
-  sibilance: number; // -10..+10 (6-8kHz crispness vs softened)
+  overallTemp: number; // -10..+10 (Overall tonal temperature: Cool <-> Warm)
+  bass: number; // -10..+10 (Sub-bass extension: Light <-> Deep)
+  bassTexture: number; // -10..+10 (Bass texture & punch: Fast <-> Lush)
+  warmth: number; // -10..+10 (Note thickness / body: Thin <-> Thick)
+  vocal: number; // -10..+10 (Vocal presence 1.45 kHz: Recessed <-> Forward)
+  femaleOvertones: number; // -10..+10 (Female overtones 3.4 kHz: Dry <-> Bright)
+  sibilanceLf: number; // -10..+10 (Sibilance LF 5.2 kHz: Soft <-> Crisp)
+  sibilance: number; // -10..+10 (Sibilance HF 7.8 kHz: Soft <-> Crisp)
+  air: number; // -10..+10 (HF impulse & air 13 kHz: Dark <-> Airy)
   soundstage: number; // 0..100 (Crossfeed / spatial width)
 }
 
 export type ReplayGainMode = 'off' | 'track' | 'album';
 export type EqEngineMode = 'graphic' | 'parametric';
 export type ResamplerQuality = 'standard' | 'sox-high' | 'ultra-64bit';
+export type ReverbPreset = 'off' | 'studio' | 'concert-hall' | 'cathedral' | 'slowed-reverb';
 
 export interface DspSettings {
   pureMode: boolean; // true = bit-perfect bypasses all DSP
@@ -169,8 +174,20 @@ export interface DspSettings {
   resamplerQuality: ResamplerQuality;
   crossfadeSec: number; // 0..12
   playbackSpeed: number; // 0.5..2.0
+  pitchSemitones: number; // -12..+12
+  reverbPreset: ReverbPreset;
+  reverbWetPct: number; // 0..60
   equalizerEngine?: 'studio' | 'system';
   activeAutoEqProfileId?: string | null;
+}
+
+export interface OutputAudioProfile {
+  deviceKey: string;
+  deviceName: string;
+  connectionType: DacDeviceProfile['connectionType'];
+  dsp: DspSettings;
+  volumeStep: number;
+  updatedAt: number;
 }
 
 export type ThemeMode = 'system' | 'dark' | 'amoled' | 'light';
@@ -191,6 +208,15 @@ export type AppLanguage = 'system' | 'en' | 'bn';
 
 export type BackgroundStyle = 'ambient' | 'mesh-wave' | 'wallpaper';
 
+export type PlayerLayout =
+  | 'immersive-blur'
+  | 'full-bleed-poster'
+  | 'vinyl-turntable'
+  | 'editorial-cover'
+  | 'compact-split'
+  | 'retro-cassette'
+  | 'visualizer-hero';
+
 export interface ThemeSettings {
   mode: ThemeMode;
   appStyle: AppStyle;
@@ -210,6 +236,7 @@ export interface ThemeSettings {
   backgroundStyle?: BackgroundStyle;
   customWallpaperDataUrl?: string | null;
   wallpaperDimPct?: number; // 0..90
+  playerLayout?: PlayerLayout;
 }
 
 export interface LibrarySettings {
@@ -266,6 +293,7 @@ export interface LibrarySettings {
   sleepAfterCurrentTrack: boolean;
   sleepFadeOutSec?: number; // 0 | 15 | 30
   gaplessPlayback: boolean;
+  autoSwitchProfilePerOutput: boolean;
 }
 
 export interface FolderNode {

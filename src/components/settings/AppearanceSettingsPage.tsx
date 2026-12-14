@@ -23,13 +23,14 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { ACCENT_PRESETS, MATERIAL_PALETTES } from '../../core/seedLibrary';
+import { ACCENT_PRESETS, MATERIAL_PALETTES, PLAYER_LAYOUT_OPTIONS } from '../../core/seedLibrary';
 import type {
   AppLanguage,
   AppStyle,
   BackgroundStyle,
   HomeSectionId,
   LibrarySettings,
+  PlayerLayout,
   ThemeMode,
   ThemeSettings,
 } from '../../core/types';
@@ -688,6 +689,14 @@ export function AppearanceSettingsPage({
               })}
             </div>
 
+            <p className="text-xs text-slate-500 dark:text-zinc-400">
+              {(theme.backgroundStyle ?? 'ambient') === 'mesh-wave'
+                ? 'Live Mesh: 4-orb liquid color waves extracted from the active album cover that drift and pulse live to the music while playing.'
+                : (theme.backgroundStyle ?? 'ambient') === 'wallpaper'
+                ? 'Wallpaper: Displays your custom background image behind frosted crystal glass surfaces.'
+                : 'Ambient Glow: Steady atmospheric halo tinted smoothly to match the current song’s album artwork.'}
+            </p>
+
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200/70 dark:border-white/[0.06] pt-3.5">
               <div className="min-w-0">
                 <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
@@ -919,6 +928,64 @@ export function AppearanceSettingsPage({
             <p className="text-xs text-slate-500 dark:text-zinc-400">
               Makes everything in the app smaller or larger.
             </p>
+          </div>
+
+          <div className="space-y-3 border-t border-slate-200/70 dark:border-white/[0.06] pt-4">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                  Now Playing Interface
+                </div>
+                <div className="text-xs text-slate-500 dark:text-zinc-400">
+                  7 full-screen layouts tailored for both {isMaterial ? 'Material' : 'Verspor Glass'} and Material UI
+                </div>
+              </div>
+              <span className="font-mono text-[11px] font-semibold" style={{ color: accentColor }}>
+                7 Styles
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {PLAYER_LAYOUT_OPTIONS.map((opt) => {
+                const active = (theme.playerLayout ?? 'immersive-blur') === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => onUpdateTheme({ playerLayout: opt.id as PlayerLayout })}
+                    style={
+                      active
+                        ? isMaterial
+                          ? {
+                              backgroundColor: 'var(--mat-container)',
+                              color: 'var(--mat-on-container)',
+                              borderColor: 'var(--mat-border-strong)',
+                            }
+                          : {
+                              backgroundColor: `${accentColor}22`,
+                              borderColor: accentColor,
+                            }
+                        : undefined
+                    }
+                    className={`flex min-h-[56px] items-center justify-between gap-2.5 rounded-2xl border px-3.5 py-2.5 text-left transition-colors ${
+                      active
+                        ? ''
+                        : 'border-slate-200/80 dark:border-white/[0.08] bg-white/50 dark:bg-white/[0.03] hover:bg-slate-50 dark:hover:bg-white/[0.06]'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div
+                        className="text-xs font-semibold truncate"
+                        style={active && !isMaterial ? { color: accentColor } : undefined}
+                      >
+                        {opt.name}
+                      </div>
+                      <div className="text-[11px] opacity-75 truncate">{opt.tagline}</div>
+                    </div>
+                    {active && <Check className="h-4 w-4 shrink-0" aria-hidden="true" />}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           <div className="space-y-2 border-t border-slate-200/70 dark:border-white/[0.06] pt-4">

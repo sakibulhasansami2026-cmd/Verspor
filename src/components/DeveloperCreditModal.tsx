@@ -105,14 +105,14 @@ export function DeveloperCreditModal({
       data-testid="developer-credit-modal"
       data-card-theme={isMaterial ? 'material' : 'glass'}
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 px-4 py-6 backdrop-blur-md"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 dark:bg-black/65 px-4 py-6 backdrop-blur-md"
     >
       <div
         onClick={(e) => e.stopPropagation()}
         className={`relative w-full max-w-md overflow-hidden rounded-[28px] transition-colors ${
           isMaterial
             ? 'bg-[var(--mat-card)] border border-[var(--mat-border)] text-slate-900 dark:text-zinc-100'
-            : 'vesper-glass text-slate-900 dark:text-zinc-100 shadow-2xl'
+            : 'vesper-glass vesper-glass-modal text-slate-900 dark:text-zinc-100 shadow-2xl'
         }`}
       >
         {/* Ambient Crystal Glow on Vesper Glass */}

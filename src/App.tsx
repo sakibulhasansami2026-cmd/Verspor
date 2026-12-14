@@ -2,21 +2,30 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User as FirebaseUser } from 'firebase/auth';
 import { Download, Megaphone, Usb, Volume2, X } from 'lucide-react';
 import { AdminConsoleView } from './components/AdminConsoleView';
+import { AmbientBackdrop } from './components/AmbientBackdrop';
 import { BatchTagFixModal } from './components/BatchTagFixModal';
 import { EqualizerView } from './components/EqualizerView';
 import { FullLyricsModal } from './components/FullLyricsModal';
 import { GlassVolumeOverlay } from './components/GlassVolumeOverlay';
 import { HomeView } from './components/HomeView';
 import { LibraryView } from './components/LibraryView';
+import { LyricsSyncEditorModal } from './components/LyricsSyncEditorModal';
 import { MiniPlayer } from './components/MiniPlayer';
 import { NowPlayingView } from './components/NowPlayingView';
 import { SearchView } from './components/SearchView';
 import { SettingsView, type SettingsSubPage } from './components/SettingsView';
+import { ShareCardModal } from './components/ShareCardModal';
 import { SplashScreen } from './components/SplashScreen';
 import { TagEditorModal } from './components/TagEditorModal';
 import { TopBar } from './components/TopBar';
 import { UsbDacView } from './components/UsbDacView';
 import type { ApkUpdateProgressState } from './components/settings/UpdatesSettingsPage';
+import {
+  deriveHarmonicPalette,
+  ensureReadableAccentHex,
+  extractArtworkPalette,
+  type ArtworkPalette,
+} from './core/artworkColors';
 import {
   checkNativeAudioPermission,
   getNativeAppVersionInfo,
@@ -65,8 +74,10 @@ import {
   buildNestedFolderTree,
   clampVolumeStep,
   computeGlassSurfaceTokens,
+  createOutputAudioProfile,
   filterActiveLibrary,
   getContrastTextColor,
+  getOutputProfileKey,
   resolveEffectiveThemeMode,
   resolveNextPlaybackAction,
   shouldConfirmLoudVolume,
@@ -207,6 +218,8 @@ export default function App() {
   const [hasRedactedAudioOutputs, setHasRedactedAudioOutputs] = useState(false);
   const [usbExclusiveBanner, setUsbExclusiveBanner] = useState<string | null>(null);
   const [fullLyricsOpen, setFullLyricsOpen] = useState(false);
+  const [globalSyncEditorOpen, setGlobalSyncEditorOpen] = useState(false);
+  const [globalShareCardOpen, setGlobalShareCardOpen] = useState(false);
   const [editingTrack, setEditingTrack] = useState<Track | null>(null);
   const [batchTagFixOpen, setBatchTagFixOpen] = useState(false);
   const [sleepRemainingSec, setSleepRemainingSec] = useState<number | null>(null);
@@ -419,12 +432,31 @@ export default function App() {
   const effectiveThemeMode = resolveEffectiveThemeMode(theme.mode, systemPrefersDark);
   const activeMaterialPalette =
     MATERIAL_PALETTES.find((p) => p.id === theme.materialPaletteId) ?? MATERIAL_PALETTES[0];
-  const effectiveAccent =
+
+  const [artPalette, setArtPalette] = useState<ArtworkPalette>(() =>
+    deriveHarmonicPalette(theme.accentColor)
+  );
+
+  useEffect(() => {
+    let active = true;
+    const baseColor = currentTrack?.dominantColor ?? theme.accentColor;
+    const seedKey = currentTrack ? `${currentTrack.album}::${currentTrack.artist}` : undefined;
+    setArtPalette(deriveHarmonicPalette(baseColor, seedKey));
+    void extractArtworkPalette(currentTrack?.artUrl, baseColor, seedKey).then((palette) => {
+      if (active) setArtPalette(palette);
+    });
+    return () => {
+      active = false;
+    };
+  }, [currentTrack?.id, currentTrack?.artUrl, currentTrack?.dominantColor, currentTrack?.album, currentTrack?.artist, theme.accentColor]);
+
+  const rawAccent =
     theme.dynamicFromArt && currentTrack
-      ? currentTrack.dominantColor
+      ? artPalette.primary
       : theme.appStyle === 'material'
       ? activeMaterialPalette.accent
       : theme.accentColor;
+  const effectiveAccent = ensureReadableAccentHex(rawAccent, effectiveThemeMode);
   const accentInkColor = getContrastTextColor(effectiveAccent);
 
   // Follow OS dark/light preference when theme.mode === 'system'
@@ -575,8 +607,66 @@ export default function App() {
     );
   }, [detectedUsbDacs.length, activeDac.isDetectedLive, activeDac.usbExclusiveMode]);
 
+  const switchActiveDacWithMemory = useCallback(
+    (
+      prev: PersistedState,
+      nextDacId: string,
+      candidateProfiles?: DacDeviceProfile[],
+      forcePureIfUnsaved = false
+    ): PersistedState => {
+      const profiles = candidateProfiles ?? prev.dacProfiles;
+      const prevDac = prev.dacProfiles.find((d) => d.id === prev.activeDacId);
+      const nextProfilesMap = { ...(prev.savedOutputProfiles ?? {}) };
+
+      if (prevDac && prevDac.id !== nextDacId) {
+        const prevKey = getOutputProfileKey(prevDac);
+        nextProfilesMap[prevKey] = createOutputAudioProfile(prevDac, prev.dsp);
+      }
+
+      const targetDac = profiles.find((d) => d.id === nextDacId);
+      const nextKey = targetDac ? getOutputProfileKey(targetDac) : null;
+      const autoSwitch = prev.librarySettings.autoSwitchProfilePerOutput;
+      const savedTargetProfile = autoSwitch && nextKey ? nextProfilesMap[nextKey] : undefined;
+
+      const patchedProfiles =
+        savedTargetProfile && targetDac
+          ? profiles.map((d) =>
+              d.id === targetDac.id
+                ? {
+                    ...d,
+                    volumeStep: savedTargetProfile.volumeStep,
+                    currentDb: volumeStepToDb(savedTargetProfile.volumeStep, d),
+                  }
+                : d
+            )
+          : profiles;
+
+      const nextDsp: DspSettings = savedTargetProfile
+        ? {
+            ...DEFAULT_DSP_SETTINGS,
+            ...savedTargetProfile.dsp,
+            bandGains: [...savedTargetProfile.dsp.bandGains],
+            parametricBands: savedTargetProfile.dsp.parametricBands.map((b) => ({ ...b })),
+            mseb: { ...savedTargetProfile.dsp.mseb },
+          }
+        : forcePureIfUnsaved
+        ? { ...prev.dsp, pureMode: true }
+        : prev.dsp;
+
+      return {
+        ...prev,
+        dacProfiles: patchedProfiles,
+        activeDacId: nextDacId,
+        savedOutputProfiles: nextProfilesMap,
+        dsp: nextDsp,
+      };
+    },
+    []
+  );
+
   const activateDetectedUsbDac = useCallback(
     (detected: DetectedUsbDac, showBanner = true) => {
+      let resolvedStep = 75;
       setPersisted((prev) => {
         const idx = prev.dacProfiles.findIndex(
           (d) =>
@@ -593,29 +683,45 @@ export default function App() {
             ? prev.dacProfiles.map((p, i) => (i === idx ? nextProfile : p))
             : [nextProfile, ...prev.dacProfiles];
 
-        return {
-          ...prev,
-          dacProfiles: nextProfiles,
-          activeDacId: nextProfile.id,
-          dsp: {
-            ...prev.dsp,
-            pureMode: true,
-          },
-        };
+        const switched = switchActiveDacWithMemory(prev, nextProfile.id, nextProfiles, true);
+        resolvedStep = clampVolumeStep(
+          switched.dacProfiles.find((d) => d.id === nextProfile.id)?.volumeStep ?? 75
+        );
+        return switched;
       });
       if (detected.sinkDeviceId) {
         void vesperAudio.setOutputSinkId(detected.sinkDeviceId);
       }
       requestNativeUsbHardwareAccess();
+      const targetKey =
+        detected.vendorId !== undefined && detected.productId !== undefined && detected.vendorId > 0
+          ? `usb:${detected.vendorId}:${detected.productId}`
+          : `dac:${detected.id}`;
+      const savedVol = persistedRef.current.librarySettings.autoSwitchProfilePerOutput
+        ? persistedRef.current.savedOutputProfiles?.[targetKey]?.volumeStep
+        : undefined;
+      const targetStep = clampVolumeStep(savedVol ?? resolvedStep);
+      setNativeHardwareVolume(
+        targetStep,
+        detected.vendorId ?? 0,
+        detected.productId ?? 0,
+        true
+      );
       if (showBanner) {
-        setUsbExclusiveBanner(`USB Exclusive Bit-Perfect Enabled · ${detected.modelName}`);
+        setUsbExclusiveBanner(
+          savedVol !== undefined
+            ? `Restored Audio Profile · ${detected.modelName}`
+            : `USB Exclusive Bit-Perfect Enabled · ${detected.modelName}`
+        );
       }
       appendLog(
         'DAC',
-        `USB DAC connected (${detected.modelName}); USB Exclusive & Pure Bit-Perfect auto-enabled.`
+        savedVol !== undefined
+          ? `USB DAC connected (${detected.modelName}); restored per-device DSP & volume.`
+          : `USB DAC connected (${detected.modelName}); USB Exclusive & Pure Bit-Perfect auto-enabled.`
       );
     },
-    [appendLog]
+    [appendLog, switchActiveDacWithMemory]
   );
 
   // Automatic USB DAC plug-and-play detection (Native Android + MediaDevices + WebUSB)
@@ -641,15 +747,13 @@ export default function App() {
           hasNativePlaybackEngine() && activeDacRef.current.connectionType === 'USB-C OTG';
         if (wasConnected || shouldRevertLegacyUsbProfile) {
           setPersisted((prev) => {
-            const hasInternal = prev.dacProfiles.some((d) => d.id === 'internal-ldac');
-            return {
-              ...prev,
-              dacProfiles: prev.dacProfiles.map((d) =>
-                d.isDetectedLive ? { ...d, isDetectedLive: false } : d
-              ),
-              activeDacId:
-                shouldRevertLegacyUsbProfile && hasInternal ? 'internal-ldac' : prev.activeDacId,
-            };
+            const cleanedProfiles = prev.dacProfiles.map((d) =>
+              d.isDetectedLive ? { ...d, isDetectedLive: false } : d
+            );
+            const hasInternal = cleanedProfiles.some((d) => d.id === 'internal-ldac');
+            const targetId =
+              shouldRevertLegacyUsbProfile && hasInternal ? 'internal-ldac' : prev.activeDacId;
+            return switchActiveDacWithMemory(prev, targetId, cleanedProfiles, false);
           });
         }
         if (wasConnected) {
@@ -672,7 +776,7 @@ export default function App() {
       active = false;
       unsubscribe();
     };
-  }, [activateDetectedUsbDac, appendLog]);
+  }, [activateDetectedUsbDac, appendLog, switchActiveDacWithMemory]);
 
   const handleConnectUsbDac = useCallback(async (): Promise<UsbPermissionAttemptResult> => {
     requestNativeUsbHardwareAccess();
@@ -708,10 +812,16 @@ export default function App() {
     return report.devices.length;
   }, [activateDetectedUsbDac]);
 
+  const userInteractedPlaybackRef = useRef(false);
+
   // Hydrate offline IndexedDB cached tracks + native Android MediaStore + saved DirectoryHandle on launch
   useEffect(() => {
     let cancelled = false;
     const restoreSessionForTracks = (tracks: Track[]) => {
+      // Never overwrite current track/position if user has already started/paused/seeked playback
+      if (userInteractedPlaybackRef.current || isPlayingRef.current || vesperAudio.isNativeMode()) {
+        return;
+      }
       const savedSession = initialSessionRef.current;
       const targetTrack = savedSession?.trackId
         ? tracks.find((t) => t.id === savedSession.trackId)
@@ -893,6 +1003,7 @@ export default function App() {
         setQueue((prev) => [track, ...prev]);
       }
 
+      userInteractedPlaybackRef.current = true;
       setActiveTrackId(track.id);
       setCurrentTimeSec(0);
       currentTimeRef.current = 0;
@@ -961,7 +1072,16 @@ export default function App() {
 
   const handleTogglePlay = useCallback(() => {
     if (!currentTrack) return;
+    userInteractedPlaybackRef.current = true;
     const next = !isPlaying;
+    const capturedPos = Math.max(
+      0,
+      vesperAudio.getLiveTimeSec() ?? currentTimeRef.current
+    );
+    if (!next) {
+      currentTimeRef.current = capturedPos;
+      setCurrentTimeSec(capturedPos);
+    }
     setIsPlaying(next);
     vesperAudio.setPlayingState(next, currentTrack, persisted.dsp, activeDac, {
       queue,
@@ -969,8 +1089,9 @@ export default function App() {
       shuffle,
       gaplessPlayback: persisted.librarySettings.gaplessPlayback,
       skipSilence: persisted.librarySettings.skipSilence,
+      resumeAtSec: capturedPos,
     });
-    flushPlaybackSession(currentTrack.id, currentTimeRef.current);
+    flushPlaybackSession(currentTrack.id, capturedPos);
   }, [
     currentTrack,
     isPlaying,
@@ -986,22 +1107,25 @@ export default function App() {
 
   const handleSeek = useCallback(
     (sec: number) => {
+      userInteractedPlaybackRef.current = true;
       const clamped = Math.max(0, sec);
       setCurrentTimeSec(clamped);
       currentTimeRef.current = clamped;
       vesperAudio.seekLocalMedia(clamped);
       flushPlaybackSession(currentTrack?.id ?? activeTrackId, clamped);
       if (persisted.librarySettings.enableLockScreenControls && currentTrack) {
-        syncMediaSessionPosition(
-          vesperAudio.getMediaDurationSec() ?? currentTrack.durationSec,
-          clamped,
-          persisted.dsp.playbackSpeed
-        );
-        notifyNativePlaybackState({
-          track: currentTrack,
-          isPlaying,
-          positionSec: clamped,
-        });
+        if (!hasNativePlaybackEngine() || !vesperAudio.isNativeMode()) {
+          syncMediaSessionPosition(
+            vesperAudio.getMediaDurationSec() ?? currentTrack.durationSec,
+            clamped,
+            persisted.dsp.playbackSpeed
+          );
+          notifyNativePlaybackState({
+            track: currentTrack,
+            isPlaying,
+            positionSec: clamped,
+          });
+        }
       }
     },
     [
@@ -1152,7 +1276,7 @@ export default function App() {
         return;
       }
 
-      if (next >= effectiveDuration) {
+      if (!vesperAudio.isNativeMode() && next >= effectiveDuration) {
         if (persisted.librarySettings.sleepAfterCurrentTrack) {
           setIsPlaying(false);
           vesperAudio.setPlayingState(false, currentTrack, persisted.dsp, activeDac);
@@ -1169,7 +1293,10 @@ export default function App() {
       currentTimeRef.current = next;
       setCurrentTimeSec(next);
 
-      if (persisted.librarySettings.enableLockScreenControls) {
+      if (
+        persisted.librarySettings.enableLockScreenControls &&
+        !hasNativePlaybackEngine()
+      ) {
         syncMediaSessionPosition(effectiveDuration, next, speed);
       }
     }, 250);
@@ -1185,7 +1312,7 @@ export default function App() {
     abRepeat,
   ]);
 
-  // Lock Screen & Notification Shade Controls (W3C MediaSession API + Android APK 2-way callback)
+  // Lock Screen & Notification Shade Controls (W3C MediaSession API on Web, authoritative Native MediaSessionCompat on Android APK)
   useEffect(() => {
     const win = window as unknown as {
       __vesperMediaAction?: (action: string, seekSec?: number) => void;
@@ -1200,11 +1327,15 @@ export default function App() {
 
     const onPlay = () => {
       if (currentTrackRef.current) {
+        userInteractedPlaybackRef.current = true;
         setIsPlaying(true);
-        vesperAudio.setPlayingState(true, currentTrackRef.current, dspRef.current, activeDacRef.current);
+        vesperAudio.setPlayingState(true, currentTrackRef.current, dspRef.current, activeDacRef.current, {
+          resumeAtSec: currentTimeRef.current,
+        });
       }
     };
     const onPause = () => {
+      userInteractedPlaybackRef.current = true;
       setIsPlaying(false);
       vesperAudio.setPlayingState(false, currentTrackRef.current, dspRef.current, activeDacRef.current);
     };
@@ -1221,14 +1352,20 @@ export default function App() {
       else if (action === 'seekto' && typeof seekSec === 'number') handleSeekRef.current(seekSec);
     };
 
-    const unregister = registerMediaSessionHandlers({
-      onPlay,
-      onPause,
-      onPrev: () => handlePrevRef.current(),
-      onNext: () => handleNextRef.current(),
-      onSeekTo: (sec) => handleSeekRef.current(sec),
-      onSeekBy: (delta) => handleSeekRef.current(currentTimeRef.current + delta),
-    });
+    // Inside Android APK, VesperMediaService owns MediaSessionCompat. Registering Chromium's
+    // navigator.mediaSession creates a second competing session that triggers phantom play/pause.
+    const unregister = hasNativePlaybackEngine()
+      ? () => {
+          syncMediaSessionMetadata(null, false);
+        }
+      : registerMediaSessionHandlers({
+          onPlay,
+          onPause,
+          onPrev: () => handlePrevRef.current(),
+          onNext: () => handleNextRef.current(),
+          onSeekTo: (sec) => handleSeekRef.current(sec),
+          onSeekBy: (delta) => handleSeekRef.current(currentTimeRef.current + delta),
+        });
 
     return () => {
       unregister();
@@ -1254,8 +1391,11 @@ export default function App() {
         setIsPlaying(Boolean(snap.isPlaying));
         if (Number.isFinite(snap.positionSec)) {
           const pos = Math.max(0, snap.positionSec);
-          currentTimeRef.current = pos;
-          setCurrentTimeSec(pos);
+          // Do not stomp a valid paused position with a transient 0 while service is still seeking/preparing
+          if (pos > 0 || snap.isPlaying || currentTimeRef.current <= 0.5) {
+            currentTimeRef.current = pos;
+            setCurrentTimeSec(pos);
+          }
         }
       } catch {
         // Ignore malformed native snapshot JSON
@@ -1285,10 +1425,24 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const win = window as unknown as { __vesperHandleBack?: () => boolean };
+    const win = window as unknown as {
+      __vesperHandleBack?: () => boolean;
+      __vesperOpenNowPlayingFromWidget?: () => void;
+    };
+    win.__vesperOpenNowPlayingFromWidget = () => {
+      setActiveSection('playing');
+    };
     win.__vesperHandleBack = () => {
       if (pendingLoudStep !== null) {
         setPendingLoudStep(null);
+        return true;
+      }
+      if (globalSyncEditorOpen) {
+        setGlobalSyncEditorOpen(false);
+        return true;
+      }
+      if (globalShareCardOpen) {
+        setGlobalShareCardOpen(false);
         return true;
       }
       if (editingTrack !== null) {
@@ -1337,6 +1491,8 @@ export default function App() {
     };
   }, [
     pendingLoudStep,
+    globalSyncEditorOpen,
+    globalShareCardOpen,
     editingTrack,
     fullLyricsOpen,
     activeSection,
@@ -1348,6 +1504,7 @@ export default function App() {
 
   useEffect(() => {
     if (!persisted.librarySettings.enableLockScreenControls) return;
+    if (hasNativePlaybackEngine()) return;
     syncMediaSessionMetadata(currentTrack, isPlaying);
     if (currentTrack) {
       syncMediaSessionPosition(
@@ -1908,6 +2065,39 @@ export default function App() {
     }));
   };
 
+  const handleSaveProfileForDac = (dac: DacDeviceProfile) => {
+    const prof = createOutputAudioProfile(dac, persisted.dsp);
+    setPersisted((prev) => ({
+      ...prev,
+      savedOutputProfiles: {
+        ...(prev.savedOutputProfiles ?? {}),
+        [prof.deviceKey]: prof,
+      },
+    }));
+    appendLog('DAC', `Saved DSP & volume profile for "${dac.name}".`);
+  };
+
+  const handleDeleteSavedProfile = (deviceKey: string) => {
+    setPersisted((prev) => {
+      const next = { ...(prev.savedOutputProfiles ?? {}) };
+      delete next[deviceKey];
+      return { ...prev, savedOutputProfiles: next };
+    });
+    appendLog('DAC', `Removed saved output profile (${deviceKey}).`);
+  };
+
+  const handleReorderQueue = (fromIdx: number, toIdx: number) => {
+    if (persisted.librarySettings.lockQueue) return;
+    if (fromIdx === toIdx) return;
+    setQueue((prev) => {
+      if (fromIdx < 0 || toIdx < 0 || fromIdx >= prev.length || toIdx >= prev.length) return prev;
+      const copy = [...prev];
+      const [moved] = copy.splice(fromIdx, 1);
+      copy.splice(toIdx, 0, moved);
+      return copy;
+    });
+  };
+
   const handleUpdateLibrarySettings = (patch: Partial<LibrarySettings>) => {
     setPersisted((prev) => ({
       ...prev,
@@ -2298,45 +2488,18 @@ export default function App() {
     >
       {splashVisible && <SplashScreen onComplete={() => setSplashVisible(false)} />}
 
-      {/* Ultra-clear Frosted Crystal Backdrop: Ambient Glow, Live Mesh Wave, or Custom Wallpaper */}
+      {/* Ultra-clear Frosted Crystal Backdrop: Ambient Glow, Music-Reactive Live Mesh, or Custom Wallpaper */}
       {!isMaterial && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
-        >
-          {theme.backgroundStyle === 'wallpaper' && theme.customWallpaperDataUrl ? (
-            <>
-              <img
-                src={theme.customWallpaperDataUrl}
-                alt=""
-                className="h-full w-full object-cover"
-              />
-              <div
-                className="absolute inset-0"
-                style={{
-                  backgroundColor:
-                    effectiveThemeMode === 'light'
-                      ? `rgba(244, 245, 248, ${((theme.wallpaperDimPct ?? 45) / 100).toFixed(2)})`
-                      : `rgba(7, 8, 12, ${((theme.wallpaperDimPct ?? 45) / 100).toFixed(2)})`,
-                }}
-              />
-            </>
-          ) : (
-            <div
-              className={`absolute -inset-12 ${
-                theme.backgroundStyle === 'mesh-wave' ? 'vesper-mesh-wave-layer' : ''
-              }`}
-              style={{
-                background:
-                  effectiveThemeMode === 'light'
-                    ? `radial-gradient(circle 560px at 18% 16%, ${currentTrack?.dominantColor ?? effectiveAccent}52, transparent 70%), radial-gradient(circle 500px at 84% 78%, ${effectiveAccent}42, transparent 70%), radial-gradient(circle 400px at 52% 46%, ${currentTrack?.dominantColor ?? effectiveAccent}24, transparent 75%)`
-                    : effectiveThemeMode === 'amoled'
-                    ? `radial-gradient(circle 580px at 18% 14%, ${currentTrack?.dominantColor ?? effectiveAccent}44, transparent 70%), radial-gradient(circle 520px at 85% 82%, ${effectiveAccent}34, transparent 70%), radial-gradient(circle 400px at 50% 45%, ${effectiveAccent}1a, transparent 76%)`
-                    : `radial-gradient(circle 640px at 16% 16%, ${currentTrack?.dominantColor ?? effectiveAccent}5c, transparent 70%), radial-gradient(circle 580px at 84% 80%, ${effectiveAccent}46, transparent 70%), radial-gradient(circle 440px at 50% 45%, ${currentTrack?.dominantColor ?? effectiveAccent}28, transparent 75%)`,
-              }}
-            />
-          )}
-        </div>
+        <AmbientBackdrop
+          backgroundStyle={theme.backgroundStyle ?? 'ambient'}
+          effectiveThemeMode={effectiveThemeMode}
+          customWallpaperDataUrl={theme.customWallpaperDataUrl ?? null}
+          wallpaperDimPct={theme.wallpaperDimPct ?? 45}
+          accentColor={effectiveAccent}
+          palette={artPalette}
+          isPlaying={isPlaying}
+          animationSpeedPct={theme.animationSpeedPct}
+        />
       )}
 
       {/* Hidden zero-upload local folder input (Desktop/Browser directory scan) */}
@@ -2375,7 +2538,7 @@ export default function App() {
         <main
           className={
             activeSection === 'playing'
-              ? 'mx-auto w-full min-w-0 max-w-7xl flex-1 px-4 md:px-8 pt-3 pb-10'
+              ? 'w-full min-w-0 flex-1 flex flex-col'
               : 'mx-auto w-full min-w-0 max-w-7xl flex-1 px-4 md:px-8 pt-6 pb-40 md:pb-32'
           }
         >
@@ -2402,7 +2565,7 @@ export default function App() {
           {/* Top in-app update banner intentionally moved to launch-only centered Update Modal */}
 
           {/* Auto USB Exclusive Detection Banner */}
-          {usbExclusiveBanner && remoteConfig.enableUsbDacMode && (
+          {usbExclusiveBanner && remoteConfig.enableUsbDacMode && activeSection !== 'playing' && (
             <div className="mb-4 vesper-glass flex items-center justify-between gap-3 rounded-2xl px-4 py-2.5 text-xs">
               <div className="flex min-w-0 items-center gap-2.5">
                 <Usb className="h-4 w-4 shrink-0" style={{ color: effectiveAccent }} aria-hidden="true" />
@@ -2547,10 +2710,13 @@ export default function App() {
               dsp={persisted.dsp}
               librarySettings={persisted.librarySettings}
               visualizerMode={persisted.librarySettings.visualizerMode}
+              playerLayout={theme.playerLayout ?? 'immersive-blur'}
+              artPalette={artPalette}
               isFetchingOnlineLyrics={isFetchingOnlineLyrics}
               onlineLookupError={onlineLookupError}
               accentColor={effectiveAccent}
               accentInkColor={accentInkColor}
+              onChangePlayerLayout={(layout) => handleUpdateTheme({ playerLayout: layout })}
               onTogglePlay={handleTogglePlay}
               onPrev={handlePrev}
               onNext={handleNext}
@@ -2578,11 +2744,13 @@ export default function App() {
                   return copy;
                 });
               }}
+              onReorderQueue={handleReorderQueue}
               onRemoveQueueItem={(idx) => {
                 if (persisted.librarySettings.lockQueue) return;
                 setQueue((prev) => prev.filter((_, i) => i !== idx));
               }}
               onEditTags={(t) => setEditingTrack(t)}
+              onSaveLrc={handleImportLrc}
               onTogglePureMode={() => handleUpdateDsp({ pureMode: !persisted.dsp.pureMode })}
               onConnectUsbDac={() => void handleConnectUsbDac()}
               onOpenDacPanel={() => handleNavigateSection('dac')}
@@ -2605,6 +2773,9 @@ export default function App() {
               dsp={persisted.dsp}
               presets={persisted.eqPresets}
               isDacBitPerfect={activeDac.bitPerfectEnabled}
+              savedProfileDeviceName={
+                persisted.savedOutputProfiles?.[getOutputProfileKey(activeDac)] ? activeDac.name : null
+              }
               accentColor={effectiveAccent}
               accentInkColor={accentInkColor}
               onChangeDsp={handleUpdateDsp}
@@ -2622,10 +2793,13 @@ export default function App() {
               hasRedactedAudioOutputs={hasRedactedAudioOutputs}
               currentTrack={currentTrack}
               dsp={persisted.dsp}
+              isPlaying={isPlaying}
+              autoSwitchProfilePerOutput={persisted.librarySettings.autoSwitchProfilePerOutput}
+              savedOutputProfiles={persisted.savedOutputProfiles}
               accentColor={effectiveAccent}
               accentInkColor={accentInkColor}
               onSelectDac={(id) => {
-                setPersisted((prev) => ({ ...prev, activeDacId: id }));
+                setPersisted((prev) => switchActiveDacWithMemory(prev, id, prev.dacProfiles, false));
                 appendLog('DAC', `Switched active DAC profile to ${id}.`);
               }}
               onUpdateDac={handleUpdateDac}
@@ -2634,6 +2808,13 @@ export default function App() {
               onStepHardwareVolume={handleStepHardwareVolume}
               onSetVolumeStep={handleSetVolumeStep}
               onTogglePureMode={() => handleUpdateDsp({ pureMode: !persisted.dsp.pureMode })}
+              onToggleAutoSwitchProfile={() =>
+                handleUpdateLibrarySettings({
+                  autoSwitchProfilePerOutput: !persisted.librarySettings.autoSwitchProfilePerOutput,
+                })
+              }
+              onSaveProfileForDac={handleSaveProfileForDac}
+              onDeleteSavedProfile={handleDeleteSavedProfile}
               onBack={() => setActiveSection(lastSubReturnSectionRef.current)}
             />
           )}
@@ -2718,6 +2899,14 @@ export default function App() {
           onAdjustOffsetMs={handleAdjustLyricsOffset}
           onImportLrc={handleImportLrc}
           onFetchOnlineLyrics={(t, force) => void handleFetchOnlineLyrics(t, force)}
+          onOpenSyncLyrics={() => {
+            setFullLyricsOpen(false);
+            setGlobalSyncEditorOpen(true);
+          }}
+          onOpenShareCard={() => {
+            setFullLyricsOpen(false);
+            setGlobalShareCardOpen(true);
+          }}
         />
 
         <GlassVolumeOverlay
@@ -2735,9 +2924,9 @@ export default function App() {
             role="dialog"
             aria-modal="true"
             aria-labelledby="loud-volume-title"
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 px-4 backdrop-blur-md"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 dark:bg-black/65 px-4 backdrop-blur-md"
           >
-            <div className="vesper-glass w-full max-w-sm rounded-3xl p-6 space-y-4">
+            <div className="vesper-glass vesper-glass-modal w-full max-w-sm rounded-3xl p-6 space-y-4 text-slate-900 dark:text-zinc-100">
               <div className="flex items-center gap-3">
                 <div
                   className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl"
@@ -2793,9 +2982,9 @@ export default function App() {
               role="dialog"
               aria-modal="true"
               aria-labelledby="launch-update-title"
-              className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 px-4 backdrop-blur-md"
+              className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 dark:bg-black/65 px-4 backdrop-blur-md"
             >
-              <div className="vesper-glass w-full max-w-md rounded-3xl p-6 space-y-4 shadow-2xl">
+              <div className="vesper-glass vesper-glass-modal w-full max-w-md rounded-3xl p-6 space-y-4 shadow-2xl text-slate-900 dark:text-zinc-100">
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
                     <div
@@ -2895,6 +3084,25 @@ export default function App() {
           accentInkColor={accentInkColor}
           onClose={() => setBatchTagFixOpen(false)}
           onApplyFixes={handleApplyBatchTagFixes}
+        />
+
+        <LyricsSyncEditorModal
+          open={globalSyncEditorOpen}
+          track={currentTrack}
+          isPlaying={isPlaying}
+          accentColor={effectiveAccent}
+          onClose={() => setGlobalSyncEditorOpen(false)}
+          onTogglePlay={handleTogglePlay}
+          onSeek={handleSeek}
+          onSaveLrc={handleImportLrc}
+        />
+
+        <ShareCardModal
+          open={globalShareCardOpen}
+          track={currentTrack}
+          currentTimeSec={currentTimeSec}
+          accentColor={effectiveAccent}
+          onClose={() => setGlobalShareCardOpen(false)}
         />
       </div>
     </div>

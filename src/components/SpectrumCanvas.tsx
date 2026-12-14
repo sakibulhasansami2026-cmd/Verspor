@@ -10,6 +10,7 @@ interface SpectrumCanvasProps {
   isBitPerfect: boolean;
   mode: VisualizerMode;
   onChangeMode: (mode: VisualizerMode) => void;
+  canvasHeightClass?: string;
 }
 
 const VIZ_MODES: { id: VisualizerMode; label: string }[] = [
@@ -27,6 +28,7 @@ export function SpectrumCanvas({
   isBitPerfect,
   mode,
   onChangeMode,
+  canvasHeightClass = 'h-24',
 }: SpectrumCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const timeRef = useRef(currentTimeSec);
@@ -365,7 +367,7 @@ export function SpectrumCanvas({
       <canvas
         ref={canvasRef}
         aria-label={`Audio visualizer (${mode} mode)`}
-        className="h-24 w-full rounded-xl bg-slate-900 dark:bg-black/45 border border-slate-200 dark:border-white/[0.08] px-2 py-1.5"
+        className={`${canvasHeightClass} w-full rounded-xl bg-slate-900 dark:bg-black/45 border border-slate-200 dark:border-white/[0.08] px-2 py-1.5`}
       />
     </div>
   );

@@ -62,11 +62,11 @@ export function BatchTagFixModal({
       aria-modal="true"
       aria-labelledby="batch-tag-fix-title"
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 px-4 py-6 backdrop-blur-md"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 dark:bg-black/65 px-4 py-6 backdrop-blur-md"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="vesper-glass flex max-h-[86vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-white/20 dark:border-white/10 bg-white/95 dark:bg-[#121420]/95 shadow-2xl"
+        className="vesper-glass vesper-glass-modal flex max-h-[86vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-slate-200/80 dark:border-white/10 shadow-2xl text-slate-900 dark:text-zinc-100"
       >
         {/* Header */}
         <div className="flex items-center justify-between gap-3 border-b border-slate-200/70 dark:border-white/[0.08] px-5 py-4">

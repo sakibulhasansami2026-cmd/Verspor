@@ -1,3 +1,4 @@
+import { formatSampleRate } from './libraryEngine';
 import type { Track } from './types';
 
 export interface NativeAndroidTrackRecord {
@@ -45,6 +46,10 @@ export interface NativePlaybackSnapshot {
   bitDepth?: number | null;
   bitrateKbps?: number | null;
   channels?: number | null;
+  outputSampleRateHz?: number | null;
+  outputBitDepth?: number | null;
+  bitPerfectMixerActive?: boolean;
+  mixerModeLabel?: string | null;
   rmsL?: number;
   rmsR?: number;
 }
@@ -53,6 +58,13 @@ export interface NativeUsbHardwareStatus {
   usbConnected: boolean;
   usbExclusive: boolean;
   uacHardwareActive: boolean;
+  hasUsbHostPermission?: boolean;
+  bitPerfectMixerActive?: boolean;
+  mixerModeLabel?: string;
+  driverPath?: string;
+  activeOutputRateHz?: number;
+  activeOutputBitDepth?: number;
+  supportedSampleRates?: number[];
   step100: number;
   currentDb: number;
   minDb: number;
@@ -312,6 +324,18 @@ export function getNativeUsbHardwareStatus(): NativeUsbHardwareStatus | null {
           usbConnected: parsed.usbConnected,
           usbExclusive: Boolean(parsed.usbExclusive),
           uacHardwareActive: Boolean(parsed.uacHardwareActive),
+          hasUsbHostPermission:
+            typeof parsed.hasUsbHostPermission === 'boolean' ? parsed.hasUsbHostPermission : undefined,
+          bitPerfectMixerActive: Boolean(parsed.bitPerfectMixerActive),
+          mixerModeLabel: typeof parsed.mixerModeLabel === 'string' ? parsed.mixerModeLabel : undefined,
+          driverPath: typeof parsed.driverPath === 'string' ? parsed.driverPath : undefined,
+          activeOutputRateHz:
+            typeof parsed.activeOutputRateHz === 'number' ? parsed.activeOutputRateHz : undefined,
+          activeOutputBitDepth:
+            typeof parsed.activeOutputBitDepth === 'number' ? parsed.activeOutputBitDepth : undefined,
+          supportedSampleRates: Array.isArray(parsed.supportedSampleRates)
+            ? parsed.supportedSampleRates.filter((n): n is number => typeof n === 'number' && n > 0)
+            : undefined,
           step100: typeof parsed.step100 === 'number' ? parsed.step100 : 70,
           currentDb: typeof parsed.currentDb === 'number' ? parsed.currentDb : -18,
           minDb: typeof parsed.minDb === 'number' ? parsed.minDb : -60,
@@ -356,6 +380,7 @@ export function playNativeQueueOnAndroid(params: {
         artist: t.artist,
         album: t.album,
         artUrl: t.artUrl ?? '',
+        specLine: `${t.codec} · ${t.codec === 'DSD' ? '1-bit' : `${t.bitDepth}bit`} · ${formatSampleRate(t.sampleRateHz)}`,
         durationSec: t.durationSec,
       }));
     if (payload.length === 0) return false;
@@ -437,6 +462,9 @@ export function notifyNativePlaybackState(params: {
         artist: params.track?.artist ?? '',
         album: params.track?.album ?? '',
         artUrl: params.track?.artUrl ?? null,
+        specLine: params.track
+          ? `${params.track.codec} · ${params.track.codec === 'DSD' ? '1-bit' : `${params.track.bitDepth}bit`} · ${formatSampleRate(params.track.sampleRateHz)}`
+          : '',
         durationSec: params.track?.durationSec ?? 0,
         positionSec: params.positionSec,
         isPlaying: params.isPlaying,

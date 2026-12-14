@@ -37,7 +37,7 @@ export function TagEditorModal({ track, accentColor, accentInkColor, onClose, on
       role="dialog"
       aria-modal="true"
       aria-labelledby="tag-editor-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 dark:bg-black/65 p-4 backdrop-blur-sm"
     >
       <div className="w-full max-w-md rounded-3xl border border-slate-200 dark:border-white/[0.12] bg-white dark:bg-[#10121a]/95 p-6 backdrop-blur-md shadow-2xl">
         <div className="flex items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-white/[0.08]">

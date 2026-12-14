@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Download, Globe, Minus, Pause, Play, Plus, RefreshCw, Upload, X } from 'lucide-react';
+import { Download, Globe, Mic2, Minus, Pause, Play, Plus, RefreshCw, Share2, Upload, X } from 'lucide-react';
 import {
   formatDuration,
   getActiveLyricIndex,
@@ -24,6 +24,8 @@ interface FullLyricsModalProps {
   onAdjustOffsetMs: (trackId: string, deltaMs: number) => void;
   onImportLrc: (trackId: string, lrcText: string) => void;
   onFetchOnlineLyrics: (track: Track, forceRefresh?: boolean) => void;
+  onOpenSyncLyrics?: () => void;
+  onOpenShareCard?: () => void;
 }
 
 export function FullLyricsModal({
@@ -40,6 +42,8 @@ export function FullLyricsModal({
   onAdjustOffsetMs,
   onImportLrc,
   onFetchOnlineLyrics,
+  onOpenSyncLyrics,
+  onOpenShareCard,
 }: FullLyricsModalProps) {
   const [userScrollingPausedUntil, setUserScrollingPausedUntil] = useState(0);
   const modalScrollRef = useRef<HTMLDivElement | null>(null);
@@ -178,6 +182,30 @@ export function FullLyricsModal({
               onChange={(e) => void handleFileImport(e.target.files?.[0])}
             />
           </label>
+
+          {onOpenSyncLyrics && (
+            <button
+              type="button"
+              onClick={onOpenSyncLyrics}
+              title="Open Interactive LRC Sync Maker"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-black/25 px-3 text-xs font-medium border border-white/15 hover:bg-white/15"
+            >
+              <Mic2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Sync Maker</span>
+            </button>
+          )}
+
+          {onOpenShareCard && (
+            <button
+              type="button"
+              onClick={onOpenShareCard}
+              title="Create Lyric Poster Card"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-black/25 px-3 text-xs font-medium border border-white/15 hover:bg-white/15"
+            >
+              <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Share Card</span>
+            </button>
+          )}
 
           {lrcExportDoc && (
             <button

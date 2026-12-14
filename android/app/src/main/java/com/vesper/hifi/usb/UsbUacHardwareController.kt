@@ -9,15 +9,17 @@ import android.hardware.usb.UsbManager
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
+import org.json.JSONArray
 import kotlin.math.roundToInt
 
 /**
  * HiBy-style USB Audio Class (UAC 1.0 & UAC 2.0) Hardware Volume Controller:
- * - Claims USB AudioControl interface (leaving AudioStreaming available or controlled)
- * - Queries actual DAC Feature Unit min/max dB range via UAC GET_MIN/GET_MAX / RANGE
- * - Sends UAC SET_CUR volume & mute packets directly to the DAC chip
+ * - Claims USB AudioControl interface non-exclusively so kernel snd_usb_audio keeps AudioStreaming intact
+ * - Probes actual DAC Feature Unit min/max/res dB range across UAC1/UAC2 feature units
+ * - Sends UAC SET_CUR volume & unmute packets directly to the DAC chip
  * - Holds Android STREAM_MUSIC at 100% digital unity ONLY while UAC hardware volume is active,
- *   and restores the user's previous system volume on pause/stop/detach.
+ *   and forces STREAM_MUSIC to match currentStep100 for fixed-gain dongles (e.g. CX31993/Apple)
+ *   so 100/100 in UI always reaches true full DAC hardware output.
  */
 class UsbUacHardwareController(private val context: Context) {
 
@@ -33,12 +35,14 @@ class UsbUacHardwareController(private val context: Context) {
   private var activeDeviceKey: String? = null
   private var activeConnection: UsbDeviceConnection? = null
   private var claimedControlInterface: UsbInterface? = null
+  private var controlInterfaceId: Int = 0
   private var featureUnitIds: List<Int> = emptyList()
+  private var workingFeatureUnitId: Int? = null
   private var isUac2: Boolean = false
   private var cachedMinDb: Double = -60.0
   private var cachedMaxDb: Double = 0.0
   private var uacVerified: Boolean = false
-  private var currentStep100: Int = 70
+  private var currentStep100: Int = 75
 
   private var savedOsStreamVol: Int? = null
 
@@ -64,19 +68,55 @@ class UsbUacHardwareController(private val context: Context) {
     return findPreferredUsbOutputDeviceInfo() != null || findConnectedUsbAudioDevices().isNotEmpty()
   }
 
+  fun hasUsbHostPermission(): Boolean {
+    val usbMgr = context.getSystemService(Context.USB_SERVICE) as UsbManager
+    val devs = findConnectedUsbAudioDevices()
+    if (devs.isEmpty()) return true
+    return devs.any { usbMgr.hasPermission(it) }
+  }
+
+  fun getSupportedSampleRates(): List<Int> {
+    val dev = findPreferredUsbOutputDeviceInfo()
+    val rates = linkedSetOf<Int>()
+    if (dev != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+      for (r in dev.sampleRates) {
+        if (r > 0) rates.add(r)
+      }
+    }
+    return rates.sorted()
+  }
+
   fun isUacHardwareVolumeVerified(): Boolean = synchronized(lock) { uacVerified }
 
   fun getCurrentStep(): Int = synchronized(lock) { currentStep100 }
 
-  fun getStatusJson(usbExclusive: Boolean): String {
+  fun getStatusJson(
+    usbExclusive: Boolean,
+    driverPath: String = "",
+    bitPerfectMixerActive: Boolean = false,
+    mixerModeLabel: String = "",
+    activeOutputRateHz: Int = 0,
+    activeOutputBitDepth: Int = 0
+  ): String {
     synchronized(lock) {
       val usbConnected = hasConnectedUsbDac()
       val span = (cachedMaxDb - cachedMinDb).coerceAtLeast(1.0)
       val curDb = cachedMinDb + (currentStep100 / 100.0) * span
+      val ratesArr = JSONArray()
+      for (r in getSupportedSampleRates()) {
+        ratesArr.put(r)
+      }
       return org.json.JSONObject()
         .put("usbConnected", usbConnected)
         .put("usbExclusive", usbExclusive)
         .put("uacHardwareActive", uacVerified && usbConnected)
+        .put("hasUsbHostPermission", hasUsbHostPermission())
+        .put("bitPerfectMixerActive", bitPerfectMixerActive && usbConnected)
+        .put("mixerModeLabel", mixerModeLabel)
+        .put("driverPath", driverPath)
+        .put("activeOutputRateHz", activeOutputRateHz)
+        .put("activeOutputBitDepth", activeOutputBitDepth)
+        .put("supportedSampleRates", ratesArr)
         .put("step100", currentStep100)
         .put("currentDb", curDb)
         .put("minDb", cachedMinDb)
@@ -114,10 +154,7 @@ class UsbUacHardwareController(private val context: Context) {
         return false
       }
 
-      // CRITICAL: Never pass force=true to claimInterface! Passing force=true sends USBDEVFS_DISCONNECT
-      // and detaches the kernel snd_usb_audio driver, breaking ALSA/AudioFlinger and forcing audio out
-      // of the phone speaker. Try non-forcing claim only; EP0 controlTransfer still works directly
-      // when snd_usb_audio retains ownership of the AudioStreaming interfaces.
+      // Never pass force=true here so kernel snd_usb_audio preserves AudioStreaming ALSA/AudioFlinger endpoints.
       val claimed = try {
         conn.claimInterface(controlIface, false)
       } catch (_: Exception) {
@@ -131,19 +168,21 @@ class UsbUacHardwareController(private val context: Context) {
       claimedControlInterface = if (claimed) controlIface else null
       controlInterfaceId = controlIface.id
       featureUnitIds = fids
+      workingFeatureUnitId = null
       activeDeviceKey = key
       cachedMinDb = -60.0
       cachedMaxDb = 0.0
       uacVerified = false
 
-      if (fids.isNotEmpty()) {
-        probeRangeLocked(conn, controlIface.id, fids.first())
+      for (fid in fids) {
+        if (probeRangeLocked(conn, controlIface.id, fid)) {
+          workingFeatureUnitId = fid
+          break
+        }
       }
       return fids.isNotEmpty()
     }
   }
-
-  private var controlInterfaceId: Int = 0
 
   fun setHardwareVolume(
     step100: Int,
@@ -185,10 +224,15 @@ class UsbUacHardwareController(private val context: Context) {
             ((uacFixed shr 8) and 0xFF).toByte()
           )
           val mutePayload = byteArrayOf(if (clamped <= 0) 0x01 else 0x00)
-          val bReqCur = 0x01 // SET_CUR (both UAC1 SET_CUR=0x01 and UAC2 CUR=0x01)
+          val bReqCur = 0x01 // SET_CUR
 
-          for (unitId in featureUnitIds) {
+          val orderedUnits = workingFeatureUnitId?.let { w ->
+            listOf(w) + featureUnitIds.filter { it != w }
+          } ?: featureUnitIds
+
+          for (unitId in orderedUnits) {
             val wIndex = (unitId shl 8) or (ifaceId and 0xFF)
+            var unitSucceeded = false
             for (ch in 0..2) {
               val volRes = conn.controlTransfer(
                 0x21,
@@ -202,6 +246,8 @@ class UsbUacHardwareController(private val context: Context) {
               if (volRes >= 0) {
                 sentToUac = true
                 uacVerified = true
+                unitSucceeded = true
+                workingFeatureUnitId = unitId
               }
               conn.controlTransfer(
                 0x21,
@@ -213,6 +259,7 @@ class UsbUacHardwareController(private val context: Context) {
                 120
               )
             }
+            if (unitSucceeded) break
           }
         }
       }
@@ -220,7 +267,7 @@ class UsbUacHardwareController(private val context: Context) {
       if (usbExclusive && sentToUac) {
         lockSystemStreamAtUnityLocked(audioMgr)
       } else {
-        // Fallback or non-UAC dongle: adjust STREAM_MUSIC directly
+        // Non-UAC dongle or missing USB host permission: drive Android STREAM_MUSIC directly to match step100
         restoreSystemStreamIfLocked(audioMgr)
         setOsStreamStepLocked(audioMgr, clamped)
       }
@@ -240,9 +287,16 @@ class UsbUacHardwareController(private val context: Context) {
   fun syncUnityLockForPlayback(isPlaying: Boolean, usbExclusive: Boolean) {
     val audioMgr = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     synchronized(lock) {
-      if (isPlaying && usbExclusive && hasConnectedUsbDac() && ensureControlConnection() && uacVerified) {
-        // Re-apply UAC volume FIRST before locking OS stream to 100% so there is zero sudden loud blast
-        setHardwareVolume(currentStep100, 0, 0, true)
+      if (isPlaying && hasConnectedUsbDac()) {
+        val connected = ensureControlConnection()
+        if (connected && uacVerified && usbExclusive) {
+          // Apply UAC hardware volume first, then lock Android OS stream at 100% max digital unity
+          setHardwareVolume(currentStep100, 0, 0, true)
+        } else {
+          // Ensure fixed-gain dongle or pre-permission USB DAC receives full OS step volume instead of getting stuck low
+          restoreSystemStreamIfLocked(audioMgr)
+          setOsStreamStepLocked(audioMgr, currentStep100)
+        }
       } else {
         restoreSystemStreamIfLocked(audioMgr)
       }
@@ -297,23 +351,21 @@ class UsbUacHardwareController(private val context: Context) {
     }
   }
 
-  private fun probeRangeLocked(conn: UsbDeviceConnection, ifaceId: Int, unitId: Int) {
+  private fun probeRangeLocked(conn: UsbDeviceConnection, ifaceId: Int, unitId: Int): Boolean {
     val wIndex = (unitId shl 8) or (ifaceId and 0xFF)
     if (isUac2) {
       // UAC2 RANGE (0x02): [wNumSubRanges (2B), min (2B), max (2B), res (2B)]
       val buf = ByteArray(16)
-      for (ch in 0..1) {
+      for (ch in 0..2) {
         val n = conn.controlTransfer(0xA1, 0x02, (0x02 shl 8) or ch, wIndex, buf, buf.size, 160)
         if (n >= 8) {
-          val minRaw = readInt16Le(buf, 2)
-          val maxRaw = readInt16Le(buf, 4)
-          val minDb = minRaw / 256.0
-          val maxDb = maxRaw / 256.0
+          val minDb = readInt16Le(buf, 2) / 256.0
+          val maxDb = readInt16Le(buf, 4) / 256.0
           if (maxDb > minDb && minDb >= -128.0 && maxDb <= 24.0) {
-            cachedMinDb = minDb.coerceAtLeast(-90.0)
-            cachedMaxDb = maxDb.coerceAtMost(6.0)
+            cachedMinDb = minDb.coerceAtLeast(-96.0)
+            cachedMaxDb = maxDb.coerceAtMost(12.0)
             uacVerified = true
-            return
+            return true
           }
         }
       }
@@ -321,21 +373,22 @@ class UsbUacHardwareController(private val context: Context) {
       // UAC1 GET_MIN (0x82) and GET_MAX (0x83)
       val minBuf = ByteArray(2)
       val maxBuf = ByteArray(2)
-      for (ch in 0..1) {
+      for (ch in 0..2) {
         val n1 = conn.controlTransfer(0xA1, 0x82, (0x02 shl 8) or ch, wIndex, minBuf, 2, 160)
         val n2 = conn.controlTransfer(0xA1, 0x83, (0x02 shl 8) or ch, wIndex, maxBuf, 2, 160)
         if (n1 >= 2 && n2 >= 2) {
           val minDb = readInt16Le(minBuf, 0) / 256.0
           val maxDb = readInt16Le(maxBuf, 0) / 256.0
           if (maxDb > minDb && minDb >= -128.0 && maxDb <= 24.0) {
-            cachedMinDb = minDb.coerceAtLeast(-90.0)
-            cachedMaxDb = maxDb.coerceAtMost(6.0)
+            cachedMinDb = minDb.coerceAtLeast(-96.0)
+            cachedMaxDb = maxDb.coerceAtMost(12.0)
             uacVerified = true
-            return
+            return true
           }
         }
       }
     }
+    return false
   }
 
   private fun readInt16Le(buf: ByteArray, offset: Int): Int {
@@ -345,9 +398,9 @@ class UsbUacHardwareController(private val context: Context) {
   }
 
   private fun extractUacFeatureUnitIds(raw: ByteArray): List<Int> {
-    val ids = mutableListOf<Int>()
+    val ids = linkedSetOf<Int>()
     var idx = 0
-    while (idx + 5 < raw.size) {
+    while (idx + 4 < raw.size) {
       val len = raw[idx].toInt() and 0xFF
       if (len < 3 || idx + len > raw.size) break
       val descType = raw[idx + 1].toInt() and 0xFF
@@ -357,12 +410,13 @@ class UsbUacHardwareController(private val context: Context) {
       }
       idx += len
     }
-    return ids
+    return ids.toList()
   }
 
   private fun releaseConnectionLocked() {
     activeDeviceKey = null
     featureUnitIds = emptyList()
+    workingFeatureUnitId = null
     uacVerified = false
     try {
       val iface = claimedControlInterface

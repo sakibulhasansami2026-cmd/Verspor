@@ -1,15 +1,22 @@
-import { useState } from 'react';
-import { ArrowLeft, Check, Cpu, Minus, Plus, ShieldCheck, Unlock, Usb, Volume2 } from 'lucide-react';
-import { formatSampleRate, volumeStepToDb } from '../core/libraryEngine';
+import { useEffect, useState } from 'react';
+import { ArrowLeft, BookmarkPlus, Check, Cpu, Minus, Plus, ShieldCheck, Trash2, Unlock, Usb, Volume2 } from 'lucide-react';
+import {
+  getNativeUsbHardwareStatus,
+  requestNativeUsbHardwareAccess,
+  type NativeUsbHardwareStatus,
+} from '../core/androidBridge';
+import { formatSampleRate, getOutputProfileKey, volumeStepToDb } from '../core/libraryEngine';
 import type { DetectedUsbDac, UsbPermissionAttemptResult } from '../core/usbDetector';
 import type {
   DacDeviceProfile,
   DacDigitalFilter,
   DsdOutputMode,
   DspSettings,
+  OutputAudioProfile,
   Track,
 } from '../core/types';
 import { vesperAudio } from '../playback/audioEngine';
+import { SignalChainMeter } from './SignalChainMeter';
 
 interface UsbDacViewProps {
   devices: DacDeviceProfile[];
@@ -18,6 +25,9 @@ interface UsbDacViewProps {
   hasRedactedAudioOutputs: boolean;
   currentTrack: Track | null;
   dsp: DspSettings;
+  isPlaying?: boolean;
+  autoSwitchProfilePerOutput?: boolean;
+  savedOutputProfiles?: Record<string, OutputAudioProfile>;
   accentColor: string;
   accentInkColor: string;
   onSelectDac: (id: string) => void;
@@ -27,6 +37,9 @@ interface UsbDacViewProps {
   onStepHardwareVolume: (deltaSteps: number) => void;
   onSetVolumeStep: (step: number) => void;
   onTogglePureMode: () => void;
+  onToggleAutoSwitchProfile?: () => void;
+  onSaveProfileForDac?: (dac: DacDeviceProfile) => void;
+  onDeleteSavedProfile?: (deviceKey: string) => void;
   onBack: () => void;
 }
 
@@ -37,6 +50,9 @@ export function UsbDacView({
   hasRedactedAudioOutputs,
   currentTrack,
   dsp,
+  isPlaying = false,
+  autoSwitchProfilePerOutput = true,
+  savedOutputProfiles = {},
   accentColor,
   accentInkColor,
   onSelectDac,
@@ -46,13 +62,27 @@ export function UsbDacView({
   onStepHardwareVolume,
   onSetVolumeStep,
   onTogglePureMode,
+  onToggleAutoSwitchProfile,
+  onSaveProfileForDac,
+  onDeleteSavedProfile,
   onBack,
 }: UsbDacViewProps) {
   const [webUsbStatus, setWebUsbStatus] = useState<string | null>(null);
+  const [nativeUsbStatus, setNativeUsbStatus] = useState<NativeUsbHardwareStatus | null>(() =>
+    getNativeUsbHardwareStatus()
+  );
   const diag = vesperAudio.getDiagnostics();
+
+  useEffect(() => {
+    const refresh = () => setNativeUsbStatus(getNativeUsbHardwareStatus());
+    refresh();
+    const timer = window.setInterval(refresh, 1000);
+    return () => window.clearInterval(timer);
+  }, [activeDac.id, activeDac.driverPath, activeDac.bitPerfectEnabled, activeDac.usbExclusiveMode, detectedUsbDacs.length]);
 
   const handleProbeWebUsb = async () => {
     const res = await onConnectUsbDac();
+    setNativeUsbStatus(getNativeUsbHardwareStatus());
     if (res.device) {
       const dev = res.device;
       const idStr =
@@ -64,7 +94,7 @@ export function UsbDacView({
       );
     } else if (res.reason === 'webusb-unavailable') {
       setWebUsbStatus(
-        'WebUSB is blocked in this WebView/browser. Use "Unlock OS Output Labels" below so Android/Chrome exposes your plugged-in USB-C DAC route, or run inside the Verspor Android APK build for libusb UAC2.'
+        'WebUSB is blocked in this WebView/browser. Use "Unlock OS Output Labels" below so Android/Chrome exposes your plugged-in USB-C DAC route, or run inside the Verspor Android APK build for UAC2 Direct Control.'
       );
     } else {
       setWebUsbStatus(
@@ -86,7 +116,9 @@ export function UsbDacView({
 
   const trackSampleRate = currentTrack?.sampleRateHz ?? 96000;
   const outputSampleRate =
-    activeDac.bitPerfectEnabled && activeDac.sampleRateAutoSwitch
+    nativeUsbStatus?.activeOutputRateHz && nativeUsbStatus.activeOutputRateHz > 0
+      ? nativeUsbStatus.activeOutputRateHz
+      : activeDac.bitPerfectEnabled && activeDac.sampleRateAutoSwitch
       ? Math.min(trackSampleRate, activeDac.maxSampleRateHz)
       : Math.min(48000, activeDac.maxSampleRateHz);
 
@@ -138,20 +170,28 @@ export function UsbDacView({
         <div className="rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.04] px-4 py-3">
           <div className="text-[11px] text-slate-500 dark:text-zinc-400">Active Audio Engine Path</div>
           <div className="mt-1 font-mono font-semibold text-slate-900 dark:text-zinc-100 truncate">
-            {diag.signalPath}
+            {nativeUsbStatus?.mixerModeLabel || diag.signalPath}
           </div>
         </div>
         <div className="rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.04] px-4 py-3">
-          <div className="text-[11px] text-slate-500 dark:text-zinc-400">OS Output Clock / Latency</div>
+          <div className="text-[11px] text-slate-500 dark:text-zinc-400">OS Output Clock / Bit Depth</div>
           <div className="mt-1 font-mono font-semibold text-slate-900 dark:text-zinc-100 tabular-nums">
-            {diag.contextSampleRateHz ? `${formatSampleRate(diag.contextSampleRateHz)}` : 'Native Track Rate'}
+            {nativeUsbStatus?.activeOutputRateHz
+              ? `${formatSampleRate(nativeUsbStatus.activeOutputRateHz)}${nativeUsbStatus.activeOutputBitDepth ? ` · ${nativeUsbStatus.activeOutputBitDepth}-bit` : ''}`
+              : diag.contextSampleRateHz
+              ? `${formatSampleRate(diag.contextSampleRateHz)}`
+              : 'Native Track Rate'}
             {diag.outputLatencyMs !== null ? ` · ${diag.outputLatencyMs}ms` : ''}
           </div>
         </div>
         <div className="rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.04] px-4 py-3">
-          <div className="text-[11px] text-slate-500 dark:text-zinc-400">Direct Output Sink Routing</div>
+          <div className="text-[11px] text-slate-500 dark:text-zinc-400">UAC2 Hardware Volume</div>
           <div className="mt-1 font-mono font-semibold text-slate-900 dark:text-zinc-100">
-            {detectedUsbDacs.length > 0
+            {nativeUsbStatus?.uacHardwareActive
+              ? `UAC Active (${nativeUsbStatus.minDb.toFixed(0)}..${nativeUsbStatus.maxDb.toFixed(1)} dB)`
+              : nativeUsbStatus?.usbConnected && nativeUsbStatus.hasUsbHostPermission === false
+              ? 'USB Permission Needed'
+              : detectedUsbDacs.length > 0
               ? `Live: ${detectedUsbDacs[0].modelName}`
               : diag.sinkIdSupported
               ? 'Ready (Auto USB Switch)'
@@ -172,11 +212,28 @@ export function UsbDacView({
               {detectedUsbDacs[0].chipsetHint ? ` · ${detectedUsbDacs[0].chipsetHint}` : ''}
             </span>
           </div>
-          <span className="font-mono text-[11px] shrink-0" style={{ color: accentColor }}>
-            {activeDac.usbExclusiveMode && activeDac.bitPerfectEnabled
-              ? 'USB Exclusive Bit-Perfect Active'
-              : 'Ready'}
-          </span>
+          <div className="flex items-center gap-2 shrink-0">
+            {nativeUsbStatus?.usbConnected && nativeUsbStatus.hasUsbHostPermission === false && (
+              <button
+                type="button"
+                onClick={() => {
+                  requestNativeUsbHardwareAccess();
+                  setTimeout(() => setNativeUsbStatus(getNativeUsbHardwareStatus()), 500);
+                }}
+                style={{ backgroundColor: accentColor, color: accentInkColor }}
+                className="rounded-lg px-2.5 py-1 text-[11px] font-semibold"
+              >
+                Grant USB Host Access
+              </button>
+            )}
+            <span className="font-mono text-[11px] shrink-0" style={{ color: accentColor }}>
+              {nativeUsbStatus?.bitPerfectMixerActive
+                ? 'Bit-Perfect OS Mixer Bypass Active'
+                : activeDac.usbExclusiveMode && activeDac.bitPerfectEnabled
+                ? 'USB Exclusive Route Ready'
+                : 'Shared Mixer'}
+            </span>
+          </div>
         </div>
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-white/75 dark:bg-white/[0.03] px-4 py-3 text-xs text-slate-600 dark:text-zinc-300">
@@ -194,6 +251,19 @@ export function UsbDacView({
           {webUsbStatus}
         </div>
       )}
+
+      <SignalChainMeter
+        track={currentTrack}
+        activeDac={activeDac}
+        dsp={dsp}
+        isPlaying={isPlaying}
+        accentColor={accentColor}
+        nativeActive={Boolean(nativeUsbStatus?.uacHardwareActive || nativeUsbStatus?.bitPerfectMixerActive)}
+        bitPerfectMixerActive={Boolean(nativeUsbStatus?.bitPerfectMixerActive)}
+        activeOutputRateHz={nativeUsbStatus?.activeOutputRateHz}
+        activeOutputBitDepth={nativeUsbStatus?.activeOutputBitDepth}
+        mixerModeLabel={nativeUsbStatus?.mixerModeLabel}
+      />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Device Profiles List (5 cols) */}
@@ -414,15 +484,42 @@ export function UsbDacView({
             </div>
 
             <div className="grid gap-3 sm:grid-cols-2">
-              <div className="rounded-2xl border border-slate-200 dark:border-white/[0.06] bg-slate-50 dark:bg-black/25 p-4">
-                <div className="text-xs text-slate-500 dark:text-zinc-400">Active Driver Path</div>
-                <div className="mt-1 font-mono text-xs text-slate-900 dark:text-zinc-100">{activeDac.driverPath}</div>
+              <div className="rounded-2xl border border-slate-200 dark:border-white/[0.06] bg-slate-50 dark:bg-black/25 p-4 space-y-2">
+                <label htmlFor="dac-driver-path-select" className="block text-xs text-slate-500 dark:text-zinc-400">
+                  USB Driver Path
+                </label>
+                <select
+                  id="dac-driver-path-select"
+                  value={activeDac.driverPath}
+                  onChange={(e) =>
+                    onUpdateDac(activeDac.id, {
+                      driverPath: e.target.value as DacDeviceProfile['driverPath'],
+                    })
+                  }
+                  className="h-9 w-full rounded-xl border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-zinc-900 px-2.5 font-mono text-xs text-slate-900 dark:text-zinc-100"
+                >
+                  <option value="Path A (Android 14+ Bit-Perfect Mixer)">
+                    Path A · Android 14+ Bit-Perfect Mixer
+                  </option>
+                  <option value="Path B (Custom NDK libusb UAC2)">
+                    Path B · Direct UAC2 USB Control + Low-Latency
+                  </option>
+                  <option value="Android AudioTrack">
+                    Android Shared AudioTrack (OS Mixer)
+                  </option>
+                </select>
               </div>
               <div className="rounded-2xl border border-slate-200 dark:border-white/[0.06] bg-slate-50 dark:bg-black/25 p-4">
                 <div className="text-xs text-slate-500 dark:text-zinc-400">Clock Rate Status</div>
                 <div className="mt-1 font-mono text-xs tabular-nums font-medium" style={{ color: accentColor }}>
                   Source {formatSampleRate(trackSampleRate)} → DAC {formatSampleRate(outputSampleRate)}
+                  {nativeUsbStatus?.activeOutputBitDepth ? ` (${nativeUsbStatus.activeOutputBitDepth}-bit)` : ''}
                 </div>
+                {nativeUsbStatus?.supportedSampleRates && nativeUsbStatus.supportedSampleRates.length > 0 && (
+                  <div className="mt-1.5 font-mono text-[10px] text-slate-500 dark:text-zinc-400 truncate">
+                    DAC Caps: {nativeUsbStatus.supportedSampleRates.map((r) => `${Math.round(r / 100) / 10}k`).join(' · ')}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -606,12 +703,103 @@ export function UsbDacView({
               </div>
             </div>
 
-            {activeDac.bitPerfectEnabled && dsp.pureMode && (
+            {nativeUsbStatus?.bitPerfectMixerActive ? (
               <div className="flex items-center gap-2 pt-1 text-xs font-medium" style={{ color: accentColor }}>
                 <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>Bit-perfect hardware chain verified: zero software resampling or gain scaling.</span>
+                <span>
+                  Hardware bit-perfect mixer bypass verified ({nativeUsbStatus.mixerModeLabel || 'OS Bit-Perfect'}).
+                </span>
               </div>
-            )}
+            ) : activeDac.bitPerfectEnabled && dsp.pureMode ? (
+              <div className="flex items-center gap-2 pt-1 text-xs font-medium text-amber-600 dark:text-amber-400">
+                <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>
+                  {nativeUsbStatus?.usbConnected
+                    ? 'Pure integer PCM route active (Android OS does not advertise MIXER_BEHAVIOR_BIT_PERFECT for this device).'
+                    : 'Pure Mode ready — connect a USB-C DAC inside the Android APK to engage direct USB routing.'}
+                </span>
+              </div>
+            ) : null}
+
+            {/* Per-Device DSP & Volume Profile Memory */}
+            <div className="border-t border-slate-200 dark:border-white/[0.06] pt-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
+                    Per-Device Audio Profile Memory
+                  </div>
+                  <div className="text-xs text-slate-500 dark:text-zinc-400">
+                    Auto-restore EQ, MSEB, Pure Mode &amp; volume when switching headphones or USB DACs
+                  </div>
+                </div>
+                {onToggleAutoSwitchProfile && (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={autoSwitchProfilePerOutput}
+                    onClick={onToggleAutoSwitchProfile}
+                    style={autoSwitchProfilePerOutput ? { backgroundColor: accentColor, color: accentInkColor } : undefined}
+                    className={`min-h-[38px] min-w-[78px] rounded-xl px-3 text-xs font-semibold transition-colors ${
+                      autoSwitchProfilePerOutput
+                        ? ''
+                        : 'bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-zinc-300'
+                    }`}
+                  >
+                    {autoSwitchProfilePerOutput ? 'Auto-Sync' : 'Manual'}
+                  </button>
+                )}
+              </div>
+
+              {onSaveProfileForDac && (
+                <button
+                  type="button"
+                  onClick={() => onSaveProfileForDac(activeDac)}
+                  className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-white/[0.05] px-4 text-xs font-semibold text-slate-800 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.09]"
+                >
+                  <BookmarkPlus className="h-4 w-4 shrink-0" style={{ color: accentColor }} aria-hidden="true" />
+                  <span>Save Current DSP &amp; Volume for {activeDac.name}</span>
+                </button>
+              )}
+
+              {Object.values(savedOutputProfiles).length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {Object.values(savedOutputProfiles).map((prof) => {
+                    const activeKey = getOutputProfileKey(activeDac);
+                    const isCurrent = prof.deviceKey === activeKey;
+                    return (
+                      <div
+                        key={prof.deviceKey}
+                        className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-xs ${
+                          isCurrent
+                            ? 'border-blue-500/40 bg-blue-500/10'
+                            : 'border-slate-200/80 dark:border-white/[0.08] bg-slate-50/70 dark:bg-black/25'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate font-semibold text-slate-900 dark:text-zinc-100">
+                            {prof.deviceName}
+                          </div>
+                          <div className="truncate text-[11px] text-slate-500 dark:text-zinc-400 tabular-nums">
+                            {prof.dsp.pureMode ? 'Pure Direct' : `${prof.dsp.eqMode.toUpperCase()} DSP`} · Vol{' '}
+                            {prof.volumeStep}%
+                          </div>
+                        </div>
+                        {onDeleteSavedProfile && (
+                          <button
+                            type="button"
+                            onClick={() => onDeleteSavedProfile(prof.deviceKey)}
+                            aria-label={`Delete saved profile for ${prof.deviceName}`}
+                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-rose-500/15 hover:text-rose-500"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </div>
