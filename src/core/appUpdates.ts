@@ -218,7 +218,15 @@ export function sanitizeRemoteConfig(
     ? (src.defaultThemeMode as ThemeMode)
     : DEFAULT_REMOTE_CONFIG.defaultThemeMode;
 
-  const appStyles: AppStyle[] = ['mornye', 'material'];
+  const appStyles: AppStyle[] = [
+    'mornye',
+    'material',
+    'warm-tube',
+    'obsidian-studio',
+    'nordic-paper',
+    'midnight-matcha',
+    'walkman-retro',
+  ];
   const defaultAppStyle = appStyles.includes(src.defaultAppStyle as AppStyle)
     ? (src.defaultAppStyle as AppStyle)
     : DEFAULT_REMOTE_CONFIG.defaultAppStyle;

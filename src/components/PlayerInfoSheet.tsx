@@ -4,16 +4,14 @@ import {
   ArrowDown,
   ArrowUp,
   Bookmark,
-  Check,
   Clock,
   Download,
   FileCode2,
-  FolderSync,
+  FlaskConical,
   Gauge,
   Globe,
   GripVertical,
   History,
-  LayoutGrid,
   ListMusic,
   Lock,
   Maximize2,
@@ -21,23 +19,18 @@ import {
   Minus,
   Plus,
   RefreshCw,
-  Repeat,
-  Repeat1,
   RotateCcw,
+  Scissors,
   Share2,
   Sliders,
   Star,
-  StopCircle,
   Trash2,
   Unlock,
-  Usb,
-  Volume2,
   X,
 } from 'lucide-react';
 import { getNativeUsbHardwareStatus } from '../core/androidBridge';
 import {
   formatDuration,
-  formatOutputRoute,
   formatTrackSpec,
   getActiveLyricIndex,
   getCompleteTrackMetadataRows,
@@ -45,7 +38,6 @@ import {
   parseLrc,
   resolveLyricsAnimationStyle,
 } from '../core/libraryEngine';
-import { PLAYER_LAYOUT_OPTIONS } from '../core/seedLibrary';
 import {
   analyzeTrackLosslessAuthenticity,
   type SpectrogramAnalysis,
@@ -61,17 +53,16 @@ import type {
   VisualizerMode,
 } from '../core/types';
 import { SignalChainMeter } from './SignalChainMeter';
-import { SpectrumCanvas } from './SpectrumCanvas';
 
 export type InfoModalTab = 'controls' | 'lyrics' | 'queue' | 'recent' | 'tags';
 
-const PLAY_MODES: { id: RepeatMode; label: string }[] = [
-  { id: 'folder', label: 'Folder Next' },
-  { id: 'all', label: 'Play All' },
-  { id: 'one', label: 'Repeat One' },
-  { id: 'once', label: 'Play Once' },
-  { id: 'off', label: 'Stop End' },
-];
+const PLAY_MODE_LABELS: Record<RepeatMode, string> = {
+  folder: 'Folder Next',
+  all: 'Play All',
+  one: 'Repeat One',
+  once: 'Play Once',
+  off: 'Stop End',
+};
 
 const SPEED_PRESETS = [0.75, 1.0, 1.25, 1.5, 2.0];
 
@@ -140,6 +131,8 @@ interface PlayerInfoSheetProps {
   onOpenFullLyrics: () => void;
   onOpenSyncLyrics?: () => void;
   onOpenShareCard?: () => void;
+  onCutRingtone?: (track: Track) => void;
+  onOpenAbxTest?: () => void;
   onAdjustLyricsOffset: (trackId: string, deltaMs: number) => void;
   onFetchOnlineLyrics: (track: Track, forceRefresh?: boolean) => void;
   onRateTrack: (trackId: string, rating: number) => void;
@@ -160,39 +153,41 @@ export function PlayerInfoSheet({
   dac,
   dsp,
   librarySettings,
-  visualizerMode,
-  playerLayout,
+  visualizerMode: _visualizerMode,
+  playerLayout: _playerLayout,
   isFetchingOnlineLyrics,
   onlineLookupError,
   accentColor,
   accentInkColor,
-  usbDacConnected,
+  usbDacConnected: _usbDacConnected,
   sleepTimerRemainingSec,
   onClose,
-  onChangePlayerLayout,
+  onChangePlayerLayout: _onChangePlayerLayout,
   onSeek,
-  onSelectRepeatMode,
+  onSelectRepeatMode: _onSelectRepeatMode,
   onChangePlaybackSpeed,
   onUpdateSleepTimer,
-  onChangeVisualizerMode,
+  onChangeVisualizerMode: _onChangeVisualizerMode,
   onSetAbPoint,
   onSelectTrack,
   onMoveQueueItem,
   onReorderQueue,
   onRemoveQueueItem,
   onEditTags,
-  onTogglePureMode,
-  onConnectUsbDac,
-  onOpenDacPanel,
-  onOpenEqualizerPanel,
+  onTogglePureMode: _onTogglePureMode,
+  onConnectUsbDac: _onConnectUsbDac,
+  onOpenDacPanel: _onOpenDacPanel,
+  onOpenEqualizerPanel: _onOpenEqualizerPanel,
   onOpenFullLyrics,
   onOpenSyncLyrics,
   onOpenShareCard,
+  onCutRingtone,
+  onOpenAbxTest,
   onAdjustLyricsOffset,
   onFetchOnlineLyrics,
   onRateTrack,
   onToggleLockQueue,
-  onSetVolumeStep,
+  onSetVolumeStep: _onSetVolumeStep,
 }: PlayerInfoSheetProps) {
   const [activeTab, setActiveTab] = useState<InfoModalTab>(initialTab);
   const [spectralAnalysis, setSpectralAnalysis] = useState<SpectrogramAnalysis | null>(null);
@@ -209,8 +204,6 @@ export function PlayerInfoSheet({
   const nativeUsbStatus = getNativeUsbHardwareStatus();
 
   const isMaterial = librarySettings.theme.appStyle === 'material';
-  const isBitPerfectActive = dac.bitPerfectEnabled && dsp.pureMode;
-  const routeSummary = formatOutputRoute(track, dac, dsp);
   const chapters = track.cueChapters ?? [];
 
   const offsetMs = track.lyricsOffsetMs ?? 0;
@@ -308,7 +301,7 @@ export function PlayerInfoSheet({
 
   if (!open) return null;
 
-  const activeModeObj = PLAY_MODES.find((m) => m.id === repeatMode) ?? PLAY_MODES[1];
+  const activeModeLabel = PLAY_MODE_LABELS[repeatMode] ?? 'Play All';
   const lyricsSourceBadge =
     track.lyricsSource === 'embedded'
       ? 'Embedded'
@@ -340,13 +333,6 @@ export function PlayerInfoSheet({
     : librarySettings.sleepTimerMinutes
     ? `${librarySettings.sleepTimerMinutes}m`
     : 'Off';
-
-  const renderModeIcon = (sizeClass = 'h-3.5 w-3.5') => {
-    if (repeatMode === 'one') return <Repeat1 className={sizeClass} aria-hidden="true" />;
-    if (repeatMode === 'folder') return <FolderSync className={sizeClass} aria-hidden="true" />;
-    if (repeatMode === 'once') return <StopCircle className={sizeClass} aria-hidden="true" />;
-    return <Repeat className={sizeClass} aria-hidden="true" />;
-  };
 
   const handleSaveLrcFile = () => {
     if (!lrcExportDoc) return;
@@ -508,189 +494,7 @@ export function PlayerInfoSheet({
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 space-y-5">
           {activeTab === 'controls' && (
             <div className="space-y-4">
-              {/* 1. 7 Player Layouts Selector */}
-              <div className="vesper-glass-subtle rounded-2xl p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-800 dark:text-zinc-100">
-                  <span className="inline-flex items-center gap-1.5">
-                    <LayoutGrid className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
-                    <span>Player Interface Layout</span>
-                  </span>
-                  <span className="font-mono text-[11px]" style={{ color: accentColor }}>
-                    7 Styles
-                  </span>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                  {PLAYER_LAYOUT_OPTIONS.map((opt) => {
-                    const active = playerLayout === opt.id;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => onChangePlayerLayout(opt.id)}
-                        style={
-                          active
-                            ? isMaterial
-                              ? {
-                                  backgroundColor: 'var(--mat-container)',
-                                  color: 'var(--mat-on-container)',
-                                  borderColor: 'var(--mat-border-strong)',
-                                }
-                              : {
-                                  backgroundColor: `${accentColor}1c`,
-                                  borderColor: accentColor,
-                                }
-                            : undefined
-                        }
-                        className={`flex min-h-[48px] items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left transition-colors ${
-                          active
-                            ? 'text-slate-900 dark:text-zinc-50'
-                            : 'bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.05] dark:hover:bg-white/[0.09] border-slate-900/[0.09] dark:border-white/[0.09] text-slate-800 dark:text-zinc-200'
-                        }`}
-                      >
-                        <div className="min-w-0">
-                          <div
-                            className="text-xs font-semibold truncate"
-                            style={active && !isMaterial ? { color: accentColor } : undefined}
-                          >
-                            {opt.name}
-                          </div>
-                          <div className="text-[10px] opacity-75 truncate">{opt.tagline}</div>
-                        </div>
-                        {active && (
-                          <Check
-                            className="h-3.5 w-3.5 shrink-0"
-                            style={!isMaterial ? { color: accentColor } : undefined}
-                            aria-hidden="true"
-                          />
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* 2. Hardware DAC Volume / System Volume */}
-              {usbDacConnected && onSetVolumeStep ? (
-                <div className="vesper-glass-subtle rounded-2xl p-3.5 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800 dark:text-zinc-100">
-                      <Volume2 className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
-                      <span>Hardware DAC Volume</span>
-                    </span>
-                    <span className="font-mono tabular-nums text-slate-600 dark:text-zinc-300">
-                      {dac.volumeStep}% ({dac.currentDb} dB)
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => onSetVolumeStep(Math.max(0, dac.volumeStep - 1))}
-                      aria-label="Decrease volume by 1 step"
-                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 dark:border-white/[0.1] bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] text-slate-700 dark:text-zinc-200"
-                    >
-                      <Minus className="h-3.5 w-3.5" aria-hidden="true" />
-                    </button>
-                    <input
-                      id="np-modal-hw-volume"
-                      type="range"
-                      min={0}
-                      max={100}
-                      step={1}
-                      aria-label="Hardware DAC volume"
-                      value={dac.volumeStep}
-                      onChange={(e) => onSetVolumeStep(Number(e.target.value))}
-                      className="vesper-slider flex-1 min-w-0"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => onSetVolumeStep(Math.min(100, dac.volumeStep + 1))}
-                      aria-label="Increase volume by 1 step"
-                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 dark:border-white/[0.1] bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] text-slate-700 dark:text-zinc-200"
-                    >
-                      <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div className="vesper-glass-subtle flex items-center justify-between gap-3 rounded-2xl p-3.5 text-xs">
-                  <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800 dark:text-zinc-100">
-                    <Volume2 className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
-                    <span>System Output Volume</span>
-                  </span>
-                  <span className="text-[11px] text-slate-500 dark:text-zinc-400 text-right">
-                    Controlled by device buttons (connect USB DAC for 100-step UAC control)
-                  </span>
-                </div>
-              )}
-
-              {/* 3. Output Route & DSP */}
-              <div className="vesper-glass-subtle rounded-2xl p-3.5 space-y-2.5">
-                <div className="text-xs font-semibold text-slate-800 dark:text-zinc-100">
-                  Output Route &amp; Signal Processing
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onClose();
-                      onOpenDacPanel();
-                    }}
-                    title={routeSummary}
-                    className="inline-flex min-h-[38px] max-w-full items-center gap-2 rounded-xl border border-slate-200/80 dark:border-white/[0.1] bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] px-3 py-1.5 font-mono text-xs text-slate-800 dark:text-zinc-100 overflow-hidden"
-                  >
-                    <Usb className="h-3.5 w-3.5 shrink-0" style={{ color: accentColor }} aria-hidden="true" />
-                    <span className="truncate">
-                      {dac.name}
-                      {usbDacConnected && dac.usbExclusiveMode ? ' · USB Exclusive' : ''}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={onConnectUsbDac}
-                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200/80 dark:border-white/[0.1] bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-zinc-200"
-                  >
-                    <span>USB Probe</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={onTogglePureMode}
-                    style={
-                      dsp.pureMode
-                        ? isMaterial
-                          ? {
-                              backgroundColor: 'var(--mat-container)',
-                              color: 'var(--mat-on-container)',
-                              borderColor: 'var(--mat-border-strong)',
-                            }
-                          : {
-                              backgroundColor: `${accentColor}28`,
-                              borderColor: `${accentColor}77`,
-                              color: accentColor,
-                            }
-                        : undefined
-                    }
-                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200/80 dark:border-white/[0.1] px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-zinc-200"
-                  >
-                    <Sliders className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>{dsp.pureMode ? 'Pure Bit-Perfect' : 'DSP Active'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onClose();
-                      onOpenEqualizerPanel();
-                    }}
-                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200/80 dark:border-white/[0.1] bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-zinc-200"
-                  >
-                    <span>Open 10-Band EQ</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* 4. CUE Chapters (moved cleanly into (i) hub) */}
+              {/* CUE Chapters (when available for active album/track) */}
               {chapters.length > 0 && (
                 <div className="vesper-glass-subtle rounded-2xl p-3.5 space-y-2">
                   <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-zinc-100">
@@ -731,47 +535,7 @@ export function PlayerInfoSheet({
                 </div>
               )}
 
-              {/* 5. Play Mode */}
-              <div className="vesper-glass-subtle rounded-2xl p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between text-xs font-semibold text-slate-800 dark:text-zinc-100">
-                  <span className="inline-flex items-center gap-1.5">
-                    {renderModeIcon('h-3.5 w-3.5')}
-                    <span>Play Mode</span>
-                  </span>
-                  <span className="font-mono text-[11px]" style={{ color: accentColor }}>
-                    {activeModeObj.label}
-                  </span>
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {PLAY_MODES.map((m) => {
-                    const active = repeatMode === m.id;
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => onSelectRepeatMode(m.id)}
-                        aria-pressed={active}
-                        style={
-                          active
-                            ? isMaterial
-                              ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
-                              : { backgroundColor: accentColor, color: accentInkColor }
-                            : undefined
-                        }
-                        className={`min-h-[36px] rounded-xl px-3 text-xs font-semibold transition-colors ${
-                          active
-                            ? ''
-                            : 'bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] text-slate-700 dark:text-zinc-300 border border-slate-200/80 dark:border-white/[0.08]'
-                        }`}
-                      >
-                        {m.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* 6. Playback Speed */}
+              {/* Playback Speed */}
               <div className="vesper-glass-subtle rounded-2xl p-3.5 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-zinc-100">
@@ -793,7 +557,7 @@ export function PlayerInfoSheet({
                                 : { backgroundColor: accentColor, color: accentInkColor }
                               : undefined
                           }
-                          className={`min-h-[32px] rounded-lg px-2.5 font-mono text-xs font-semibold ${
+                          className={`min-h-[34px] rounded-lg px-2.5 font-mono text-xs font-semibold ${
                             active
                               ? ''
                               : 'bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] text-slate-700 dark:text-zinc-300 border border-slate-200/80 dark:border-white/[0.08]'
@@ -825,7 +589,7 @@ export function PlayerInfoSheet({
                 </div>
               </div>
 
-              {/* 7. Sleep Timer */}
+              {/* Sleep Timer */}
               <div className="vesper-glass-subtle rounded-2xl p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between text-xs font-semibold text-slate-800 dark:text-zinc-100">
                   <span className="inline-flex items-center gap-1.5">
@@ -858,7 +622,7 @@ export function PlayerInfoSheet({
                               : { backgroundColor: accentColor, color: accentInkColor }
                             : undefined
                         }
-                        className={`min-h-[34px] rounded-xl px-2.5 font-mono text-xs font-semibold ${
+                        className={`min-h-[36px] rounded-xl px-2.5 font-mono text-xs font-semibold ${
                           active
                             ? ''
                             : 'bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] text-slate-700 dark:text-zinc-300 border border-slate-200/80 dark:border-white/[0.08]'
@@ -882,7 +646,7 @@ export function PlayerInfoSheet({
                           : { backgroundColor: accentColor, color: accentInkColor }
                         : undefined
                     }
-                    className={`min-h-[34px] rounded-xl px-3 text-xs font-semibold ${
+                    className={`min-h-[36px] rounded-xl px-3 text-xs font-semibold ${
                       librarySettings.sleepAfterCurrentTrack
                         ? ''
                         : 'bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] text-slate-700 dark:text-zinc-300 border border-slate-200/80 dark:border-white/[0.08]'
@@ -912,7 +676,7 @@ export function PlayerInfoSheet({
                                 : { backgroundColor: accentColor, color: accentInkColor }
                               : undefined
                           }
-                          className={`min-h-[30px] rounded-lg px-2.5 font-mono text-[11px] font-semibold ${
+                          className={`min-h-[32px] rounded-lg px-2.5 font-mono text-[11px] font-semibold ${
                             active
                               ? ''
                               : 'bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] text-slate-600 dark:text-zinc-300 border border-slate-200/80 dark:border-white/[0.08]'
@@ -926,18 +690,7 @@ export function PlayerInfoSheet({
                 </div>
               </div>
 
-              {/* 8. Visualizer */}
-              <SpectrumCanvas
-                isPlaying={isPlaying}
-                currentTimeSec={effectiveTimeSec}
-                accentColor={accentColor}
-                accentInkColor={accentInkColor}
-                isBitPerfect={isBitPerfectActive}
-                mode={visualizerMode}
-                onChangeMode={onChangeVisualizerMode}
-              />
-
-              {/* 9. A-B Loop */}
+              {/* A-B Loop */}
               <div className="vesper-glass-subtle flex flex-wrap items-center justify-between gap-2 rounded-2xl px-4 py-3 text-xs">
                 <div className="font-semibold text-slate-800 dark:text-zinc-100">
                   A-B Loop{' '}
@@ -958,7 +711,7 @@ export function PlayerInfoSheet({
                           : { backgroundColor: accentColor, color: accentInkColor }
                         : undefined
                     }
-                    className={`min-h-[34px] rounded-lg px-3 font-mono text-xs font-semibold ${
+                    className={`min-h-[36px] rounded-lg px-3 font-mono text-xs font-semibold ${
                       abRepeat.aSec !== null
                         ? ''
                         : 'bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.08] dark:hover:bg-white/[0.12] text-slate-700 dark:text-zinc-200 border border-slate-200/80 dark:border-white/[0.08]'
@@ -976,7 +729,7 @@ export function PlayerInfoSheet({
                           : { backgroundColor: accentColor, color: accentInkColor }
                         : undefined
                     }
-                    className={`min-h-[34px] rounded-lg px-3 font-mono text-xs font-semibold ${
+                    className={`min-h-[36px] rounded-lg px-3 font-mono text-xs font-semibold ${
                       abRepeat.bSec !== null
                         ? ''
                         : 'bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.08] dark:hover:bg-white/[0.12] text-slate-700 dark:text-zinc-200 border border-slate-200/80 dark:border-white/[0.08]'
@@ -1025,7 +778,33 @@ export function PlayerInfoSheet({
                   })}
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {onCutRingtone && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onCutRingtone(track);
+                      }}
+                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-slate-200/80 dark:border-white/[0.1] bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] px-3 text-xs font-semibold text-slate-800 dark:text-zinc-100"
+                    >
+                      <Scissors className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
+                      <span>Cut Ringtone</span>
+                    </button>
+                  )}
+                  {onOpenAbxTest && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenAbxTest();
+                      }}
+                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-slate-200/80 dark:border-white/[0.1] bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] px-3 text-xs font-semibold text-slate-800 dark:text-zinc-100"
+                    >
+                      <FlaskConical className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
+                      <span>ABX Test</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setActiveTab('tags')}
@@ -1262,7 +1041,7 @@ export function PlayerInfoSheet({
                       <span>{librarySettings.lockQueue ? 'Locked' : 'Lock'}</span>
                     </button>
                   )}
-                  <span className="font-mono">{activeModeObj.label}</span>
+                  <span className="font-mono">{activeModeLabel}</span>
                 </div>
               </div>
               <div

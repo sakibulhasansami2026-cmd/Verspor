@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Disc3, Home, Library, Search, Settings } from 'lucide-react';
 import type { AppLanguage, AppSection, AppStyle } from '../core/types';
 
@@ -34,7 +35,7 @@ const LABELS: Record<AppLanguage, Record<'home' | 'library' | 'search' | 'settin
   },
 };
 
-export function TopBar({
+export const TopBar = memo(function TopBar({
   activeSection,
   appStyle,
   accentColor,
@@ -51,17 +52,32 @@ export function TopBar({
   ];
 
   const isMaterial = appStyle === 'material';
+  const isWarmTube = appStyle === 'warm-tube';
+  const isObsidian = appStyle === 'obsidian-studio';
+  const isNordic = appStyle === 'nordic-paper';
+  const isMatcha = appStyle === 'midnight-matcha';
+  const isWalkman = appStyle === 'walkman-retro';
+
+  const headerClass = isMaterial
+    ? 'border-[var(--mat-border)] bg-[var(--mat-card)]'
+    : isWarmTube
+    ? 'border-[var(--theme-border-strong)] bg-[var(--theme-surface)]'
+    : isObsidian
+    ? 'border-[var(--theme-border)] bg-[var(--theme-bg)]'
+    : isNordic
+    ? 'border-[var(--theme-border)] bg-[var(--theme-bg)]'
+    : isWalkman
+    ? 'border-b-2 border-[var(--theme-border)] bg-[var(--theme-surface)]'
+    : isMatcha
+    ? 'border-[var(--theme-border)] bg-[var(--theme-surface)] backdrop-blur-xl'
+    : 'border-slate-200/70 dark:border-white/[0.08] bg-white/75 dark:bg-black/70 backdrop-blur-2xl backdrop-saturate-150';
+
+  const playingBtnRounded = isObsidian || isWalkman ? 'rounded-lg' : isNordic ? 'rounded-xl' : 'rounded-full';
 
   return (
     <>
       {/* Desktop 3-Zone Top Navigation Bar */}
-      <header
-        className={`hidden md:block sticky top-0 z-30 h-16 border-b ${
-          isMaterial
-            ? 'border-[var(--mat-border)] bg-[var(--mat-card)]'
-            : 'border-slate-200/70 dark:border-white/[0.08] bg-white/75 dark:bg-black/70 backdrop-blur-2xl backdrop-saturate-150'
-        }`}
-      >
+      <header className={`hidden md:block sticky top-0 z-30 h-16 border-b ${headerClass}`}>
         <div className="mx-auto flex h-full max-w-7xl items-center justify-between gap-8 px-8">
           <button
             type="button"
@@ -71,12 +87,22 @@ export function TopBar({
             <img
               src="/assets/aistudio/Verspor_Hi-Fi_67aded97.png"
               alt=""
-              className="h-7 w-7 rounded-lg object-cover shrink-0"
+              className={`h-7 w-7 object-cover shrink-0 ${isObsidian || isWalkman ? 'rounded-md' : 'rounded-lg'}`}
             />
             <span>Verspor</span>
+            {isObsidian && (
+              <span className="ml-1 rounded px-1.5 py-0.5 font-mono text-[10px] tracking-widest uppercase border border-[var(--theme-border)] text-slate-500 dark:text-zinc-400">
+                STUDIO
+              </span>
+            )}
+            {isWalkman && (
+              <span className="ml-1 rounded px-1.5 py-0.5 font-mono text-[10px] tracking-widest uppercase border border-[var(--theme-border)] text-slate-500 dark:text-zinc-300">
+                DECK
+              </span>
+            )}
           </button>
 
-          <nav aria-label="Primary navigation" className="flex items-center gap-7">
+          <nav aria-label="Primary navigation" className="flex items-center gap-6">
             {PRIMARY_TABS.map((item) => {
               const active = activeSection === item.id;
               return (
@@ -85,19 +111,31 @@ export function TopBar({
                   type="button"
                   onClick={() => onNavigate(item.id)}
                   aria-current={active ? 'page' : undefined}
-                  style={active ? { color: accentColor } : undefined}
-                  className={`relative py-2 text-sm font-medium whitespace-nowrap shrink-0 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-4 ${
+                  style={
+                    active
+                      ? isObsidian || isWalkman
+                        ? {
+                            color: accentColor,
+                            backgroundColor: `${accentColor}1c`,
+                            borderColor: `${accentColor}4d`,
+                          }
+                        : { color: accentColor }
+                      : undefined
+                  }
+                  className={`relative px-2.5 py-1.5 text-sm font-medium whitespace-nowrap shrink-0 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-4 ${
+                    isObsidian || isWalkman ? 'rounded-md border border-transparent' : ''
+                  } ${
                     active
                       ? ''
                       : 'text-slate-600 hover:text-slate-950 dark:text-zinc-400 dark:hover:text-zinc-100'
                   }`}
                 >
                   {item.label}
-                  {active && (
+                  {active && !isObsidian && !isWalkman && (
                     <span
                       aria-hidden="true"
                       style={{ backgroundColor: accentColor }}
-                      className="absolute inset-x-0 -bottom-[17px] h-0.5"
+                      className="absolute inset-x-0 -bottom-[15px] h-0.5"
                     />
                   )}
                 </button>
@@ -114,8 +152,8 @@ export function TopBar({
                   ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
                   : { backgroundColor: accentColor, color: accentInkColor }
               }
-              className={`inline-flex min-h-[40px] items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold whitespace-nowrap shrink-0 transition-opacity duration-150 hover:opacity-90 active:scale-[0.98] ${
-                isMaterial ? 'border border-[var(--mat-border)]' : 'shadow-md'
+              className={`inline-flex min-h-[40px] items-center gap-2 ${playingBtnRounded} px-4 py-2 text-sm font-semibold whitespace-nowrap shrink-0 transition-opacity duration-150 hover:opacity-90 active:scale-[0.98] ${
+                isMaterial || isObsidian || isNordic ? 'border border-[var(--theme-border)]' : 'shadow-md'
               }`}
             >
               <Disc3 className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -125,7 +163,7 @@ export function TopBar({
         </div>
       </header>
 
-      {/* Mobile Navigation: Docked Material 3 NavigationBar vs Floating Mornye Liquid-Glass Capsule */}
+      {/* Mobile Navigation tailored per AppStyle */}
       {isMaterial ? (
         <nav
           aria-label="Mobile navigation"
@@ -164,10 +202,11 @@ export function TopBar({
             );
           })}
         </nav>
-      ) : (
+      ) : isWarmTube ? (
         <nav
           aria-label="Mobile navigation"
-          className="vesper-glass fixed bottom-2.5 left-3 right-3 z-40 grid h-[60px] grid-cols-4 items-center gap-1 rounded-full px-1.5 py-1 md:hidden"
+          style={{ backgroundColor: 'var(--theme-surface)', borderColor: 'var(--theme-border-strong)' }}
+          className="fixed bottom-0 left-0 right-0 z-40 grid h-[68px] grid-cols-4 items-center border-t px-2 md:hidden"
         >
           {PRIMARY_TABS.map((item) => {
             const Icon = item.icon;
@@ -179,9 +218,159 @@ export function TopBar({
                 onClick={() => onNavigate(item.id)}
                 aria-current={active ? 'page' : undefined}
                 style={active ? { color: accentColor } : undefined}
-                className={`flex h-full min-h-[46px] flex-col items-center justify-center gap-0.5 rounded-full text-[11px] font-medium whitespace-nowrap transition-all ${
+                className={`relative flex h-full flex-col items-center justify-center gap-1 text-[11px] font-medium whitespace-nowrap ${
+                  active ? 'font-semibold' : 'text-slate-500 dark:text-amber-100/60'
+                }`}
+              >
+                <Icon className="h-[19px] w-[19px]" aria-hidden="true" />
+                <span>{item.label}</span>
+                {active && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute bottom-1 h-1 w-7 rounded-full"
+                    style={{
+                      backgroundColor: accentColor,
+                      boxShadow: `0 0 10px ${accentColor}`,
+                    }}
+                  />
+                )}
+              </button>
+            );
+          })}
+        </nav>
+      ) : isObsidian ? (
+        <nav
+          aria-label="Mobile navigation"
+          style={{ backgroundColor: 'var(--theme-bg)', borderColor: 'var(--theme-border)' }}
+          className="fixed bottom-0 left-0 right-0 z-40 grid h-[64px] grid-cols-4 items-center gap-1 border-t px-2 py-1.5 md:hidden"
+        >
+          {PRIMARY_TABS.map((item) => {
+            const Icon = item.icon;
+            const active = activeSection === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onNavigate(item.id)}
+                aria-current={active ? 'page' : undefined}
+                style={
                   active
-                    ? 'bg-slate-900/[0.08] dark:bg-white/[0.12] shadow-sm'
+                    ? {
+                        color: accentColor,
+                        borderColor: `${accentColor}66`,
+                        backgroundColor: `${accentColor}16`,
+                      }
+                    : undefined
+                }
+                className={`flex h-full flex-col items-center justify-center gap-0.5 rounded-lg border text-[11px] font-mono whitespace-nowrap transition-colors ${
+                  active
+                    ? 'font-semibold'
+                    : 'border-transparent text-slate-500 dark:text-zinc-400'
+                }`}
+              >
+                <Icon className="h-[18px] w-[18px]" aria-hidden="true" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+      ) : isNordic ? (
+        <nav
+          aria-label="Mobile navigation"
+          style={{ backgroundColor: 'var(--theme-bg)', borderColor: 'var(--theme-border)' }}
+          className="fixed bottom-0 left-0 right-0 z-40 grid h-[64px] grid-cols-4 items-center border-t px-2 md:hidden"
+        >
+          {PRIMARY_TABS.map((item) => {
+            const Icon = item.icon;
+            const active = activeSection === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onNavigate(item.id)}
+                aria-current={active ? 'page' : undefined}
+                style={active ? { color: accentColor } : undefined}
+                className={`relative flex h-full flex-col items-center justify-center gap-1 text-[11px] whitespace-nowrap ${
+                  active ? 'font-semibold' : 'font-medium text-slate-500 dark:text-zinc-400'
+                }`}
+              >
+                <Icon className="h-[19px] w-[19px]" aria-hidden="true" />
+                <span>{item.label}</span>
+                {active && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-0 h-[2px] w-10"
+                    style={{ backgroundColor: accentColor }}
+                  />
+                )}
+              </button>
+            );
+          })}
+        </nav>
+      ) : isWalkman ? (
+        <nav
+          aria-label="Mobile navigation"
+          style={{ backgroundColor: 'var(--theme-surface)', borderColor: 'var(--theme-border)' }}
+          className="fixed bottom-0 left-0 right-0 z-40 grid h-[66px] grid-cols-4 items-center gap-1.5 border-t-2 px-2.5 py-1.5 md:hidden"
+        >
+          {PRIMARY_TABS.map((item) => {
+            const Icon = item.icon;
+            const active = activeSection === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onNavigate(item.id)}
+                aria-current={active ? 'page' : undefined}
+                style={
+                  active
+                    ? {
+                        color: accentColor,
+                        backgroundColor: 'var(--theme-surface-alt)',
+                        borderColor: accentColor,
+                      }
+                    : { borderColor: 'var(--theme-border)' }
+                }
+                className={`relative flex h-full flex-col items-center justify-center gap-0.5 rounded-md border text-[10px] font-mono uppercase tracking-wider whitespace-nowrap ${
+                  active ? 'font-bold' : 'text-slate-600 dark:text-zinc-400'
+                }`}
+              >
+                <Icon className="h-[17px] w-[17px]" aria-hidden="true" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+      ) : (
+        <nav
+          aria-label="Mobile navigation"
+          className={`vesper-glass fixed bottom-2.5 left-3 right-3 z-40 grid h-[60px] grid-cols-4 items-center gap-1 ${
+            isMatcha ? 'rounded-[28px]' : 'rounded-full'
+          } px-1.5 py-1 md:hidden`}
+        >
+          {PRIMARY_TABS.map((item) => {
+            const Icon = item.icon;
+            const active = activeSection === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onNavigate(item.id)}
+                aria-current={active ? 'page' : undefined}
+                style={
+                  active
+                    ? isMatcha
+                      ? { color: accentColor, backgroundColor: `${accentColor}20` }
+                      : { color: accentColor }
+                    : undefined
+                }
+                className={`flex h-full min-h-[46px] flex-col items-center justify-center gap-0.5 ${
+                  isMatcha ? 'rounded-[22px]' : 'rounded-full'
+                } text-[11px] font-medium whitespace-nowrap transition-all ${
+                  active
+                    ? isMatcha
+                      ? 'font-semibold'
+                      : 'bg-slate-900/[0.08] dark:bg-white/[0.12] shadow-sm'
                     : 'text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
@@ -194,4 +383,4 @@ export function TopBar({
       )}
     </>
   );
-}
+});

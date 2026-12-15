@@ -323,3 +323,53 @@ export function filterAutoEqProfiles(
     return `${p.brand} ${p.model} ${p.category} ${p.targetCurve}`.toLowerCase().includes(q);
   });
 }
+
+export function parseAutoEqParametricTxt(
+  rawText: string
+): { preampDb: number; bands: ParametricBand[] } | null {
+  const lines = rawText.split(/\r?\n/);
+  let preampDb = 0;
+  const bands: ParametricBand[] = [];
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const preampMatch = line.match(/^Preamp:\s*([+-]?\d+(?:\.\d+)?)\s*dB/i);
+    if (preampMatch) {
+      preampDb = Math.max(-12, Math.min(6, Number(preampMatch[1]) || 0));
+      continue;
+    }
+
+    const filterMatch = line.match(
+      /^Filter\s+\d+:\s*(ON|OFF)\s+(PK|LS|LSC|HS|HSC|HP|LP)\s+Fc\s+(\d+(?:\.\d+)?)\s*Hz\s+Gain\s+([+-]?\d+(?:\.\d+)?)\s*dB\s+Q\s+(\d+(?:\.\d+)?)/i
+    );
+    if (filterMatch) {
+      const enabled = filterMatch[1].toUpperCase() === 'ON';
+      const rawType = filterMatch[2].toUpperCase();
+      const freqHz = Math.max(20, Math.min(20000, Number(filterMatch[3]) || 1000));
+      const gainDb = Math.max(-15, Math.min(15, Number(filterMatch[4]) || 0));
+      const q = Math.max(0.3, Math.min(12, Number(filterMatch[5]) || 1.0));
+      const type: ParametricBand['type'] =
+        rawType === 'LS' || rawType === 'LSC'
+          ? 'lowshelf'
+          : rawType === 'HS' || rawType === 'HSC'
+          ? 'highshelf'
+          : rawType === 'HP'
+          ? 'highpass'
+          : rawType === 'LP'
+          ? 'lowpass'
+          : 'peaking';
+      bands.push({
+        id: `peq-import-${bands.length + 1}`,
+        freqHz,
+        gainDb,
+        q,
+        type,
+        enabled,
+      });
+    }
+  }
+
+  if (bands.length === 0) return null;
+  return { preampDb, bands: bands.slice(0, 12) };
+}

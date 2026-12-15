@@ -9,6 +9,7 @@ export interface DetectedUsbDac {
   productId?: number;
   sinkDeviceId?: string;
   source: 'webusb' | 'audiooutput' | 'android-native';
+  connectionType?: 'USB-C OTG' | 'Bluetooth LDAC' | 'Internal AudioTrack';
   chipsetHint: string;
   maxSampleRateHz: number;
   maxBitDepth: 24 | 32;
@@ -197,16 +198,20 @@ export async function scanUsbDacsDetailed(): Promise<UsbScanReport> {
   // 0. Native Android APK AudioManager / UsbManager query
   const nativeDacs = await getNativeAndroidUsbDacs();
   for (const nd of nativeDacs) {
+    const isBt = nd.connectionType === 'Bluetooth LDAC';
     const caps = inferDacCapabilities(nd.modelName, nd.manufacturer, nd.vendorId, nd.productId);
     const key = caps.modelName.toLowerCase();
     seenNames.add(key);
     found.push({
       ...caps,
       id: nd.id || `android-usb-${key.replace(/[^a-z0-9]+/g, '-')}`,
+      chipsetHint: isBt ? 'Bluetooth A2DP / LDAC / aptX Wireless Audio' : caps.chipsetHint,
+      manufacturer: isBt ? 'Bluetooth Wireless' : caps.manufacturer,
       maxSampleRateHz: nd.maxSampleRateHz ?? caps.maxSampleRateHz,
-      supportsNativeDsd: nd.supportsNativeDsd ?? caps.supportsNativeDsd,
-      supportsDsdDop: nd.supportsDsdDop ?? caps.supportsDsdDop,
+      supportsNativeDsd: isBt ? false : (nd.supportsNativeDsd ?? caps.supportsNativeDsd),
+      supportsDsdDop: isBt ? false : (nd.supportsDsdDop ?? caps.supportsDsdDop),
       hasHardwareVolume: nd.hasHardwareVolume ?? caps.hasHardwareVolume,
+      connectionType: nd.connectionType ?? 'USB-C OTG',
       source: 'android-native',
     });
   }
@@ -422,15 +427,18 @@ export function buildProfileFromDetectedDac(
   detected: DetectedUsbDac,
   existing?: DacDeviceProfile
 ): DacDeviceProfile {
+  const connType = detected.connectionType ?? 'USB-C OTG';
+  const isBt = connType === 'Bluetooth LDAC';
   return {
     id: existing?.id || detected.id,
     name: detected.modelName,
-    chipset: `${detected.manufacturer} · ${detected.chipsetHint}`,
-    connectionType: 'USB-C OTG',
-    driverPath:
-      detected.source === 'android-native'
-        ? 'Path B (Custom NDK libusb UAC2)'
-        : 'Path A (Android 14+ Bit-Perfect Mixer)',
+    chipset: isBt ? detected.chipsetHint : `${detected.manufacturer} · ${detected.chipsetHint}`,
+    connectionType: connType,
+    driverPath: isBt
+      ? 'Android AudioTrack'
+      : detected.source === 'android-native'
+      ? 'Path B (Custom NDK libusb UAC2)'
+      : 'Path A (Android 14+ Bit-Perfect Mixer)',
     maxSampleRateHz: existing?.maxSampleRateHz ?? detected.maxSampleRateHz,
     maxBitDepth: existing?.maxBitDepth ?? detected.maxBitDepth,
     supportsDsdDop: detected.supportsDsdDop,
@@ -443,9 +451,9 @@ export function buildProfileFromDetectedDac(
     volumeStep: existing?.volumeStep ?? 72,
     maxVolumeBoostDb: existing?.maxVolumeBoostDb ?? 0,
     gainMode: existing?.gainMode ?? 'high',
-    usbExclusiveMode: true,
-    bitPerfectEnabled: true,
-    sampleRateAutoSwitch: true,
+    usbExclusiveMode: isBt ? false : true,
+    bitPerfectEnabled: isBt ? false : true,
+    sampleRateAutoSwitch: !isBt,
     dsdMode: detected.supportsNativeDsd ? 'native' : detected.supportsDsdDop ? 'dop' : 'pcm',
     digitalFilter: existing?.digitalFilter ?? 'minimum-phase',
     usbBufferMs: existing?.usbBufferMs ?? 20,

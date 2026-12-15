@@ -12,6 +12,7 @@ import type {
   HeadphoneAutoPlayMode,
   LibrarySettings,
   LyricsPreviewLength,
+  RepeatMode,
   ReplayGainMode,
 } from '../../core/types';
 
@@ -19,10 +20,12 @@ interface PlaybackSettingsPageProps {
   settings: LibrarySettings;
   dsp: DspSettings;
   activeDac: DacDeviceProfile;
+  repeatMode: RepeatMode;
   accentColor: string;
   onUpdateSettings: (patch: Partial<LibrarySettings>) => void;
   onUpdateDsp: (patch: Partial<DspSettings>) => void;
   onUpdateDac: (id: string, patch: Partial<DacDeviceProfile>) => void;
+  onSelectRepeatMode: (mode: RepeatMode) => void;
   onOpenEqualizer: () => void;
   onOpenDac: () => void;
   onOpenStats: () => void;
@@ -62,10 +65,12 @@ export function PlaybackSettingsPage({
   settings,
   dsp,
   activeDac,
+  repeatMode,
   accentColor,
   onUpdateSettings,
   onUpdateDsp,
   onUpdateDac,
+  onSelectRepeatMode,
   onOpenEqualizer,
   onOpenDac,
   onOpenStats,
@@ -394,6 +399,64 @@ export function PlaybackSettingsPage({
           </div>
 
           <div className="space-y-2 border-t border-slate-200/70 dark:border-white/[0.06] pt-4">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                  Ignore other app sounds
+                </div>
+                <div className="text-xs text-slate-500 dark:text-zinc-400">
+                  Keep playing hi-fi music continuously even if another app makes sound or sends a notification
+                </div>
+              </div>
+              <GreenSwitch
+                checked={settings.ignoreAudioFocus ?? true}
+                label="Ignore other app sounds"
+                onToggle={() =>
+                  onUpdateSettings({ ignoreAudioFocus: !(settings.ignoreAudioFocus ?? true) })
+                }
+              />
+            </div>
+          </div>
+
+          <div className="space-y-2 border-t border-slate-200/70 dark:border-white/[0.06] pt-4">
+            <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+              Default play mode
+            </div>
+            <div className="text-xs text-slate-500 dark:text-zinc-400">
+              Choose how playback advances when a track finishes
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 rounded-2xl bg-slate-100 dark:bg-black/35 p-1.5">
+              {(
+                [
+                  { id: 'folder', label: 'Folder Next' },
+                  { id: 'all', label: 'Play All' },
+                  { id: 'one', label: 'Repeat One' },
+                  { id: 'once', label: 'Play Once' },
+                  { id: 'off', label: 'Stop End' },
+                ] as { id: RepeatMode; label: string }[]
+              ).map((m) => {
+                const active = repeatMode === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => onSelectRepeatMode(m.id)}
+                    aria-pressed={active}
+                    className={`min-h-[44px] rounded-xl px-2 text-xs font-semibold transition-colors ${
+                      active
+                        ? 'bg-slate-900/10 dark:bg-white/[0.16] text-slate-900 dark:text-white shadow-sm'
+                        : 'text-slate-500 dark:text-zinc-400 hover:text-slate-800 dark:hover:text-zinc-200'
+                    }`}
+                    style={active ? { color: accentColor } : undefined}
+                  >
+                    {m.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-2 border-t border-slate-200/70 dark:border-white/[0.06] pt-4">
             <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
               Play when headphones or USB connect
             </div>
@@ -411,7 +474,7 @@ export function PlaybackSettingsPage({
                     key={m.id}
                     type="button"
                     onClick={() => onUpdateSettings({ headphoneAutoPlay: m.id })}
-                    className={`min-h-[38px] rounded-full text-xs font-semibold transition-colors ${
+                    className={`min-h-[44px] rounded-full text-xs font-semibold transition-colors ${
                       active
                         ? 'bg-slate-900/10 dark:bg-white/[0.16] text-slate-900 dark:text-white'
                         : 'text-slate-500 dark:text-zinc-400'
@@ -537,6 +600,24 @@ export function PlaybackSettingsPage({
                 );
               })}
             </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-3 pt-4">
+            <div className="min-w-0">
+              <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                Tap album art for lyrics
+              </div>
+              <div className="text-xs text-slate-500 dark:text-zinc-400">
+                Active on Edge Poster, Cinema Aura, Vinyl Deck, Split Console &amp; Cassette Tape
+              </div>
+            </div>
+            <GreenSwitch
+              checked={settings.tapCoverForLyrics ?? true}
+              label="Tap album art for lyrics"
+              onToggle={() =>
+                onUpdateSettings({ tapCoverForLyrics: !(settings.tapCoverForLyrics ?? true) })
+              }
+            />
           </div>
 
           <div className="flex items-center justify-between gap-3 pt-4">
@@ -833,6 +914,42 @@ export function PlaybackSettingsPage({
               label="Lock screen and notification controls"
               onToggle={() =>
                 onUpdateSettings({ enableLockScreenControls: !settings.enableLockScreenControls })
+              }
+            />
+          </div>
+
+          <div className="flex items-center justify-between gap-3 pt-4">
+            <div className="min-w-0">
+              <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                Volume long-press track skip
+              </div>
+              <div className="text-xs text-slate-500 dark:text-zinc-400">
+                Hold Volume Up or Down (~0.5s) to skip Next or Previous track in pocket or lockscreen
+              </div>
+            </div>
+            <GreenSwitch
+              checked={settings.volumeLongPressSkip}
+              label="Volume long-press track skip"
+              onToggle={() =>
+                onUpdateSettings({ volumeLongPressSkip: !settings.volumeLongPressSkip })
+              }
+            />
+          </div>
+
+          <div className="flex items-center justify-between gap-3 pt-4">
+            <div className="min-w-0">
+              <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                Folder-by auto EQ &amp; MSEB presets
+              </div>
+              <div className="text-xs text-slate-500 dark:text-zinc-400">
+                Automatically load saved EQ/MSEB tuning when playing tracks from a configured folder
+              </div>
+            </div>
+            <GreenSwitch
+              checked={settings.autoSwitchFolderPreset}
+              label="Folder-by auto EQ presets"
+              onToggle={() =>
+                onUpdateSettings({ autoSwitchFolderPreset: !settings.autoSwitchFolderPreset })
               }
             />
           </div>

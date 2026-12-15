@@ -113,11 +113,15 @@ class VesperAudioEngine {
   private standbySrc: string | null = null;
   private gaplessPlaybackEnabled = true;
   private skipSilenceEnabled = false;
+  private ignoreAudioFocusEnabled = true;
+  private lastNativePollMs = 0;
   private trailingSilenceStartMs: number | null = null;
   private lastLeadingSkipAtMs = 0;
   private sleepFadeFactor = 1.0;
   private lastActiveDac: DacDeviceProfile | null = null;
   private lastTargetGainLinear = 1.0;
+  private lastNativeQueueSignature: string | null = null;
+  private lastAppliedDspFingerprint: string | null = null;
   private callbacks: PlaybackEngineCallbacks = {};
 
   public setCallbacks(cb: PlaybackEngineCallbacks): void {
@@ -680,6 +684,7 @@ class VesperAudioEngine {
       shuffle?: boolean;
       gaplessPlayback?: boolean;
       skipSilence?: boolean;
+      ignoreAudioFocus?: boolean;
     }
   ): void {
     this.lastActiveDac = dac;
@@ -689,6 +694,9 @@ class VesperAudioEngine {
     }
     if (extraNative?.skipSilence !== undefined) {
       this.skipSilenceEnabled = extraNative.skipSilence;
+    }
+    if (extraNative?.ignoreAudioFocus !== undefined) {
+      this.ignoreAudioFocusEnabled = extraNative.ignoreAudioFocus;
     }
     const effective = resolveEffectiveDsp(track, dsp, dac);
 
@@ -702,7 +710,13 @@ class VesperAudioEngine {
         skipSilence: this.skipSilenceEnabled,
         repeatMode: extraNative?.repeatMode,
         shuffle: extraNative?.shuffle,
+        ignoreAudioFocus: this.ignoreAudioFocusEnabled,
       });
+      const fingerprint = JSON.stringify(nativePayload);
+      if (fingerprint === this.lastAppliedDspFingerprint) {
+        return;
+      }
+      this.lastAppliedDspFingerprint = fingerprint;
       controlNativePlaybackOnAndroid(
         'dsp',
         dsp.playbackSpeed,
@@ -710,6 +724,7 @@ class VesperAudioEngine {
       );
       return;
     }
+    this.lastAppliedDspFingerprint = null;
 
     const desiredMode: 'pure' | 'dsp' = effective.isBitPerfectPath ? 'pure' : 'dsp';
 
@@ -908,6 +923,7 @@ class VesperAudioEngine {
       shuffle?: boolean;
       gaplessPlayback?: boolean;
       skipSilence?: boolean;
+      ignoreAudioFocus?: boolean;
     }
   ): void {
     this.stopBothElements();
@@ -925,6 +941,9 @@ class VesperAudioEngine {
     if (options?.skipSilence !== undefined) {
       this.skipSilenceEnabled = options.skipSilence;
     }
+    if (options?.ignoreAudioFocus !== undefined) {
+      this.ignoreAudioFocusEnabled = options.ignoreAudioFocus;
+    }
 
     const effective = resolveEffectiveDsp(track, dsp, dac);
 
@@ -936,6 +955,7 @@ class VesperAudioEngine {
         0,
         queueList.findIndex((t) => t.id === track.id)
       );
+      const queueSignature = `${queueList.length}|${queueList.map((t) => t.id).join(',')}`;
       const nativeDspPayload = buildNativeDspPayload({
         track,
         dsp,
@@ -945,7 +965,28 @@ class VesperAudioEngine {
         skipSilence: this.skipSilenceEnabled,
         repeatMode: options?.repeatMode ?? 'folder',
         shuffle: Boolean(options?.shuffle),
+        ignoreAudioFocus: this.ignoreAudioFocusEnabled,
       });
+      const dspFingerprint = JSON.stringify(nativeDspPayload);
+
+      // Fast-path: jumping within the exact same active native queue skips full JSON serialization
+      if (
+        this.activeMode === 'native' &&
+        startAtSec === 0 &&
+        this.lastNativeQueueSignature === queueSignature &&
+        controlNativePlaybackOnAndroid(
+          'jump',
+          startIndex,
+          nativeDspPayload as unknown as Record<string, unknown>
+        )
+      ) {
+        this.nativeTrackId = track.id;
+        this.nativePosSec = 0;
+        this.nativeDurationSec = track.durationSec;
+        this.lastAppliedDspFingerprint = dspFingerprint;
+        return;
+      }
+
       const startedNative = playNativeQueueOnAndroid({
         queue: queueList,
         startIndex,
@@ -962,14 +1003,24 @@ class VesperAudioEngine {
         this.nativeTrackId = track.id;
         this.nativePosSec = startAtSec;
         this.nativeDurationSec = track.durationSec;
+        this.lastNativeQueueSignature = queueSignature;
+        this.lastAppliedDspFingerprint = dspFingerprint;
         return;
       }
+      this.lastNativeQueueSignature = null;
+      this.lastAppliedDspFingerprint = null;
     } else if (this.activeMode === 'native') {
       this.nativeTrackId = null;
+      this.lastNativeQueueSignature = null;
+      this.lastAppliedDspFingerprint = null;
       controlNativePlaybackOnAndroid('stop');
     }
 
     this.activeMode = effective.isBitPerfectPath ? 'pure' : 'dsp';
+    if (this.activeMode === 'dsp') {
+      // Warm/resume AudioContext immediately inside the user tap gesture
+      this.ensureContext();
+    }
     this.pendingWebSeekSec = startAtSec > 0 ? startAtSec : null;
 
     const resolved = this.resolveAudioSrc(track);
@@ -1070,6 +1121,7 @@ class VesperAudioEngine {
       shuffle?: boolean;
       gaplessPlayback?: boolean;
       skipSilence?: boolean;
+      ignoreAudioFocus?: boolean;
       resumeAtSec?: number;
     }
   ): void {
@@ -1306,6 +1358,19 @@ class VesperAudioEngine {
       return { left: 0, right: 0 };
     }
     if (this.activeMode === 'native') {
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (now - this.lastNativePollMs >= 28) {
+        this.lastNativePollMs = now;
+        const snap = getNativePlaybackSnapshot();
+        if (snap && snap.nativeActive) {
+          if (typeof snap.rmsL === 'number' && Number.isFinite(snap.rmsL)) {
+            this.nativeRmsL = Math.min(1, Math.max(0, snap.rmsL * 3.1));
+          }
+          if (typeof snap.rmsR === 'number' && Number.isFinite(snap.rmsR)) {
+            this.nativeRmsR = Math.min(1, Math.max(0, snap.rmsR * 3.1));
+          }
+        }
+      }
       return { left: this.nativeRmsL, right: this.nativeRmsR };
     }
     if (!this.vuAnalyserL || !this.vuAnalyserR || this.activeMode !== 'dsp') {

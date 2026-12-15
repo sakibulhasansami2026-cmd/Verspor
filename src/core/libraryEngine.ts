@@ -5,6 +5,7 @@ import type {
   CueChapter,
   DacDeviceProfile,
   DspSettings,
+  FolderAudioPreset,
   FolderNode,
   LyricLine,
   LyricWordToken,
@@ -12,8 +13,11 @@ import type {
   MsebSettings,
   NestedFolderNode,
   OutputAudioProfile,
+  PlayHistoryEntry,
+  PlayerLayout,
   RepeatMode,
   ReverbPreset,
+  SmartDailyMix,
   SortField,
   Track,
 } from './types';
@@ -434,17 +438,17 @@ export function computeMsebFilters(mseb: MsebSettings): MsebBiquadBand[] {
 
   return [
     // Overall Temperature tilt (low warm weight vs upper-mid/treble brightness)
-    { freqHz: 260, gainDb: Math.round(temp * 0.35 * 100) / 100, q: 0.65, type: 'lowshelf' },
-    { freqHz: 4200, gainDb: Math.round(-temp * 0.35 * 100) / 100, q: 0.65, type: 'highshelf' },
-    // 8 core MageSound tonal bands
-    { freqHz: 55, gainDb: Math.round(mseb.bass * 0.75 * 100) / 100, q: 0.7, type: 'lowshelf' },
-    { freqHz: 110, gainDb: Math.round(bassTexture * 0.6 * 100) / 100, q: 0.95, type: 'peaking' },
-    { freqHz: 240, gainDb: Math.round(mseb.warmth * 0.65 * 100) / 100, q: 1.0, type: 'peaking' },
-    { freqHz: 1450, gainDb: Math.round(mseb.vocal * 0.6 * 100) / 100, q: 1.15, type: 'peaking' },
-    { freqHz: 3400, gainDb: Math.round(femaleOvertones * 0.6 * 100) / 100, q: 1.25, type: 'peaking' },
-    { freqHz: 5200, gainDb: Math.round(sibilanceLf * 0.55 * 100) / 100, q: 2.0, type: 'peaking' },
-    { freqHz: 7800, gainDb: Math.round(mseb.sibilance * 0.6 * 100) / 100, q: 2.3, type: 'peaking' },
-    { freqHz: 13000, gainDb: Math.round(mseb.air * 0.75 * 100) / 100, q: 0.7, type: 'highshelf' },
+    { freqHz: 260, gainDb: Math.round(temp * 0.6 * 100) / 100, q: 0.65, type: 'lowshelf' },
+    { freqHz: 4200, gainDb: Math.round(-temp * 0.6 * 100) / 100, q: 0.65, type: 'highshelf' },
+    // 8 core MageSound tonal bands scaled for unmistakable audiophile responsiveness
+    { freqHz: 55, gainDb: Math.round(mseb.bass * 1.1 * 100) / 100, q: 0.7, type: 'lowshelf' },
+    { freqHz: 115, gainDb: Math.round(bassTexture * 0.9 * 100) / 100, q: 0.95, type: 'peaking' },
+    { freqHz: 240, gainDb: Math.round(mseb.warmth * 0.85 * 100) / 100, q: 1.0, type: 'peaking' },
+    { freqHz: 1450, gainDb: Math.round(mseb.vocal * 0.95 * 100) / 100, q: 1.1, type: 'peaking' },
+    { freqHz: 3400, gainDb: Math.round(femaleOvertones * 0.9 * 100) / 100, q: 1.2, type: 'peaking' },
+    { freqHz: 5200, gainDb: Math.round(sibilanceLf * 0.85 * 100) / 100, q: 1.9, type: 'peaking' },
+    { freqHz: 7800, gainDb: Math.round(mseb.sibilance * 0.9 * 100) / 100, q: 2.1, type: 'peaking' },
+    { freqHz: 13000, gainDb: Math.round(mseb.air * 1.1 * 100) / 100, q: 0.7, type: 'highshelf' },
   ];
 }
 
@@ -469,15 +473,15 @@ export function computeAutoPreampDb(dsp: DspSettings): number {
     for (const f of msebBands) {
       if (f.gainDb > msebMax) msebMax = f.gainDb;
     }
-    maxPositiveGain += msebMax * 0.6;
+    maxPositiveGain += msebMax * 0.45;
   }
-  if (maxPositiveGain <= 0.5) return 0;
-  return Math.max(-12, -Math.round(maxPositiveGain * 10) / 10);
+  if (maxPositiveGain <= 0.8) return 0;
+  return Math.max(-6.5, -Math.round(maxPositiveGain * 0.5 * 10) / 10);
 }
 
 /**
- * Estimates worst-case cumulative peak boost across overlapping bass, mid, and treble filters
- * (GEQ/PEQ + Bass Boost + MSEB + Loudness) so bass-heavy tracks never clip into a limiter.
+ * Computes balanced smart headroom across overlapping bass, mid, and treble filters
+ * so soft-limited DSP output preserves real punch & MSEB tonal contrast without volume crush.
  */
 export function computeCumulativeHeadroomDb(dsp: DspSettings): number {
   let lowPeak = dsp.bassBoostDb > 0 ? dsp.bassBoostDb : 0;
@@ -492,34 +496,34 @@ export function computeCumulativeHeadroomDb(dsp: DspSettings): number {
   if (dsp.mseb.enabled) {
     for (const f of computeMsebFilters(dsp.mseb)) {
       if (f.gainDb <= 0) continue;
-      if (f.freqHz < 220) lowPeak += f.gainDb;
-      else if (f.freqHz < 3800) midPeak += f.gainDb;
-      else highPeak += f.gainDb;
+      if (f.freqHz < 220) lowPeak += f.gainDb * 0.75;
+      else if (f.freqHz < 3800) midPeak += f.gainDb * 0.7;
+      else highPeak += f.gainDb * 0.75;
     }
   }
 
   if (dsp.eqEnabled) {
     if (dsp.eqMode === 'graphic') {
       const g = dsp.bandGains;
-      const bandLow = Math.max(0, (g[0] ?? 0) + (g[1] ?? 0) * 0.55 + (g[2] ?? 0) * 0.25);
-      const bandMid = Math.max(0, (g[3] ?? 0) * 0.35 + (g[4] ?? 0) * 0.6 + (g[5] ?? 0) * 0.6 + (g[6] ?? 0) * 0.35);
-      const bandHigh = Math.max(0, (g[7] ?? 0) * 0.35 + (g[8] ?? 0) * 0.6 + (g[9] ?? 0));
+      const bandLow = Math.max(0, (g[0] ?? 0) + (g[1] ?? 0) * 0.5 + (g[2] ?? 0) * 0.25);
+      const bandMid = Math.max(0, (g[3] ?? 0) * 0.3 + (g[4] ?? 0) * 0.55 + (g[5] ?? 0) * 0.55 + (g[6] ?? 0) * 0.3);
+      const bandHigh = Math.max(0, (g[7] ?? 0) * 0.3 + (g[8] ?? 0) * 0.55 + (g[9] ?? 0));
       lowPeak += Math.max(bandLow, Math.max(0, g[0] ?? 0, g[1] ?? 0, g[2] ?? 0));
       midPeak += bandMid;
       highPeak += Math.max(bandHigh, Math.max(0, g[8] ?? 0, g[9] ?? 0));
     } else {
       for (const band of dsp.parametricBands) {
         if (!band.enabled || band.gainDb <= 0) continue;
-        if (band.freqHz < 220) lowPeak += band.gainDb * 0.85;
-        else if (band.freqHz < 3500) midPeak += band.gainDb * 0.75;
-        else highPeak += band.gainDb * 0.85;
+        if (band.freqHz < 220) lowPeak += band.gainDb * 0.75;
+        else if (band.freqHz < 3500) midPeak += band.gainDb * 0.65;
+        else highPeak += band.gainDb * 0.75;
       }
     }
   }
 
   const worstBand = Math.max(lowPeak, midPeak, highPeak);
-  if (worstBand <= 0.4) return 0;
-  return Math.max(-16, -Math.round((worstBand + 0.5) * 10) / 10);
+  if (worstBand <= 1.0) return 0;
+  return Math.max(-7.5, -Math.round(((worstBand - 0.5) * 0.45) * 10) / 10);
 }
 
 export interface EffectiveDspChain {
@@ -581,7 +585,7 @@ export function resolveEffectiveDsp(
     rgDb = track.replayGainAlbumDb;
   }
 
-  const gainBoostFactor = dac.gainMode === 'high' ? 3.0 : 0;
+  const gainBoostFactor = dac.hasHardwareVolume || dac.usbExclusiveMode ? 0 : dac.gainMode === 'high' ? 2.0 : 0;
   const effectivePreamp = dsp.autoPreamp ? computeAutoPreampDb(dsp) : dsp.preampDb;
   const rawPitch = Number.isFinite(dsp.pitchSemitones) ? dsp.pitchSemitones : 0;
   const effectivePitchSemitones = Math.max(-12, Math.min(12, Math.round(rawPitch * 2) / 2));
@@ -600,7 +604,7 @@ export function resolveEffectiveDsp(
     effectiveReplayGainDb: rgDb + gainBoostFactor,
     effectivePreampDb: effectivePreamp,
     effectiveCrossfeedPct: Math.max(dsp.crossfeedPct, dsp.mseb.enabled ? dsp.mseb.soundstage : 0),
-    effectiveVirtualizerPct: dsp.virtualizerPct ?? 0,
+    effectiveVirtualizerPct: Math.max(dsp.virtualizerPct ?? 0, dsp.mseb.enabled ? Math.round((dsp.mseb.soundstage ?? 0) * 0.65) : 0),
     effectivePitchSemitones,
     effectiveReverbPreset: rawReverbPreset,
     effectiveReverbWetPct,
@@ -652,6 +656,7 @@ export interface NativeDspPayload {
   skipSilence?: boolean;
   repeatMode?: string;
   shuffle?: boolean;
+  ignoreAudioFocus?: boolean;
 }
 
 export function buildNativeDspPayload(params: {
@@ -663,8 +668,19 @@ export function buildNativeDspPayload(params: {
   skipSilence?: boolean;
   repeatMode?: string;
   shuffle?: boolean;
+  ignoreAudioFocus?: boolean;
 }): NativeDspPayload {
-  const { track, dsp, dac, useHardwareVolume, gaplessPlayback, skipSilence, repeatMode, shuffle } = params;
+  const {
+    track,
+    dsp,
+    dac,
+    useHardwareVolume,
+    gaplessPlayback,
+    skipSilence,
+    repeatMode,
+    shuffle,
+    ignoreAudioFocus,
+  } = params;
   const effective = resolveEffectiveDsp(track, dsp, dac);
   const digitalGainLinear = useHardwareVolume
     ? 1.0
@@ -709,6 +725,7 @@ export function buildNativeDspPayload(params: {
     ...(skipSilence !== undefined ? { skipSilence } : {}),
     ...(repeatMode ? { repeatMode } : {}),
     ...(shuffle !== undefined ? { shuffle } : {}),
+    ignoreAudioFocus: ignoreAudioFocus ?? true,
   };
 }
 
@@ -1315,7 +1332,8 @@ export function getOutputProfileKey(
 
 export function createOutputAudioProfile(
   dac: DacDeviceProfile,
-  dsp: DspSettings
+  dsp: DspSettings,
+  safeVolumeLimitStep?: number
 ): OutputAudioProfile {
   return {
     deviceKey: getOutputProfileKey(dac),
@@ -1328,6 +1346,41 @@ export function createOutputAudioProfile(
       mseb: { ...dsp.mseb },
     },
     volumeStep: clampVolumeStep(dac.volumeStep),
+    safeVolumeLimitStep:
+      typeof safeVolumeLimitStep === 'number'
+        ? Math.max(15, Math.min(100, Math.round(safeVolumeLimitStep)))
+        : undefined,
+    updatedAt: Date.now(),
+  };
+}
+
+export function clampProfileVolumeToSafeLimit(
+  volumeStep: number,
+  safeLimitStep?: number
+): number {
+  const clamped = clampVolumeStep(volumeStep);
+  if (typeof safeLimitStep !== 'number' || !Number.isFinite(safeLimitStep)) {
+    return clamped;
+  }
+  const limit = Math.max(15, Math.min(100, Math.round(safeLimitStep)));
+  return Math.min(clamped, limit);
+}
+
+export function createFolderAudioPreset(
+  folderPath: string,
+  dsp: DspSettings
+): FolderAudioPreset {
+  const parts = folderPath.split('/').filter(Boolean);
+  const folderName = parts[parts.length - 1] || folderPath;
+  return {
+    folderPath,
+    folderName,
+    dsp: {
+      ...dsp,
+      bandGains: [...dsp.bandGains],
+      parametricBands: dsp.parametricBands.map((b) => ({ ...b })),
+      mseb: { ...dsp.mseb },
+    },
     updatedAt: Date.now(),
   };
 }
@@ -1489,4 +1542,154 @@ export function buildSignalChainStages(params: {
       isBitPerfect: dac.bitPerfectEnabled && (bitPerfectMixerActive || effective.isBitPerfectPath),
     },
   ];
+}
+
+export const COVER_LYRICS_ELIGIBLE_LAYOUTS: PlayerLayout[] = [
+  'full-bleed-poster',
+  'immersive-blur',
+  'vinyl-turntable',
+  'compact-split',
+  'retro-cassette',
+];
+
+export function canTapCoverForLyrics(
+  layout: PlayerLayout | undefined | null,
+  tapCoverEnabled: boolean | undefined
+): boolean {
+  if (tapCoverEnabled === false) return false;
+  const resolved = layout ?? 'immersive-blur';
+  return COVER_LYRICS_ELIGIBLE_LAYOUTS.includes(resolved);
+}
+
+/**
+ * Generates automatic personal Smart Daily Mixes based on BPM, acoustic/chill genres,
+ * play counts, ratings, Hi-Res/DR quality, and listening recency.
+ */
+export function buildSmartDailyMixes(
+  tracks: Track[],
+  playHistoryEntries: PlayHistoryEntry[] = [],
+  nowMs = Date.now()
+): SmartDailyMix[] {
+  if (tracks.length === 0) return [];
+
+  const lastPlayedById = new Map<string, number>();
+  for (const t of tracks) {
+    if (typeof t.lastPlayedAt === 'number' && t.lastPlayedAt > 0) {
+      lastPlayedById.set(t.id, t.lastPlayedAt);
+    }
+  }
+  for (const h of playHistoryEntries) {
+    const prev = lastPlayedById.get(h.trackId) ?? 0;
+    if (h.playedAt > prev) {
+      lastPlayedById.set(h.trackId, h.playedAt);
+    }
+  }
+
+  const chillRegex = /ambient|acoustic|chill|jazz|classical|lofi|lo-fi|folk|soul|ballad|sleep|piano/i;
+  const energyRegex = /rock|metal|electronic|edm|dance|hip-hop|hip hop|rap|pop|punk|funk|house|techno|drum/i;
+
+  const chillTracks = [...tracks]
+    .filter((t) => {
+      const bpm = t.bpm ?? t.synthProfile?.tempoBpm;
+      const matchesMood = chillRegex.test(`${t.genre} ${t.mood ?? ''} ${t.album} ${t.title}`);
+      return matchesMood || (typeof bpm === 'number' && bpm > 0 && bpm <= 98);
+    })
+    .sort((a, b) => (a.bpm ?? 95) - (b.bpm ?? 95))
+    .slice(0, 20);
+
+  const energyTracks = [...tracks]
+    .filter((t) => {
+      const bpm = t.bpm ?? t.synthProfile?.tempoBpm;
+      const matchesMood = energyRegex.test(`${t.genre} ${t.mood ?? ''} ${t.album} ${t.title}`);
+      return matchesMood || (typeof bpm === 'number' && bpm >= 115);
+    })
+    .sort((a, b) => (b.bpm ?? 110) - (a.bpm ?? 110))
+    .slice(0, 20);
+
+  // Forgotten Favorites: high playCount or rating >= 4, but not played within last 7 days (or stale relative to latest history)
+  const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
+  const forgottenStrict = [...tracks]
+    .filter((t) => {
+      const affinity = t.playCount >= 2 || (t.rating ?? 0) >= 4;
+      const last = lastPlayedById.get(t.id) ?? 0;
+      const stale = last === 0 || nowMs - last >= sevenDaysMs;
+      return affinity && stale;
+    })
+    .sort((a, b) => (b.playCount + (b.rating ?? 0) * 3) - (a.playCount + (a.rating ?? 0) * 3))
+    .slice(0, 20);
+
+  const forgottenFallback =
+    forgottenStrict.length > 0
+      ? forgottenStrict
+      : [...tracks]
+          .filter((t) => t.playCount === 0 || (nowMs - (lastPlayedById.get(t.id) ?? t.addedAt) > 24 * 3600 * 1000))
+          .slice(0, 15);
+
+  const hiresFocusTracks = [...tracks]
+    .filter((t) => t.bitDepth >= 24 || t.sampleRateHz >= 88200 || t.codec === 'FLAC' || t.codec === 'DSD' || (t.drScore ?? 0) >= 11)
+    .sort((a, b) => {
+      const scoreA = a.sampleRateHz + (a.drScore ?? 8) * 10000 + a.bitDepth * 5000;
+      const scoreB = b.sampleRateHz + (b.drScore ?? 8) * 10000 + b.bitDepth * 5000;
+      return scoreB - scoreA;
+    })
+    .slice(0, 20);
+
+  const mixes: SmartDailyMix[] = [];
+  if (chillTracks.length > 0) {
+    mixes.push({
+      id: 'late-night-chill',
+      title: 'Late Night Chill',
+      subtitle: `${chillTracks.length} mellow & low-BPM tracks`,
+      tracks: chillTracks,
+      accentTint: '#6366f1',
+    });
+  }
+  if (energyTracks.length > 0) {
+    mixes.push({
+      id: 'high-energy',
+      title: 'High Energy',
+      subtitle: `${energyTracks.length} upbeat & driving tracks`,
+      tracks: energyTracks,
+      accentTint: '#f59e0b',
+    });
+  }
+  if (forgottenFallback.length > 0) {
+    mixes.push({
+      id: 'forgotten-favorites',
+      title: 'Forgotten Favorites',
+      subtitle: `${forgottenFallback.length} beloved tracks waiting to return`,
+      tracks: forgottenFallback,
+      accentTint: '#ec4899',
+    });
+  }
+  if (hiresFocusTracks.length > 0) {
+    mixes.push({
+      id: 'hires-focus',
+      title: 'Hi-Res Audiophile Focus',
+      subtitle: `${hiresFocusTracks.length} lossless studio & high-DR masters`,
+      tracks: hiresFocusTracks,
+      accentTint: '#10b981',
+    });
+  }
+
+  return mixes;
+}
+
+/**
+ * Exact one-tailed binomial p-value for ABX test: P(K >= correct | p = 0.5, n = trials).
+ * Lower p-value (< 0.05) indicates statistically significant lossless vs lossy discrimination.
+ */
+export function computeAbxBinomialPValue(correct: number, trials: number): number {
+  if (trials <= 0 || correct <= 0) return 1;
+  if (correct > trials) return 0;
+
+  let probSum = 0;
+  for (let k = correct; k <= trials; k++) {
+    let coeff = 1;
+    for (let i = 1; i <= k; i++) {
+      coeff = (coeff * (trials - (k - i))) / i;
+    }
+    probSum += coeff * Math.pow(0.5, trials);
+  }
+  return Math.min(1, Math.max(0, Math.round(probSum * 10000) / 10000));
 }

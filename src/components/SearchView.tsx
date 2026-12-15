@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { ListPlus, Search } from 'lucide-react';
 import { formatDuration, formatTrackSpec, searchTracks } from '../core/libraryEngine';
 import type { CodecFilter, Track } from '../core/types';
@@ -14,7 +14,7 @@ interface SearchViewProps {
 
 const QUICK_QUERIES = ['FLAC', '192', 'Nadia Rahman', 'DSD', 'Obsidian'] as const;
 
-export function SearchView({
+export const SearchView = memo(function SearchView({
   tracks,
   activeTrackId,
   accentColor,
@@ -167,4 +167,4 @@ export function SearchView({
       </div>
     </section>
   );
-}
+});

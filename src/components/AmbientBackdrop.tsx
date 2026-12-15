@@ -26,33 +26,51 @@ export function AmbientBackdrop({
 }: AmbientBackdropProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
 
-  // Music-reactive CSS custom property driver (~28fps throttled, zero React re-renders)
+  // Music-reactive CSS custom property driver (~30fps throttled, zero React re-renders)
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
 
     if (backgroundStyle !== 'mesh-wave' || !isPlaying) {
-      el.style.setProperty('--vesper-mesh-energy', isPlaying ? '0.32' : '0');
-      el.style.setProperty('--vesper-mesh-beat-scale', isPlaying ? '1.03' : '1');
+      el.style.setProperty('--vesper-mesh-energy', '0');
+      el.style.setProperty('--vesper-mesh-beat-scale', '1');
+      el.style.setProperty('--vesper-mesh-kick-x', '0px');
+      el.style.setProperty('--vesper-mesh-kick-y', '0px');
+      el.style.setProperty('--vesper-mesh-pulse', isPlaying ? '0.88' : '0.72');
       return;
     }
 
     let rafId = 0;
     let lastUpdate = 0;
     let smoothed = 0.25;
+    let slowAvg = 0.2;
 
     const tick = (now: number) => {
-      if (now - lastUpdate >= 36) {
+      if (now - lastUpdate >= 32) {
         lastUpdate = now;
         const { left, right } = vesperAudio.getStereoLevels();
-        const rms = Math.min(1, Math.max(left, right) * 1.15);
-        // Subtle organic cadence fallback if PCM RMS is momentarily silent or WebAudio isn't active
-        const organic = 0.24 + 0.14 * Math.sin(now * 0.0024) + 0.08 * Math.cos(now * 0.0041);
-        const target = Math.min(1, Math.max(organic, rms));
-        smoothed = smoothed * 0.72 + target * 0.28;
+        const peak = Math.max(left, right);
+        const rms = Math.min(1, peak * 1.35);
+        // Gentle harmonic carrier guarantees smooth motion even during quiet bridges
+        const harmonic = 0.22 + 0.14 * Math.sin(now * 0.0028) + 0.09 * Math.cos(now * 0.0046);
+        const target = Math.min(1, Math.max(harmonic, rms));
 
-        el.style.setProperty('--vesper-mesh-energy', smoothed.toFixed(3));
-        el.style.setProperty('--vesper-mesh-beat-scale', (1 + smoothed * 0.28).toFixed(3));
+        smoothed = smoothed * 0.62 + target * 0.38;
+        slowAvg = slowAvg * 0.9 + smoothed * 0.1;
+        const kick = Math.max(0, smoothed - slowAvg);
+        const beatEnergy = Math.min(1, smoothed * 0.8 + kick * 1.4);
+
+        const stereoBalance = Math.max(-1, Math.min(1, (right - left) * 2.4));
+        const kickX = Math.round((stereoBalance * 24 + Math.sin(now * 0.0032) * (10 + beatEnergy * 18)) * 10) / 10;
+        const kickY = Math.round((Math.cos(now * 0.0026) * (10 + beatEnergy * 20) - kick * 24) * 10) / 10;
+        const beatScale = 1 + beatEnergy * 0.44;
+        const pulseOpacity = Math.min(1, 0.72 + beatEnergy * 0.28);
+
+        el.style.setProperty('--vesper-mesh-energy', beatEnergy.toFixed(3));
+        el.style.setProperty('--vesper-mesh-beat-scale', beatScale.toFixed(3));
+        el.style.setProperty('--vesper-mesh-kick-x', `${kickX}px`);
+        el.style.setProperty('--vesper-mesh-kick-y', `${kickY}px`);
+        el.style.setProperty('--vesper-mesh-pulse', pulseOpacity.toFixed(3));
       }
       rafId = window.requestAnimationFrame(tick);
     };
@@ -103,19 +121,19 @@ export function AmbientBackdrop({
     const speedMult = 100 / Math.max(50, animationSpeedPct || 100);
     const orbOpacity = isLight
       ? isPlaying
-        ? 0.72
-        : 0.50
+        ? 0.82
+        : 0.56
       : isAmoled
       ? isPlaying
-        ? 0.56
-        : 0.34
+        ? 0.68
+        : 0.38
       : isPlaying
-      ? 0.74
-      : 0.46;
+      ? 0.84
+      : 0.50;
 
-    const stopCore = isLight ? '92' : 'cc';
-    const stopMid = isLight ? '54' : '64';
-    const stopEdge = isLight ? '1e' : '1a';
+    const stopCore = isLight ? 'b8' : 'e6';
+    const stopMid = isLight ? '68' : '82';
+    const stopEdge = isLight ? '24' : '22';
 
     return (
       <div
@@ -125,49 +143,51 @@ export function AmbientBackdrop({
         className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
         style={{
           opacity: orbOpacity,
-          filter: isLight ? 'saturate(1.22)' : 'saturate(1.12)',
+          filter: isLight ? 'saturate(1.28)' : 'saturate(1.2)',
           background: isLight
-            ? `linear-gradient(135deg, ${c1}1e 0%, #f5f7fc 48%, ${c2}1c 100%)`
+            ? `linear-gradient(135deg, ${c1}24 0%, #f5f7fc 48%, ${c2}22 100%)`
             : undefined,
-          transition: 'opacity 600ms ease',
+          transition: 'opacity 500ms ease',
         }}
       >
-        {/* Orb 1: Primary album color sweeping top-left -> center */}
+        {/* Orb 1: Primary album color sweeping diagonally across canvas */}
         <div
           className="vesper-mesh-orb vesper-mesh-orb-a"
           style={{
-            background: `radial-gradient(circle, ${c1}${stopCore} 0%, ${c1}${stopMid} 40%, ${c1}${stopEdge} 62%, transparent 78%)`,
-            animationDuration: `${(11 * speedMult).toFixed(1)}s`,
+            background: `radial-gradient(circle, ${c1}${stopCore} 0%, ${c1}${stopMid} 38%, ${c1}${stopEdge} 62%, transparent 78%)`,
+            animationDuration: `${(6.8 * speedMult).toFixed(1)}s`,
             animationPlayState: isPlaying ? 'running' : 'paused',
           }}
         />
-        {/* Orb 2: Secondary album tone sweeping bottom-right -> mid */}
+        {/* Orb 2: Secondary album tone sweeping in counter-orbit */}
         <div
           className="vesper-mesh-orb vesper-mesh-orb-b"
           style={{
-            background: `radial-gradient(circle, ${c2}${stopCore} 0%, ${c2}${stopMid} 42%, ${c2}${stopEdge} 64%, transparent 78%)`,
+            background: `radial-gradient(circle, ${c2}${stopCore} 0%, ${c2}${stopMid} 40%, ${c2}${stopEdge} 64%, transparent 78%)`,
             mixBlendMode: isLight ? 'normal' : 'screen',
-            animationDuration: `${(14 * speedMult).toFixed(1)}s`,
+            animationDuration: `${(8.4 * speedMult).toFixed(1)}s`,
             animationPlayState: isPlaying ? 'running' : 'paused',
           }}
         />
-        {/* Orb 3: Tertiary/Accent energy orb reactive to audio RMS */}
+        {/* Orb 3: Tertiary/Accent beat-reactive wave core */}
         <div
           className="vesper-mesh-orb vesper-mesh-orb-c"
           style={{
-            background: `radial-gradient(circle, ${c3}${stopCore} 0%, ${cAccent}${stopMid} 44%, ${c3}${stopEdge} 66%, transparent 80%)`,
+            background: `radial-gradient(circle, ${c3}${stopCore} 0%, ${cAccent}${stopMid} 42%, ${c3}${stopEdge} 66%, transparent 80%)`,
             mixBlendMode: isLight ? 'normal' : 'screen',
-            animationDuration: `${(9.5 * speedMult).toFixed(1)}s`,
+            opacity: 'var(--vesper-mesh-pulse, 1)',
+            animationDuration: `${(5.6 * speedMult).toFixed(1)}s`,
             animationPlayState: isPlaying ? 'running' : 'paused',
           }}
         />
-        {/* Orb 4: Soft highlight aurora rim */}
+        {/* Orb 4: Soft highlight aurora ribbon */}
         <div
           className="vesper-mesh-orb vesper-mesh-orb-d"
           style={{
-            background: `radial-gradient(circle, ${cAccent}${stopCore} 0%, ${c1}${stopMid} 46%, transparent 78%)`,
+            background: `radial-gradient(circle, ${cAccent}${stopCore} 0%, ${c1}${stopMid} 44%, transparent 78%)`,
             mixBlendMode: isLight ? 'normal' : 'screen',
-            animationDuration: `${(16 * speedMult).toFixed(1)}s`,
+            opacity: 'var(--vesper-mesh-pulse, 0.9)',
+            animationDuration: `${(9.6 * speedMult).toFixed(1)}s`,
             animationPlayState: isPlaying ? 'running' : 'paused',
           }}
         />

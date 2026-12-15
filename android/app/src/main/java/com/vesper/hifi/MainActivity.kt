@@ -4,8 +4,10 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
+import android.content.ClipData
 import android.content.ComponentName
 import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -16,14 +18,20 @@ import android.hardware.usb.UsbManager
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.media.MediaScannerConnection
 import android.media.audiofx.AudioEffect
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.provider.MediaStore
 import android.provider.Settings
+import android.util.Base64
 import android.util.Size
+import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -62,6 +70,24 @@ class MainActivity : AppCompatActivity() {
   private var filePathCallback: ValueCallback<Array<Uri>>? = null
   private var pendingInstallApkFile: File? = null
   private var pendingOpenPlayerFromWidget = false
+  private val volumeKeyHandler = Handler(Looper.getMainLooper())
+  private var pendingVolumeLongPressKeyCode: Int = 0
+  private var volumeLongPressTriggered: Boolean = false
+  private val volumeLongPressRunnable = Runnable {
+    val svc = mediaService ?: return@Runnable
+    val key = pendingVolumeLongPressKeyCode
+    if (key == KeyEvent.KEYCODE_VOLUME_UP || key == KeyEvent.KEYCODE_VOLUME_DOWN) {
+      volumeLongPressTriggered = true
+      if (::webView.isInitialized) {
+        webView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+      }
+      if (key == KeyEvent.KEYCODE_VOLUME_UP) {
+        svc.triggerSkipNextFromHardware()
+      } else {
+        svc.triggerSkipPrevFromHardware()
+      }
+    }
+  }
 
   private val permissionLauncher =
     registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
@@ -303,6 +329,26 @@ class MainActivity : AppCompatActivity() {
       },
       onGetSystemAudioEffectsInfo = {
         getSystemAudioEffectsInfoJson()
+      },
+      onSavePosterImage = { base64Png, fileName ->
+        savePosterImageToGallery(base64Png, fileName)
+      },
+      onSharePosterImage = { base64Png, fileName, title, text ->
+        sharePosterImageSheet(base64Png, fileName, title, text)
+      },
+      onSetVolumeLongPressSkipEnabled = { enabled ->
+        runOnUiThread {
+          mediaService?.setVolumeLongPressSkipEnabled(enabled)
+        }
+      },
+      onSaveLocalBackupFile = { jsonContent, fileName ->
+        saveLocalBackupFileToPhone(jsonContent, fileName)
+      },
+      onSaveAudioClipFile = { base64Wav, fileName, asRingtone ->
+        saveAudioClipFileToPhone(base64Wav, fileName, asRingtone)
+      },
+      onOpenSoundSettings = {
+        openSystemSoundSettings()
       }
     )
     webView.addJavascriptInterface(bridge, "VesperAndroidBridge")
@@ -427,6 +473,40 @@ class MainActivity : AppCompatActivity() {
   override fun dispatchKeyEvent(event: KeyEvent): Boolean {
     if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
       val svc = mediaService
+      if (svc != null && svc.isVolumeLongPressSkipEnabled() && svc.isPlaybackActiveOrLoaded()) {
+        if (event.action == KeyEvent.ACTION_DOWN) {
+          if (event.repeatCount == 0) {
+            pendingVolumeLongPressKeyCode = event.keyCode
+            volumeLongPressTriggered = false
+            volumeKeyHandler.removeCallbacks(volumeLongPressRunnable)
+            volumeKeyHandler.postDelayed(volumeLongPressRunnable, 480L)
+          }
+          return true
+        }
+        if (event.action == KeyEvent.ACTION_UP) {
+          volumeKeyHandler.removeCallbacks(volumeLongPressRunnable)
+          if (volumeLongPressTriggered) {
+            volumeLongPressTriggered = false
+            pendingVolumeLongPressKeyCode = 0
+            return true
+          }
+          pendingVolumeLongPressKeyCode = 0
+          if (svc.shouldInterceptHardwareVolumeKeys()) {
+            val delta = if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP) 2 else -2
+            svc.stepHardwareVolume(delta, showHud = true)
+          } else {
+            val audioMgr = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val dir = if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+              AudioManager.ADJUST_RAISE
+            } else {
+              AudioManager.ADJUST_LOWER
+            }
+            audioMgr.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, AudioManager.FLAG_SHOW_UI)
+            webView.postDelayed({ notifyHardwareVolumeChanged() }, 60L)
+          }
+          return true
+        }
+      }
       if (svc != null && svc.shouldInterceptHardwareVolumeKeys()) {
         if (event.action == KeyEvent.ACTION_DOWN) {
           val delta = if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP) 2 else -2
@@ -590,16 +670,17 @@ class MainActivity : AppCompatActivity() {
 
   private fun serveAlbumArt(albumId: Long): WebResourceResponse? {
     return try {
+      val headers = mapOf("Access-Control-Allow-Origin" to "*")
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         val albumUri = ContentUris.withAppendedId(MediaStore.Audio.Albums.EXTERNAL_CONTENT_URI, albumId)
         val bmp = contentResolver.loadThumbnail(albumUri, Size(512, 512), null)
         val baos = ByteArrayOutputStream()
         bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, baos)
-        WebResourceResponse("image/jpeg", null, ByteArrayInputStream(baos.toByteArray()))
+        WebResourceResponse("image/jpeg", null, 200, "OK", headers, ByteArrayInputStream(baos.toByteArray()))
       } else {
         val legacyUri = Uri.parse("content://media/external/audio/albumart/$albumId")
         val stream = contentResolver.openInputStream(legacyUri) ?: return null
-        WebResourceResponse("image/jpeg", null, stream)
+        WebResourceResponse("image/jpeg", null, 200, "OK", headers, stream)
       }
     } catch (_: Exception) {
       null
@@ -889,6 +970,250 @@ class MainActivity : AppCompatActivity() {
           false
         }
       }
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  private fun decodeBase64Png(rawBase64: String): ByteArray {
+    val clean = rawBase64.substringAfter("base64,", rawBase64).trim()
+    return Base64.decode(clean, Base64.DEFAULT)
+  }
+
+  private fun sanitizePosterFilename(raw: String): String {
+    val base = raw.replace(Regex("[^A-Za-z0-9._-]+"), "_").trim('_')
+    val withPrefix = if (base.isNotBlank()) base else "verspor_lyric_card"
+    return if (withPrefix.endsWith(".png", ignoreCase = true)) withPrefix else "$withPrefix.png"
+  }
+
+  private fun savePosterImageToGallery(base64Png: String, fileName: String): String {
+    return try {
+      val bytes = decodeBase64Png(base64Png)
+      if (bytes.isEmpty()) {
+        return JSONObject().put("ok", false).put("error", "Empty image payload").toString()
+      }
+      val safeName = sanitizePosterFilename(fileName)
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val values = ContentValues().apply {
+          put(MediaStore.Images.Media.DISPLAY_NAME, safeName)
+          put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+          put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Verspor")
+          put(MediaStore.Images.Media.IS_PENDING, 1)
+        }
+        val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+          ?: throw IllegalStateException("Could not create MediaStore gallery entry")
+        try {
+          contentResolver.openOutputStream(uri)?.use { out ->
+            out.write(bytes)
+            out.flush()
+          } ?: throw IllegalStateException("Could not open gallery output stream")
+          values.clear()
+          values.put(MediaStore.Images.Media.IS_PENDING, 0)
+          contentResolver.update(uri, values, null, null)
+          JSONObject().put("ok", true).put("location", "Pictures/Verspor/$safeName").toString()
+        } catch (inner: Exception) {
+          try {
+            contentResolver.delete(uri, null, null)
+          } catch (_: Exception) {
+          }
+          throw inner
+        }
+      } else {
+        @Suppress("DEPRECATION")
+        val publicPictures = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "Verspor")
+        val targetDir = try {
+          if (!publicPictures.exists()) publicPictures.mkdirs()
+          if (publicPictures.exists() && publicPictures.canWrite()) publicPictures
+          else File(getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: filesDir, "Verspor").apply { mkdirs() }
+        } catch (_: Exception) {
+          File(getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: filesDir, "Verspor").apply { mkdirs() }
+        }
+        val outFile = File(targetDir, safeName)
+        FileOutputStream(outFile).use { out ->
+          out.write(bytes)
+          out.flush()
+        }
+        MediaScannerConnection.scanFile(this, arrayOf(outFile.absolutePath), arrayOf("image/png"), null)
+        JSONObject().put("ok", true).put("location", outFile.absolutePath).toString()
+      }
+    } catch (e: Exception) {
+      JSONObject().put("ok", false).put("error", e.message ?: "Failed to save image").toString()
+    }
+  }
+
+  private fun sharePosterImageSheet(base64Png: String, fileName: String, title: String, text: String): Boolean {
+    return try {
+      val bytes = decodeBase64Png(base64Png)
+      if (bytes.isEmpty()) return false
+      val safeName = sanitizePosterFilename(fileName)
+      val shareDir = File(cacheDir, "shared_cards").apply { mkdirs() }
+      // Prune older temporary poster files so cache stays lightweight
+      shareDir.listFiles()?.forEach { old ->
+        if (System.currentTimeMillis() - old.lastModified() > 24L * 60L * 60L * 1000L) {
+          old.delete()
+        }
+      }
+      val outFile = File(shareDir, safeName)
+      FileOutputStream(outFile).use { out ->
+        out.write(bytes)
+        out.flush()
+      }
+      val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", outFile)
+      val shareTitle = title.ifBlank { "Verspor Hi-Fi Lyric Card" }
+      val sendIntent = Intent(Intent.ACTION_SEND).apply {
+        type = "image/png"
+        putExtra(Intent.EXTRA_STREAM, uri)
+        putExtra(Intent.EXTRA_SUBJECT, shareTitle)
+        if (text.isNotBlank()) {
+          putExtra(Intent.EXTRA_TEXT, text)
+        }
+        clipData = ClipData.newRawUri(shareTitle, uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      }
+      val chooser = Intent.createChooser(sendIntent, shareTitle).apply {
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      }
+      runOnUiThread {
+        startActivity(chooser)
+      }
+      true
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  private fun sanitizeGenericFilename(raw: String, fallbackName: String, ext: String): String {
+    val base = raw.replace(Regex("[^A-Za-z0-9._-]+"), "_").trim('_')
+    val withPrefix = if (base.isNotBlank()) base else fallbackName
+    return if (withPrefix.endsWith(".$ext", ignoreCase = true)) withPrefix else "$withPrefix.$ext"
+  }
+
+  private fun saveLocalBackupFileToPhone(jsonContent: String, fileName: String): String {
+    return try {
+      val bytes = jsonContent.toByteArray(Charsets.UTF_8)
+      if (bytes.isEmpty()) {
+        return JSONObject().put("ok", false).put("error", "Empty backup data").toString()
+      }
+      val safeName = sanitizeGenericFilename(fileName, "verspor_backup", "json")
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val values = ContentValues().apply {
+          put(MediaStore.Downloads.DISPLAY_NAME, safeName)
+          put(MediaStore.Downloads.MIME_TYPE, "application/json")
+          put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Verspor")
+          put(MediaStore.Downloads.IS_PENDING, 1)
+        }
+        val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+          ?: throw IllegalStateException("Could not create Downloads entry")
+        try {
+          contentResolver.openOutputStream(uri)?.use { out ->
+            out.write(bytes)
+            out.flush()
+          } ?: throw IllegalStateException("Could not write backup stream")
+          values.clear()
+          values.put(MediaStore.Downloads.IS_PENDING, 0)
+          contentResolver.update(uri, values, null, null)
+          JSONObject().put("ok", true).put("location", "Downloads/Verspor/$safeName").toString()
+        } catch (inner: Exception) {
+          try {
+            contentResolver.delete(uri, null, null)
+          } catch (_: Exception) {
+          }
+          throw inner
+        }
+      } else {
+        @Suppress("DEPRECATION")
+        val publicDownloads = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Verspor")
+        val targetDir = try {
+          if (!publicDownloads.exists()) publicDownloads.mkdirs()
+          if (publicDownloads.exists() && publicDownloads.canWrite()) publicDownloads
+          else File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir, "Verspor").apply { mkdirs() }
+        } catch (_: Exception) {
+          File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir, "Verspor").apply { mkdirs() }
+        }
+        val outFile = File(targetDir, safeName)
+        FileOutputStream(outFile).use { out ->
+          out.write(bytes)
+          out.flush()
+        }
+        JSONObject().put("ok", true).put("location", outFile.absolutePath).toString()
+      }
+    } catch (e: Exception) {
+      JSONObject().put("ok", false).put("error", e.message ?: "Failed to save local backup").toString()
+    }
+  }
+
+  private fun saveAudioClipFileToPhone(base64Wav: String, fileName: String, asRingtone: Boolean): String {
+    return try {
+      val clean = base64Wav.substringAfter("base64,", base64Wav).trim()
+      val bytes = Base64.decode(clean, Base64.DEFAULT)
+      if (bytes.isEmpty()) {
+        return JSONObject().put("ok", false).put("error", "Empty audio payload").toString()
+      }
+      val safeName = sanitizeGenericFilename(fileName, "verspor_clip", "wav")
+      val subDir = if (asRingtone) Environment.DIRECTORY_RINGTONES else Environment.DIRECTORY_MUSIC
+      val displayFolder = if (asRingtone) "Ringtones/Verspor" else "Music/Verspor"
+
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val values = ContentValues().apply {
+          put(MediaStore.Audio.Media.DISPLAY_NAME, safeName)
+          put(MediaStore.Audio.Media.TITLE, safeName.removeSuffix(".wav"))
+          put(MediaStore.Audio.Media.MIME_TYPE, "audio/wav")
+          put(MediaStore.Audio.Media.RELATIVE_PATH, "$subDir/Verspor")
+          put(MediaStore.Audio.Media.IS_RINGTONE, if (asRingtone) 1 else 0)
+          put(MediaStore.Audio.Media.IS_MUSIC, if (asRingtone) 0 else 1)
+          put(MediaStore.Audio.Media.IS_PENDING, 1)
+        }
+        val uri = contentResolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
+          ?: throw IllegalStateException("Could not create MediaStore audio entry")
+        try {
+          contentResolver.openOutputStream(uri)?.use { out ->
+            out.write(bytes)
+            out.flush()
+          } ?: throw IllegalStateException("Could not write audio clip stream")
+          values.clear()
+          values.put(MediaStore.Audio.Media.IS_PENDING, 0)
+          contentResolver.update(uri, values, null, null)
+          JSONObject().put("ok", true).put("location", "$displayFolder/$safeName").toString()
+        } catch (inner: Exception) {
+          try {
+            contentResolver.delete(uri, null, null)
+          } catch (_: Exception) {
+          }
+          throw inner
+        }
+      } else {
+        @Suppress("DEPRECATION")
+        val publicDir = File(Environment.getExternalStoragePublicDirectory(subDir), "Verspor")
+        val targetDir = try {
+          if (!publicDir.exists()) publicDir.mkdirs()
+          if (publicDir.exists() && publicDir.canWrite()) publicDir
+          else File(getExternalFilesDir(subDir) ?: filesDir, "Verspor").apply { mkdirs() }
+        } catch (_: Exception) {
+          File(getExternalFilesDir(subDir) ?: filesDir, "Verspor").apply { mkdirs() }
+        }
+        val outFile = File(targetDir, safeName)
+        FileOutputStream(outFile).use { out ->
+          out.write(bytes)
+          out.flush()
+        }
+        MediaScannerConnection.scanFile(this, arrayOf(outFile.absolutePath), arrayOf("audio/wav"), null)
+        JSONObject().put("ok", true).put("location", outFile.absolutePath).toString()
+      }
+    } catch (e: Exception) {
+      JSONObject().put("ok", false).put("error", e.message ?: "Failed to save audio clip").toString()
+    }
+  }
+
+  private fun openSystemSoundSettings(): Boolean {
+    return try {
+      val intent = Intent(Settings.ACTION_SOUND_SETTINGS)
+      runOnUiThread {
+        try {
+          startActivity(intent)
+        } catch (_: Exception) {
+        }
+      }
+      true
     } catch (_: Exception) {
       false
     }

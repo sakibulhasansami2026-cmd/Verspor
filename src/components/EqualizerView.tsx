@@ -1,10 +1,11 @@
-import { useMemo, useState } from 'react';
-import { ArrowLeft, Check, Headphones, Music2, Plus, RotateCcw, Save, Search, ShieldCheck, Sliders, Sparkles, Trash2, Upload, Volume2 } from 'lucide-react';
+import { memo, useMemo, useState } from 'react';
+import { ArrowLeft, BookmarkPlus, Check, FlaskConical, Headphones, Music2, Plus, RotateCcw, Save, Search, ShieldCheck, Sliders, Sparkles, Trash2, Upload, Volume2 } from 'lucide-react';
 import { getSystemAudioEffectsInfo, openSystemAudioEffectsPanel } from '../core/androidBridge';
 import {
   AUTO_EQ_PROFILES,
   buildAutoEqParametricBands,
   filterAutoEqProfiles,
+  parseAutoEqParametricTxt,
   type AutoEqCategory,
   type AutoEqProfile,
 } from '../core/autoEqProfiles';
@@ -26,6 +27,11 @@ interface EqualizerViewProps {
   presets: EqPreset[];
   isDacBitPerfect: boolean;
   savedProfileDeviceName?: string | null;
+  currentFolderPath?: string | null;
+  hasSavedFolderPreset?: boolean;
+  onSaveFolderPreset?: (folderPath: string) => void;
+  onClearFolderPreset?: (folderPath: string) => void;
+  onOpenAbxTest?: () => void;
   accentColor: string;
   accentInkColor: string;
   onChangeDsp: (patch: Partial<DspSettings>) => void;
@@ -40,11 +46,16 @@ function formatFreqLabel(hz: number): string {
   return hz >= 1000 ? `${hz / 1000}k` : `${hz}`;
 }
 
-export function EqualizerView({
+export const EqualizerView = memo(function EqualizerView({
   dsp,
   presets,
   isDacBitPerfect,
   savedProfileDeviceName = null,
+  currentFolderPath = null,
+  hasSavedFolderPreset = false,
+  onSaveFolderPreset,
+  onClearFolderPreset,
+  onOpenAbxTest,
   accentColor,
   accentInkColor,
   onChangeDsp,
@@ -161,6 +172,23 @@ export function EqualizerView({
     if (!file) return;
     try {
       const text = await file.text();
+      const label = file.name.replace(/\.[^.]+$/, '');
+      const peq = parseAutoEqParametricTxt(text);
+      if (peq && peq.bands.length > 0) {
+        setSubTab('parametric');
+        onChangeDsp({
+          pureMode: false,
+          eqEnabled: true,
+          eqMode: 'parametric',
+          equalizerEngine: 'studio',
+          activeAutoEqProfileId: null,
+          preampDb: peq.preampDb,
+          parametricBands: peq.bands,
+        });
+        setImportFeedback(`Imported AutoEQ Parametric EQ (${peq.bands.length} bands) for "${label}".`);
+        return;
+      }
+
       const matches = Array.from(text.matchAll(/(\d+)\s+([-+]?\d+(?:\.\d+)?)/g));
       if (matches.length >= 5) {
         const parsed = EQ_FREQUENCIES.map((freq) => {
@@ -176,11 +204,10 @@ export function EqualizerView({
           }
           return Number(bestVal.toFixed(1));
         });
-        const label = file.name.replace(/\.[^.]+$/, '');
         onSaveCustomPreset(`AutoEQ: ${label}`, parsed);
-        setImportFeedback(`Imported AutoEQ profile "${label}".`);
+        setImportFeedback(`Imported AutoEQ Graphic EQ profile "${label}".`);
       } else {
-        setImportFeedback('Could not recognize GraphicEQ bands in that file.');
+        setImportFeedback('Could not recognize ParametricEQ or GraphicEQ bands in that file.');
       }
     } catch {
       setImportFeedback('Failed to read AutoEQ file.');
@@ -217,33 +244,70 @@ export function EqualizerView({
           </div>
         </div>
 
-        {/* Pure Mode vs DSP Mode Toggle */}
-        <div
-          role="group"
-          aria-label="Signal processing mode"
-          className="grid grid-cols-2 sm:inline-flex items-center rounded-xl border border-slate-200 dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.04] p-1 backdrop-blur-md w-full sm:w-auto"
-        >
-          <button
-            type="button"
-            onClick={() => onChangeDsp({ pureMode: true })}
-            style={dsp.pureMode ? { backgroundColor: accentColor, color: accentInkColor } : undefined}
-            className={`min-h-[36px] rounded-lg px-2.5 sm:px-4 py-1 text-[11px] sm:text-xs font-semibold text-center whitespace-nowrap transition-colors ${
-              dsp.pureMode ? '' : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100'
-            }`}
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Folder Auto-Preset & ABX Test Quick Actions */}
+          {currentFolderPath && onSaveFolderPreset && (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => onSaveFolderPreset(currentFolderPath)}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-slate-200 dark:border-white/[0.1] bg-white/80 dark:bg-white/[0.06] px-3 text-[11px] font-semibold text-slate-800 dark:text-zinc-100 hover:opacity-90"
+              >
+                <BookmarkPlus className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
+                <span>{hasSavedFolderPreset ? 'Update Folder EQ' : 'Save for Folder'}</span>
+              </button>
+              {hasSavedFolderPreset && onClearFolderPreset && (
+                <button
+                  type="button"
+                  onClick={() => onClearFolderPreset(currentFolderPath)}
+                  title="Remove saved folder auto-preset"
+                  className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-rose-500/30 bg-rose-500/10 px-2.5 text-[11px] font-semibold text-rose-500"
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          )}
+
+          {onOpenAbxTest && (
+            <button
+              type="button"
+              onClick={onOpenAbxTest}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-slate-200 dark:border-white/[0.1] bg-white/80 dark:bg-white/[0.06] px-3 text-[11px] font-semibold text-slate-800 dark:text-zinc-100 hover:opacity-90"
+            >
+              <FlaskConical className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
+              <span>ABX Test</span>
+            </button>
+          )}
+
+          {/* Pure Mode vs DSP Mode Toggle */}
+          <div
+            role="group"
+            aria-label="Signal processing mode"
+            className="grid grid-cols-2 sm:inline-flex items-center rounded-xl border border-slate-200 dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.04] p-1 backdrop-blur-md w-full sm:w-auto"
           >
-            Pure Bit-Perfect
-          </button>
-          <button
-            type="button"
-            onClick={() => onChangeDsp({ pureMode: false, eqEnabled: true })}
-            className={`min-h-[36px] rounded-lg px-2.5 sm:px-4 py-1 text-[11px] sm:text-xs font-semibold text-center whitespace-nowrap transition-colors ${
-              !dsp.pureMode
-                ? 'bg-slate-900 text-white dark:bg-zinc-100 dark:text-zinc-950'
-                : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100'
-            }`}
-          >
-            DSP Active (EQ)
-          </button>
+            <button
+              type="button"
+              onClick={() => onChangeDsp({ pureMode: true })}
+              style={dsp.pureMode ? { backgroundColor: accentColor, color: accentInkColor } : undefined}
+              className={`min-h-[36px] rounded-lg px-2.5 sm:px-4 py-1 text-[11px] sm:text-xs font-semibold text-center whitespace-nowrap transition-colors ${
+                dsp.pureMode ? '' : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100'
+              }`}
+            >
+              Pure Bit-Perfect
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeDsp({ pureMode: false, eqEnabled: true })}
+              className={`min-h-[36px] rounded-lg px-2.5 sm:px-4 py-1 text-[11px] sm:text-xs font-semibold text-center whitespace-nowrap transition-colors ${
+                !dsp.pureMode
+                  ? 'bg-slate-900 text-white dark:bg-zinc-100 dark:text-zinc-950'
+                  : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100'
+              }`}
+            >
+              DSP Active (EQ)
+            </button>
+          </div>
         </div>
       </div>
 
@@ -1446,4 +1510,4 @@ export function EqualizerView({
       </div>
     </section>
   );
-}
+});

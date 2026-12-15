@@ -1,15 +1,19 @@
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import {
+  Activity,
   ArrowDownUp,
   ArrowLeft,
+  BookmarkPlus,
   ChevronRight,
   Disc3,
   Download,
   FileAudio,
+  FlaskConical,
   Folder,
   FolderSearch,
   FolderSync,
   Guitar,
+  ImagePlus,
   LayoutGrid,
   List,
   ListMusic,
@@ -21,6 +25,7 @@ import {
   Play,
   Plus,
   RefreshCw,
+  Scissors,
   Search,
   ShieldAlert,
   Shuffle,
@@ -47,7 +52,7 @@ import {
   searchTracks,
   type SmartPlaylistId,
 } from '../core/libraryEngine';
-import type { AppStyle, CodecFilter, CueChapter, LibraryTab, SortField, Track } from '../core/types';
+import type { AppStyle, CodecFilter, CueChapter, FolderAudioPreset, LibraryTab, SortField, Track } from '../core/types';
 import { AlbumCover } from './AlbumCover';
 import { ListeningStatsView } from './ListeningStatsView';
 
@@ -85,6 +90,13 @@ interface LibraryViewProps {
   onDeletePlaylist?: (id: string) => void;
   onUpdatePlaylistTracks?: (id: string, trackIds: string[]) => void;
   onOpenBatchTagFix?: () => void;
+  savedFolderPresets?: Record<string, FolderAudioPreset>;
+  onSaveFolderPreset?: (folderPath: string) => void;
+  onClearFolderPreset?: (folderPath: string) => void;
+  onOpenDrScanner?: (tracksToScan: Track[], scopeTitle: string) => void;
+  onOpenBatchEnrich?: () => void;
+  onOpenAbxTest?: () => void;
+  onCutRingtone?: (track: Track) => void;
 }
 
 const HUB_MENU_ITEMS: { id: Exclude<LibraryTab, 'hub'>; label: string; icon: typeof ListMusic }[] = [
@@ -131,7 +143,7 @@ const SMART_PLAYLIST_DEFS: { id: SmartPlaylistId; title: string; subtitle: strin
   { id: 'never-played', title: 'Never Played', subtitle: 'Unheard lossless discoveries' },
 ];
 
-export function LibraryView({
+export const LibraryView = memo(function LibraryView({
   tracks,
   appStyle,
   allRawTrackCount,
@@ -165,6 +177,13 @@ export function LibraryView({
   onDeletePlaylist,
   onUpdatePlaylistTracks,
   onOpenBatchTagFix,
+  savedFolderPresets = {},
+  onSaveFolderPreset,
+  onClearFolderPreset,
+  onOpenDrScanner,
+  onOpenBatchEnrich,
+  onOpenAbxTest,
+  onCutRingtone,
 }: LibraryViewProps) {
   const isMaterial = appStyle === 'material';
   const effectiveTab: LibraryTab = isMaterial && activeTab === 'hub' ? 'songs' : activeTab;
@@ -654,6 +673,48 @@ export function LibraryView({
                     </button>
                   )}
 
+                  {onOpenBatchEnrich && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onOpenBatchEnrich();
+                      }}
+                      className="flex w-full min-h-[40px] items-center gap-2.5 rounded-xl px-3 text-left text-xs font-medium text-slate-800 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.08]"
+                    >
+                      <ImagePlus className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
+                      <span>Fetch Missing Art &amp; Lyrics</span>
+                    </button>
+                  )}
+
+                  {onOpenDrScanner && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onOpenDrScanner(tracks, 'Full Library');
+                      }}
+                      className="flex w-full min-h-[40px] items-center gap-2.5 rounded-xl px-3 text-left text-xs font-medium text-slate-800 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.08]"
+                    >
+                      <Activity className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
+                      <span>Scan Library DR &amp; ReplayGain</span>
+                    </button>
+                  )}
+
+                  {onOpenAbxTest && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onOpenAbxTest();
+                      }}
+                      className="flex w-full min-h-[40px] items-center gap-2.5 rounded-xl px-3 text-left text-xs font-medium text-slate-800 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.08]"
+                    >
+                      <FlaskConical className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
+                      <span>ABX Lossless Blind Test</span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={() => {
@@ -1031,6 +1092,8 @@ export function LibraryView({
                 onPlayTrack={(t) => onPlayTrack(t, filteredSongs)}
                 onAddToQueueNext={onAddToQueueNext}
                 onEditTags={onEditTags}
+                onAddToPlaylist={(t) => setTrackToAddToPlaylist(t)}
+                onCutRingtone={onCutRingtone}
                 emptyMessage="No tracks match your current filter."
               />
             )}
@@ -1072,6 +1135,8 @@ export function LibraryView({
               onPlayTrack={(t) => onPlayTrack(t, filteredSongs)}
               onAddToQueueNext={onAddToQueueNext}
               onEditTags={onEditTags}
+              onAddToPlaylist={(t) => setTrackToAddToPlaylist(t)}
+              onCutRingtone={onCutRingtone}
               emptyMessage="No tracks match your current filter."
             />
           </div>
@@ -1145,13 +1210,58 @@ export function LibraryView({
                     <span>Play All Inside ({subtreeTracks.length})</span>
                   </button>
                 )}
+
+                {subtreeTracks.length > 0 && onOpenDrScanner && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenDrScanner(subtreeTracks, activeFolderNode.name || activeFolderNode.path)}
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-slate-200 dark:border-white/[0.12] bg-white/75 dark:bg-white/[0.06] px-3.5 text-xs font-semibold text-slate-800 dark:text-zinc-100 hover:opacity-90"
+                  >
+                    <Activity className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
+                    <span>Scan DR</span>
+                  </button>
+                )}
+
+                {activeFolderNode.path !== '/' && onSaveFolderPreset && (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onSaveFolderPreset(activeFolderNode.path)}
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-slate-200 dark:border-white/[0.12] bg-white/75 dark:bg-white/[0.06] px-3.5 text-xs font-semibold text-slate-800 dark:text-zinc-100 hover:opacity-90"
+                    >
+                      <BookmarkPlus className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
+                      <span>{savedFolderPresets[activeFolderNode.path] ? 'Update Folder EQ' : 'Save Folder EQ'}</span>
+                    </button>
+                    {savedFolderPresets[activeFolderNode.path] && onClearFolderPreset && (
+                      <button
+                        type="button"
+                        onClick={() => onClearFolderPreset(activeFolderNode.path)}
+                        title="Clear saved folder EQ preset"
+                        className="flex h-10 w-10 items-center justify-center rounded-full border border-rose-500/30 bg-rose-500/10 text-rose-500"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
 
-            <div className="text-xs text-slate-500 dark:text-zinc-400 font-mono truncate">
-              {activeFolderNode.path} · {activeFolderNode.subfolders.length} subfolders ·{' '}
-              {activeFolderNode.directTracks.length} direct tracks ({activeFolderNode.totalTrackCount} total)
-            </div>
+            {(() => {
+              const drTracks = subtreeTracks.filter((t) => typeof t.drScore === 'number' && t.drScore > 0);
+              const avgDr =
+                drTracks.length > 0
+                  ? Math.round(drTracks.reduce((sum, t) => sum + (t.drScore ?? 0), 0) / drTracks.length)
+                  : null;
+              return (
+                <div className="text-xs text-slate-500 dark:text-zinc-400 font-mono truncate">
+                  {activeFolderNode.path} · {activeFolderNode.subfolders.length} subfolders ·{' '}
+                  {activeFolderNode.directTracks.length} direct tracks ({activeFolderNode.totalTrackCount} total)
+                  {avgDr !== null ? ` · Avg DR${avgDr}` : ''}
+                  {savedFolderPresets[activeFolderNode.path] ? ' · Auto-EQ Active' : ''}
+                </div>
+              );
+            })()}
           </div>
 
           {activeFolderNode.subfolders.length > 0 && (
@@ -1220,6 +1330,8 @@ export function LibraryView({
               }}
               onAddToQueueNext={onAddToQueueNext}
               onEditTags={onEditTags}
+              onAddToPlaylist={(t) => setTrackToAddToPlaylist(t)}
+              onCutRingtone={onCutRingtone}
               emptyMessage=""
             />
           ) : (
@@ -1276,6 +1388,8 @@ export function LibraryView({
               }
               onAddToQueueNext={onAddToQueueNext}
               onEditTags={onEditTags}
+              onAddToPlaylist={(t) => setTrackToAddToPlaylist(t)}
+              onCutRingtone={onCutRingtone}
               emptyMessage="Select a genre to browse its tracks."
             />
           </div>
@@ -1363,6 +1477,7 @@ export function LibraryView({
               onAddToQueueNext={onAddToQueueNext}
               onEditTags={onEditTags}
               onAddToPlaylist={(t) => setTrackToAddToPlaylist(t)}
+              onCutRingtone={onCutRingtone}
               emptyMessage="No tracks in this album."
             />
           </div>
@@ -1502,6 +1617,7 @@ export function LibraryView({
               onAddToQueueNext={onAddToQueueNext}
               onEditTags={onEditTags}
               onAddToPlaylist={(t) => setTrackToAddToPlaylist(t)}
+              onCutRingtone={onCutRingtone}
               emptyMessage="No tracks found for this artist."
             />
           </div>
@@ -1714,6 +1830,7 @@ export function LibraryView({
               onAddToQueueNext={onAddToQueueNext}
               onEditTags={onEditTags}
               onAddToPlaylist={(t) => setTrackToAddToPlaylist(t)}
+              onCutRingtone={onCutRingtone}
               emptyMessage="No tracks in this playlist yet."
             />
           </div>
@@ -1939,7 +2056,7 @@ export function LibraryView({
       )}
     </section>
   );
-}
+});
 
 interface TrackListTableProps {
   tracks: Track[];
@@ -1950,6 +2067,7 @@ interface TrackListTableProps {
   onAddToQueueNext: (track: Track) => void;
   onEditTags: (track: Track) => void;
   onAddToPlaylist?: (track: Track) => void;
+  onCutRingtone?: (track: Track) => void;
   emptyMessage: string;
 }
 
@@ -1962,6 +2080,7 @@ function TrackListTable({
   onAddToQueueNext,
   onEditTags,
   onAddToPlaylist,
+  onCutRingtone,
   emptyMessage,
 }: TrackListTableProps) {
   if (tracks.length === 0) {
@@ -1979,7 +2098,7 @@ function TrackListTable({
         return (
           <div
             key={track.id}
-            className={`group flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 px-4 py-3 transition-colors ${
+            className={`vesper-fast-row group flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 px-4 py-3 transition-colors ${
               isCurrent
                 ? 'bg-slate-100/90 dark:bg-white/[0.07]'
                 : 'hover:bg-slate-50 dark:hover:bg-white/[0.04]'
@@ -2019,6 +2138,7 @@ function TrackListTable({
                     </span>
                   )}
                   {track.artist} · {track.album}
+                  {typeof track.drScore === 'number' && track.drScore > 0 ? ` · DR${track.drScore}` : ''}
                 </div>
               </div>
             </button>
@@ -2026,6 +2146,7 @@ function TrackListTable({
             <div className="flex items-center gap-3 sm:gap-4 ml-auto">
               <div className="hidden md:block text-right font-mono text-xs tabular-nums text-slate-500 dark:text-zinc-400 whitespace-nowrap">
                 {formatTrackSpec(track)}
+                {typeof track.drScore === 'number' && track.drScore > 0 ? ` · DR${track.drScore}` : ''}
               </div>
               <div className="font-mono text-xs tabular-nums text-slate-500 dark:text-zinc-400 w-10 text-right shrink-0">
                 {formatDuration(track.durationSec)}
@@ -2040,6 +2161,17 @@ function TrackListTable({
                     className="flex h-10 w-10 items-center justify-center rounded-lg text-slate-500 dark:text-zinc-400 hover:bg-slate-100 dark:hover:bg-white/[0.08] hover:text-slate-900 dark:hover:text-zinc-100 transition-colors"
                   >
                     <Plus className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                )}
+                {onCutRingtone && (
+                  <button
+                    type="button"
+                    onClick={() => onCutRingtone(track)}
+                    aria-label={`Cut ringtone or clip for ${track.title}`}
+                    title="Cut Ringtone / Clip"
+                    className="flex h-10 w-10 items-center justify-center rounded-lg text-slate-500 dark:text-zinc-400 hover:bg-slate-100 dark:hover:bg-white/[0.08] hover:text-slate-900 dark:hover:text-zinc-100 transition-colors"
+                  >
+                    <Scissors className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
                 )}
                 <button

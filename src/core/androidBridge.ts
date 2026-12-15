@@ -31,6 +31,7 @@ export interface NativeAndroidUsbDac {
   vendorId?: number;
   productId?: number;
   maxSampleRateHz?: number;
+  connectionType?: 'USB-C OTG' | 'Bluetooth LDAC' | 'Internal AudioTrack';
   supportsNativeDsd?: boolean;
   supportsDsdDop?: boolean;
   hasHardwareVolume?: boolean;
@@ -115,7 +116,15 @@ export interface VesperAndroidBridgeApi {
   downloadAndInstallApk?: (apkUrl: string, versionName: string) => boolean;
   openSystemAudioEffects?: () => boolean;
   getSystemAudioEffectsInfo?: () => string;
+  savePosterImage?: (base64Png: string, fileName: StringOrStr) => string;
+  sharePosterImage?: (base64Png: string, fileName: string, title: string, text: string) => boolean;
+  setVolumeLongPressSkipEnabled?: (enabled: boolean) => void;
+  saveLocalBackupFile?: (jsonContent: string, fileName: string) => string;
+  saveAudioClipFile?: (base64Wav: string, fileName: string, asRingtone: boolean) => string;
+  openSoundSettings?: () => boolean;
 }
+
+type StringOrStr = string;
 
 type IntOrNum = number;
 
@@ -544,6 +553,104 @@ export function openSystemAudioEffectsPanel(): boolean {
   if (!bridge?.openSystemAudioEffects) return false;
   try {
     return Boolean(bridge.openSystemAudioEffects());
+  } catch {
+    return false;
+  }
+}
+
+export function hasNativePosterBridge(): boolean {
+  const bridge = getAndroidBridge();
+  return Boolean(bridge?.savePosterImage || bridge?.sharePosterImage);
+}
+
+export function saveNativePosterImage(
+  base64Png: string,
+  fileName: string
+): { ok: boolean; location?: string; error?: string } | null {
+  const bridge = getAndroidBridge();
+  if (!bridge?.savePosterImage) return null;
+  try {
+    const raw = bridge.savePosterImage(base64Png, fileName);
+    const parsed = JSON.parse(raw) as { ok?: boolean; location?: string; error?: string };
+    return {
+      ok: Boolean(parsed.ok),
+      location: typeof parsed.location === 'string' ? parsed.location : undefined,
+      error: typeof parsed.error === 'string' ? parsed.error : undefined,
+    };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Native save failed' };
+  }
+}
+
+export function shareNativePosterImage(params: {
+  base64Png: string;
+  fileName: string;
+  title: string;
+  text: string;
+}): boolean | null {
+  const bridge = getAndroidBridge();
+  if (!bridge?.sharePosterImage) return null;
+  try {
+    return Boolean(bridge.sharePosterImage(params.base64Png, params.fileName, params.title, params.text));
+  } catch {
+    return false;
+  }
+}
+
+export function syncNativeVolumeLongPressSkip(enabled: boolean): void {
+  const bridge = getAndroidBridge();
+  if (!bridge?.setVolumeLongPressSkipEnabled) return;
+  try {
+    bridge.setVolumeLongPressSkipEnabled(enabled);
+  } catch {
+    // Ignore bridge error
+  }
+}
+
+export function saveNativeLocalBackup(
+  jsonContent: string,
+  fileName: string
+): { ok: boolean; location?: string; error?: string } | null {
+  const bridge = getAndroidBridge();
+  if (!bridge?.saveLocalBackupFile) return null;
+  try {
+    const raw = bridge.saveLocalBackupFile(jsonContent, fileName);
+    const parsed = JSON.parse(raw) as { ok?: boolean; location?: string; error?: string };
+    return {
+      ok: Boolean(parsed.ok),
+      location: typeof parsed.location === 'string' ? parsed.location : undefined,
+      error: typeof parsed.error === 'string' ? parsed.error : undefined,
+    };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Native backup save failed' };
+  }
+}
+
+export function saveNativeAudioClip(
+  base64Wav: string,
+  fileName: string,
+  asRingtone: boolean
+): { ok: boolean; location?: string; error?: string } | null {
+  const bridge = getAndroidBridge();
+  if (!bridge?.saveAudioClipFile) return null;
+  try {
+    const raw = bridge.saveAudioClipFile(base64Wav, fileName, asRingtone);
+    const parsed = JSON.parse(raw) as { ok?: boolean; location?: string; error?: string };
+    return {
+      ok: Boolean(parsed.ok),
+      location: typeof parsed.location === 'string' ? parsed.location : undefined,
+      error: typeof parsed.error === 'string' ? parsed.error : undefined,
+    };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Native audio save failed' };
+  }
+}
+
+export function openNativeSoundSettings(): boolean {
+  const bridge = getAndroidBridge();
+  if (!bridge?.openSoundSettings) return false;
+  try {
+    return Boolean(bridge.openSoundSettings());
   } catch {
     return false;
   }

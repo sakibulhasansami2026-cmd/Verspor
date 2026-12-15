@@ -180,6 +180,14 @@ class UsbUacHardwareController(private val context: Context) {
           break
         }
       }
+      if (workingFeatureUnitId == null && fids.isNotEmpty()) {
+        for (fid in fids) {
+          if (probeCurLocked(conn, controlIface.id, fid)) {
+            workingFeatureUnitId = fid
+            break
+          }
+        }
+      }
       return fids.isNotEmpty()
     }
   }
@@ -289,11 +297,11 @@ class UsbUacHardwareController(private val context: Context) {
     synchronized(lock) {
       if (isPlaying && hasConnectedUsbDac()) {
         val connected = ensureControlConnection()
-        if (connected && uacVerified && usbExclusive) {
-          // Apply UAC hardware volume first, then lock Android OS stream at 100% max digital unity
+        if (connected && usbExclusive && (uacVerified || featureUnitIds.isNotEmpty())) {
+          // Apply UAC hardware volume directly and lock Android OS stream at 100% max digital unity
           setHardwareVolume(currentStep100, 0, 0, true)
         } else {
-          // Ensure fixed-gain dongle or pre-permission USB DAC receives full OS step volume instead of getting stuck low
+          // Fixed-gain dongle or pre-permission USB DAC: cleanly drive OS step volume without double attenuation
           restoreSystemStreamIfLocked(audioMgr)
           setOsStreamStepLocked(audioMgr, currentStep100)
         }
@@ -386,6 +394,20 @@ class UsbUacHardwareController(private val context: Context) {
             return true
           }
         }
+      }
+    }
+    return false
+  }
+
+  private fun probeCurLocked(conn: UsbDeviceConnection, ifaceId: Int, unitId: Int): Boolean {
+    val wIndex = (unitId shl 8) or (ifaceId and 0xFF)
+    val curBuf = ByteArray(2)
+    val getCurReq = if (isUac2) 0x01 else 0x81
+    for (ch in 0..2) {
+      val n = conn.controlTransfer(0xA1, getCurReq, (0x02 shl 8) or ch, wIndex, curBuf, 2, 160)
+      if (n >= 2) {
+        uacVerified = true
+        return true
       }
     }
     return false

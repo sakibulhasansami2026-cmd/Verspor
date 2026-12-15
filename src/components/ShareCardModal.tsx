@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Download, Share2, Sparkles, X } from 'lucide-react';
+import {
+  hasNativePosterBridge,
+  saveNativePosterImage,
+  shareNativePosterImage,
+} from '../core/androidBridge';
 import { formatSampleRate, getContrastTextColor, parseLrc } from '../core/libraryEngine';
 import type { Track } from '../core/types';
 import { V_PLAY_FALLBACK_ART_URL } from './AlbumCover';
@@ -15,15 +20,33 @@ interface ShareCardModalProps {
   onClose: () => void;
 }
 
+function isSameOriginAssetUrl(src: string): boolean {
+  if (src.startsWith('data:') || src.startsWith('blob:') || src.startsWith('/')) {
+    return true;
+  }
+  if (typeof window !== 'undefined' && src.startsWith(window.location.origin)) {
+    return true;
+  }
+  return false;
+}
+
 function loadImageWithFallback(primaryUrl: string | null): Promise<HTMLImageElement | null> {
   const tryLoad = (src: string): Promise<HTMLImageElement | null> =>
     new Promise((resolve) => {
       const img = new Image();
-      if (!src.startsWith('data:') && !src.startsWith('/')) {
+      let settled = false;
+      const done = (result: HTMLImageElement | null) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        resolve(result);
+      };
+      const timer = window.setTimeout(() => done(null), 4000);
+      if (!isSameOriginAssetUrl(src)) {
         img.crossOrigin = 'anonymous';
       }
-      img.onload = () => resolve(img);
-      img.onerror = () => resolve(null);
+      img.onload = () => done(img);
+      img.onerror = () => done(null);
       img.src = src;
     });
 
@@ -71,8 +94,17 @@ function drawRoundedRect(
   h: number,
   r: number
 ) {
+  const rad = Math.min(r, w / 2, h / 2);
   ctx.beginPath();
-  ctx.roundRect(x, y, w, h, r);
+  ctx.moveTo(x + rad, y);
+  ctx.lineTo(x + w - rad, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+  ctx.lineTo(x + w, y + h - rad);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+  ctx.lineTo(x + rad, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+  ctx.lineTo(x, y + rad);
+  ctx.quadraticCurveTo(x, y, x + rad, y);
   ctx.closePath();
 }
 
@@ -89,6 +121,7 @@ export function ShareCardModal({
   const [customQuote, setCustomQuote] = useState('');
   const [artImage, setArtImage] = useState<HTMLImageElement | null>(null);
   const [shareFeedback, setShareFeedback] = useState<string | null>(null);
+  const [shareError, setShareError] = useState<string | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const lyricRows = useMemo(() => {
@@ -130,6 +163,7 @@ export function ShareCardModal({
       setCustomQuote(`${track.title} — ${track.artist}`);
     }
     setShareFeedback(null);
+    setShareError(null);
     return () => {
       active = false;
     };
@@ -148,175 +182,180 @@ export function ShareCardModal({
       .filter(Boolean);
   }, [lyricRows, selectedIndices, customQuote]);
 
-  const renderPoster = useCallback(() => {
-    const canvas = canvasRef.current;
-    if (!canvas || !track) return;
-    const width = 1080;
-    const height = aspect === 'portrait' ? 1350 : 1080;
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+  const renderPoster = useCallback(
+    (skipArtwork = false) => {
+      const canvas = canvasRef.current;
+      if (!canvas || !track) return;
+      const width = 1080;
+      const height = aspect === 'portrait' ? 1350 : 1080;
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
 
-    const dom = track.dominantColor || accentColor || '#3b82f6';
+      const dom = track.dominantColor || accentColor || '#3b82f6';
 
-    // Backdrop
-    if (cardTheme === 'crystal') {
-      const grad = ctx.createLinearGradient(0, 0, width, height);
-      grad.addColorStop(0, '#090b12');
-      grad.addColorStop(0.55, '#121827');
-      grad.addColorStop(1, '#07090f');
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, width, height);
+      // Backdrop
+      if (cardTheme === 'crystal') {
+        const grad = ctx.createLinearGradient(0, 0, width, height);
+        grad.addColorStop(0, '#090b12');
+        grad.addColorStop(0.55, '#121827');
+        grad.addColorStop(1, '#07090f');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, width, height);
 
-      const glow = ctx.createRadialGradient(width * 0.25, height * 0.2, 40, width * 0.35, height * 0.25, 680);
-      glow.addColorStop(0, `${dom}88`);
-      glow.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = glow;
-      ctx.fillRect(0, 0, width, height);
-    } else if (cardTheme === 'vinyl') {
-      ctx.fillStyle = '#09090b';
-      ctx.fillRect(0, 0, width, height);
-      const glow = ctx.createRadialGradient(width * 0.72, height * 0.24, 30, width * 0.72, height * 0.24, 540);
-      glow.addColorStop(0, `${dom}55`);
-      glow.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = glow;
-      ctx.fillRect(0, 0, width, height);
-    } else {
-      const grad = ctx.createLinearGradient(0, 0, 0, height);
-      grad.addColorStop(0, '#f8fafc');
-      grad.addColorStop(1, '#e2e8f0');
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, width, height);
+        const glow = ctx.createRadialGradient(width * 0.25, height * 0.2, 40, width * 0.35, height * 0.25, 680);
+        glow.addColorStop(0, `${dom}88`);
+        glow.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = glow;
+        ctx.fillRect(0, 0, width, height);
+      } else if (cardTheme === 'vinyl') {
+        ctx.fillStyle = '#09090b';
+        ctx.fillRect(0, 0, width, height);
+        const glow = ctx.createRadialGradient(width * 0.72, height * 0.24, 30, width * 0.72, height * 0.24, 540);
+        glow.addColorStop(0, `${dom}55`);
+        glow.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = glow;
+        ctx.fillRect(0, 0, width, height);
+      } else {
+        const grad = ctx.createLinearGradient(0, 0, 0, height);
+        grad.addColorStop(0, '#f8fafc');
+        grad.addColorStop(1, '#e2e8f0');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, width, height);
 
-      const tint = ctx.createRadialGradient(width * 0.8, height * 0.12, 20, width * 0.78, height * 0.18, 620);
-      tint.addColorStop(0, `${dom}38`);
-      tint.addColorStop(1, 'rgba(255,255,255,0)');
-      ctx.fillStyle = tint;
-      ctx.fillRect(0, 0, width, height);
-    }
-
-    const isLight = cardTheme === 'material';
-    const textPrimary = isLight ? '#0f172a' : '#ffffff';
-    const textSecondary = isLight ? '#475569' : 'rgba(255,255,255,0.72)';
-
-    // Outer glass/tonal frame
-    const pad = 72;
-    drawRoundedRect(ctx, pad, pad, width - pad * 2, height - pad * 2, 48);
-    ctx.fillStyle = isLight ? 'rgba(255,255,255,0.78)' : 'rgba(255,255,255,0.06)';
-    ctx.fill();
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = isLight ? 'rgba(15,23,42,0.1)' : 'rgba(255,255,255,0.16)';
-    ctx.stroke();
-
-    // Header row: Artwork + Track Meta
-    const artSize = aspect === 'portrait' ? 240 : 200;
-    const artX = pad + 48;
-    const artY = pad + 48;
-
-    if (cardTheme === 'vinyl') {
-      // Vinyl disc peeking right
-      const discCx = artX + artSize * 0.92;
-      const discCy = artY + artSize / 2;
-      const discR = artSize * 0.48;
-      ctx.beginPath();
-      ctx.arc(discCx, discCy, discR, 0, Math.PI * 2);
-      ctx.fillStyle = '#18181b';
-      ctx.fill();
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = 'rgba(255,255,255,0.14)';
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(discCx, discCy, discR * 0.34, 0, Math.PI * 2);
-      ctx.fillStyle = dom;
-      ctx.fill();
-    }
-
-    ctx.save();
-    drawRoundedRect(ctx, artX, artY, artSize, artSize, 28);
-    ctx.clip();
-    if (artImage) {
-      const scale = Math.max(artSize / artImage.width, artSize / artImage.height);
-      const dw = artImage.width * scale;
-      const dh = artImage.height * scale;
-      ctx.drawImage(artImage, artX + (artSize - dw) / 2, artY + (artSize - dh) / 2, dw, dh);
-    } else {
-      ctx.fillStyle = dom;
-      ctx.fillRect(artX, artY, artSize, artSize);
-    }
-    ctx.restore();
-
-    const metaX = artX + artSize + (cardTheme === 'vinyl' ? 76 : 40);
-    const metaMaxW = width - pad - 48 - metaX;
-    ctx.textBaseline = 'top';
-    ctx.fillStyle = textPrimary;
-    ctx.font = '700 40px "Space Grotesk", "Inter", system-ui, sans-serif';
-    const titleLines = wrapTextLines(ctx, track.title, metaMaxW, 2);
-    titleLines.forEach((line, idx) => {
-      ctx.fillText(line, metaX, artY + 18 + idx * 48);
-    });
-
-    ctx.fillStyle = textSecondary;
-    ctx.font = '500 28px "Inter", system-ui, sans-serif';
-    const artistY = artY + 26 + titleLines.length * 48;
-    const artistLines = wrapTextLines(ctx, track.artist, metaMaxW, 1);
-    ctx.fillText(artistLines[0] ?? track.artist, metaX, artistY);
-
-    ctx.fillStyle = dom;
-    ctx.font = '600 22px "Inter", system-ui, sans-serif';
-    const albumLines = wrapTextLines(ctx, track.album || 'Lossless Master', metaMaxW, 1);
-    ctx.fillText(albumLines[0] ?? '', metaX, artistY + 42);
-
-    // Lyrics quote block
-    const quoteTop = artY + artSize + (aspect === 'portrait' ? 84 : 58);
-    const quoteBottomLimit = height - pad - 140;
-    const quoteMaxW = width - (pad + 56) * 2;
-    const quoteX = pad + 56;
-
-    ctx.fillStyle = dom;
-    ctx.font = '700 72px Georgia, serif';
-    ctx.fillText('“', quoteX, quoteTop - 32);
-
-    ctx.fillStyle = textPrimary;
-    const fontSize = aspect === 'portrait' ? 44 : 38;
-    const lineHeight = Math.round(fontSize * 1.42);
-    ctx.font = `600 ${fontSize}px "Plus Jakarta Sans", "Inter", system-ui, sans-serif`;
-
-    let cursorY = quoteTop + 36;
-    const displayLines = quoteLines.length > 0 ? quoteLines : [track.title];
-    for (const q of displayLines) {
-      const wrapped = wrapTextLines(ctx, q, quoteMaxW, 3);
-      for (const wl of wrapped) {
-        if (cursorY + lineHeight > quoteBottomLimit) break;
-        ctx.fillText(wl, quoteX, cursorY);
-        cursorY += lineHeight;
+        const tint = ctx.createRadialGradient(width * 0.8, height * 0.12, 20, width * 0.78, height * 0.18, 620);
+        tint.addColorStop(0, `${dom}38`);
+        tint.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.fillStyle = tint;
+        ctx.fillRect(0, 0, width, height);
       }
-      cursorY += 12;
-      if (cursorY > quoteBottomLimit) break;
-    }
 
-    // Bottom Spec & Branding Footer
-    const footerY = height - pad - 92;
-    ctx.strokeStyle = isLight ? 'rgba(15,23,42,0.12)' : 'rgba(255,255,255,0.12)';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(pad + 48, footerY - 24);
-    ctx.lineTo(width - pad - 48, footerY - 24);
-    ctx.stroke();
+      const isLight = cardTheme === 'material';
+      const textPrimary = isLight ? '#0f172a' : '#ffffff';
+      const textSecondary = isLight ? '#475569' : 'rgba(255,255,255,0.72)';
 
-    const specText = `${track.codec} · ${
-      track.bitDepth === 1 ? '1-bit DSD' : `${track.bitDepth}-bit`
-    } / ${formatSampleRate(track.sampleRateHz)}`;
-    ctx.fillStyle = textSecondary;
-    ctx.font = '600 22px "JetBrains Mono", monospace';
-    ctx.fillText(specText, pad + 48, footerY);
+      // Outer glass/tonal frame
+      const pad = 72;
+      drawRoundedRect(ctx, pad, pad, width - pad * 2, height - pad * 2, 48);
+      ctx.fillStyle = isLight ? 'rgba(255,255,255,0.78)' : 'rgba(255,255,255,0.06)';
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = isLight ? 'rgba(15,23,42,0.1)' : 'rgba(255,255,255,0.16)';
+      ctx.stroke();
 
-    ctx.textAlign = 'right';
-    ctx.fillStyle = dom;
-    ctx.font = '700 24px "Space Grotesk", "Inter", system-ui, sans-serif';
-    ctx.fillText('VERSPOR HI-FI', width - pad - 48, footerY);
-    ctx.textAlign = 'left';
-  }, [track, aspect, cardTheme, accentColor, artImage, quoteLines]);
+      // Header row: Artwork + Track Meta
+      const artSize = aspect === 'portrait' ? 240 : 200;
+      const artX = pad + 48;
+      const artY = pad + 48;
+
+      if (cardTheme === 'vinyl') {
+        const discCx = artX + artSize * 0.92;
+        const discCy = artY + artSize / 2;
+        const discR = artSize * 0.48;
+        ctx.beginPath();
+        ctx.arc(discCx, discCy, discR, 0, Math.PI * 2);
+        ctx.fillStyle = '#18181b';
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(discCx, discCy, discR * 0.34, 0, Math.PI * 2);
+        ctx.fillStyle = dom;
+        ctx.fill();
+      }
+
+      ctx.save();
+      drawRoundedRect(ctx, artX, artY, artSize, artSize, 28);
+      ctx.clip();
+      if (artImage && !skipArtwork) {
+        const scale = Math.max(artSize / artImage.width, artSize / artImage.height);
+        const dw = artImage.width * scale;
+        const dh = artImage.height * scale;
+        ctx.drawImage(artImage, artX + (artSize - dw) / 2, artY + (artSize - dh) / 2, dw, dh);
+      } else {
+        const fallbackGrad = ctx.createLinearGradient(artX, artY, artX + artSize, artY + artSize);
+        fallbackGrad.addColorStop(0, dom);
+        fallbackGrad.addColorStop(1, '#1e1b4b');
+        ctx.fillStyle = fallbackGrad;
+        ctx.fillRect(artX, artY, artSize, artSize);
+      }
+      ctx.restore();
+
+      const metaX = artX + artSize + (cardTheme === 'vinyl' ? 76 : 40);
+      const metaMaxW = width - pad - 48 - metaX;
+      ctx.textBaseline = 'top';
+      ctx.fillStyle = textPrimary;
+      ctx.font = '700 40px "Space Grotesk", "Inter", system-ui, sans-serif';
+      const titleLines = wrapTextLines(ctx, track.title, metaMaxW, 2);
+      titleLines.forEach((line, idx) => {
+        ctx.fillText(line, metaX, artY + 18 + idx * 48);
+      });
+
+      ctx.fillStyle = textSecondary;
+      ctx.font = '500 28px "Inter", system-ui, sans-serif';
+      const artistY = artY + 26 + titleLines.length * 48;
+      const artistLines = wrapTextLines(ctx, track.artist, metaMaxW, 1);
+      ctx.fillText(artistLines[0] ?? track.artist, metaX, artistY);
+
+      ctx.fillStyle = dom;
+      ctx.font = '600 22px "Inter", system-ui, sans-serif';
+      const albumLines = wrapTextLines(ctx, track.album || 'Lossless Master', metaMaxW, 1);
+      ctx.fillText(albumLines[0] ?? '', metaX, artistY + 42);
+
+      // Lyrics quote block
+      const quoteTop = artY + artSize + (aspect === 'portrait' ? 84 : 58);
+      const quoteBottomLimit = height - pad - 140;
+      const quoteMaxW = width - (pad + 56) * 2;
+      const quoteX = pad + 56;
+
+      ctx.fillStyle = dom;
+      ctx.font = '700 72px Georgia, serif';
+      ctx.fillText('“', quoteX, quoteTop - 32);
+
+      ctx.fillStyle = textPrimary;
+      const fontSize = aspect === 'portrait' ? 44 : 38;
+      const lineHeight = Math.round(fontSize * 1.42);
+      ctx.font = `600 ${fontSize}px "Plus Jakarta Sans", "Inter", system-ui, sans-serif`;
+
+      let cursorY = quoteTop + 36;
+      const displayLines = quoteLines.length > 0 ? quoteLines : [track.title];
+      for (const q of displayLines) {
+        const wrapped = wrapTextLines(ctx, q, quoteMaxW, 3);
+        for (const wl of wrapped) {
+          if (cursorY + lineHeight > quoteBottomLimit) break;
+          ctx.fillText(wl, quoteX, cursorY);
+          cursorY += lineHeight;
+        }
+        cursorY += 12;
+        if (cursorY > quoteBottomLimit) break;
+      }
+
+      // Bottom Spec & Branding Footer
+      const footerY = height - pad - 92;
+      ctx.strokeStyle = isLight ? 'rgba(15,23,42,0.12)' : 'rgba(255,255,255,0.12)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(pad + 48, footerY - 24);
+      ctx.lineTo(width - pad - 48, footerY - 24);
+      ctx.stroke();
+
+      const specText = `${track.codec} · ${
+        track.bitDepth === 1 ? '1-bit DSD' : `${track.bitDepth}-bit`
+      } / ${formatSampleRate(track.sampleRateHz)}`;
+      ctx.fillStyle = textSecondary;
+      ctx.font = '600 22px "JetBrains Mono", monospace';
+      ctx.fillText(specText, pad + 48, footerY);
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = dom;
+      ctx.font = '700 24px "Space Grotesk", "Inter", system-ui, sans-serif';
+      ctx.fillText('VERSPOR HI-FI', width - pad - 48, footerY);
+      ctx.textAlign = 'left';
+    },
+    [track, aspect, cardTheme, accentColor, artImage, quoteLines]
+  );
 
   useEffect(() => {
     if (open) {
@@ -338,14 +377,50 @@ export function ShareCardModal({
     });
   };
 
-  const handleDownloadPng = () => {
+  const getSafePosterFileName = () => {
+    const clean = track.title.replace(/[^\w\-]+/g, '_').replace(/^_+|_+$/g, '');
+    return `${clean || 'verspor_lyric'}_verspor_card.png`;
+  };
+
+  const exportCanvasDataUrl = (): string | null => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
-    renderPoster();
-    const url = canvas.toDataURL('image/png');
+    if (!canvas) return null;
+    try {
+      renderPoster(false);
+      return canvas.toDataURL('image/png');
+    } catch {
+      try {
+        renderPoster(true);
+        return canvas.toDataURL('image/png');
+      } catch {
+        return null;
+      }
+    }
+  };
+
+  const handleDownloadPng = () => {
+    setShareError(null);
+    const dataUrl = exportCanvasDataUrl();
+    if (!dataUrl) {
+      setShareError('Could not render poster image.');
+      return;
+    }
+    const fileName = getSafePosterFileName();
+
+    if (hasNativePosterBridge()) {
+      const nativeRes = saveNativePosterImage(dataUrl, fileName);
+      if (nativeRes?.ok) {
+        setShareFeedback(`Saved to Gallery (${nativeRes.location || 'Pictures/Verspor'}).`);
+        return;
+      }
+      setShareFeedback(null);
+      setShareError(nativeRes?.error || 'Could not save poster to phone gallery.');
+      return;
+    }
+
     const a = document.createElement('a');
-    a.href = url;
-    a.download = `${track.title.replace(/[^\w\-]+/g, '_')}_verspor_card.png`;
+    a.href = dataUrl;
+    a.download = fileName;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -353,14 +428,40 @@ export function ShareCardModal({
   };
 
   const handleNativeShare = async () => {
+    setShareError(null);
+    const dataUrl = exportCanvasDataUrl();
+    if (!dataUrl) {
+      setShareError('Could not render poster image.');
+      return;
+    }
+    const fileName = getSafePosterFileName();
+    const shareTitle = `${track.title} — ${track.artist}`;
+    const shareText = quoteLines.join(' / ');
+
+    if (hasNativePosterBridge()) {
+      const shared = shareNativePosterImage({
+        base64Png: dataUrl,
+        fileName,
+        title: shareTitle,
+        text: shareText,
+      });
+      if (shared) {
+        setShareFeedback('Android share sheet opened.');
+        return;
+      }
+      // Fall back to gallery save inside APK if share chooser cannot open
+      handleDownloadPng();
+      return;
+    }
+
     const canvas = canvasRef.current;
     if (!canvas) return;
-    renderPoster();
     canvas.toBlob(async (blob) => {
-      if (!blob) return;
-      const file = new File([blob], `${track.title.replace(/[^\w\-]+/g, '_')}_card.png`, {
-        type: 'image/png',
-      });
+      if (!blob) {
+        handleDownloadPng();
+        return;
+      }
+      const file = new File([blob], fileName, { type: 'image/png' });
       const nav = navigator as Navigator & {
         canShare?: (data: ShareData) => boolean;
       };
@@ -368,8 +469,8 @@ export function ShareCardModal({
         try {
           await nav.share({
             files: [file],
-            title: `${track.title} — ${track.artist}`,
-            text: quoteLines.join(' / '),
+            title: shareTitle,
+            text: shareText,
           });
           setShareFeedback('Shared poster card.');
           return;
@@ -527,6 +628,9 @@ export function ShareCardModal({
 
             {shareFeedback && (
               <p className="text-xs font-medium text-emerald-600 dark:text-emerald-400">{shareFeedback}</p>
+            )}
+            {shareError && (
+              <p className="text-xs font-medium text-rose-600 dark:text-rose-400">{shareError}</p>
             )}
 
             {/* Export Buttons */}

@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import type { ArtworkPalette } from '../core/artworkColors';
 import {
+  canTapCoverForLyrics,
   formatDuration,
   getActiveLyricIndex,
   getLyricLineVisualState,
@@ -99,6 +100,8 @@ interface NowPlayingViewProps {
   onRateTrack: (trackId: string, rating: number) => void;
   onToggleLockQueue?: () => void;
   onSetVolumeStep?: (step: number) => void;
+  onCutRingtone?: (track: Track) => void;
+  onOpenAbxTest?: () => void;
   usbDacConnected?: boolean;
   onBack: () => void;
 }
@@ -177,6 +180,8 @@ export function NowPlayingView({
   onRateTrack,
   onToggleLockQueue,
   onSetVolumeStep,
+  onCutRingtone,
+  onOpenAbxTest,
   usbDacConnected = false,
   onBack,
 }: NowPlayingViewProps) {
@@ -247,12 +252,27 @@ export function NowPlayingView({
     [lyrics, effectiveTimeSec]
   );
 
+  const allowCoverLyrics = canTapCoverForLyrics(playerLayout, librarySettings.tapCoverForLyrics);
+  const showHeaderLayoutButton = Boolean(librarySettings.showPlayerLayoutButton);
+
   useEffect(() => {
     setShowArtworkLyrics(false);
     isScrubbingRef.current = false;
     setScrubSec(null);
     setSwipeOffsetPx(0);
   }, [track?.id]);
+
+  useEffect(() => {
+    if (!allowCoverLyrics) {
+      setShowArtworkLyrics(false);
+    }
+  }, [allowCoverLyrics, playerLayout]);
+
+  useEffect(() => {
+    if (!showHeaderLayoutButton) {
+      setLayoutPickerOpen(false);
+    }
+  }, [showHeaderLayoutButton]);
 
   useEffect(() => {
     return () => {
@@ -416,6 +436,9 @@ export function NowPlayingView({
       return;
     }
     lastTapTimeRef.current = now;
+    if (!allowCoverLyrics) {
+      return;
+    }
     if (singleTapTimerRef.current !== null) {
       window.clearTimeout(singleTapTimerRef.current);
     }
@@ -445,7 +468,7 @@ export function NowPlayingView({
     : 'Studio DSP';
 
   const renderLyricsOverlay = (compact = false) => {
-    if (!showArtworkLyrics) return null;
+    if (!allowCoverLyrics || !showArtworkLyrics) return null;
     return (
       <div
         onClick={(e) => e.stopPropagation()}
@@ -576,9 +599,11 @@ export function NowPlayingView({
         onPointerUp={handleCoverPointerUp}
         onPointerCancel={handleCoverPointerCancel}
         onClick={handleCoverActivate}
-        aria-pressed={showArtworkLyrics}
+        aria-pressed={allowCoverLyrics ? showArtworkLyrics : undefined}
         aria-label={
-          showArtworkLyrics
+          !allowCoverLyrics
+            ? 'Double-tap to play or pause, swipe left or right to skip track'
+            : showArtworkLyrics
             ? 'Show album artwork'
             : 'Tap for lyrics, double-tap to play or pause, swipe left or right to skip track'
         }
@@ -607,8 +632,8 @@ export function NowPlayingView({
             {swipeOffsetPx < 0 ? 'Next Track →' : '← Prev Track'}
           </div>
         )}
-        {showHintStrip && !showArtworkLyrics && (
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/75 via-black/30 to-transparent px-3.5 py-2.5 text-[11px] font-medium text-white/90">
+        {showHintStrip && allowCoverLyrics && !showArtworkLyrics && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/75 via-black/30 to-transparent px-3 py-2 text-[11px] font-medium text-white/90">
             <span className="inline-flex items-center gap-1.5">
               <Mic2 className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
               <span>Tap Lyrics · 2x Play</span>
@@ -644,14 +669,15 @@ export function NowPlayingView({
     </div>
   );
 
-  const renderWaveformScrubber = (forceLightLabels = false) => (
-    <div className="space-y-1.5 w-full">
+  const renderWaveformScrubber = (forceLightLabels = false, compact = false) => (
+    <div className={`${compact ? 'space-y-1' : 'space-y-1.5'} w-full`}>
       <WaveformSeekbar
         track={track}
         durationSec={track.durationSec}
         currentTimeSec={effectiveTimeSec}
         accentColor={accentColor}
         abRepeat={abRepeat}
+        compact={compact}
         onScrubStart={() => {
           isScrubbingRef.current = true;
         }}
@@ -663,7 +689,9 @@ export function NowPlayingView({
         }}
       />
       <div
-        className={`flex items-center justify-between font-mono text-xs tabular-nums ${
+        className={`flex items-center justify-between font-mono ${
+          compact ? 'text-[11px]' : 'text-xs'
+        } tabular-nums ${
           forceLightLabels ? 'text-white/75' : 'text-slate-500 dark:text-zinc-400'
         }`}
       >
@@ -674,7 +702,7 @@ export function NowPlayingView({
   );
 
   const renderTransportRow = (
-    variant: 'center' | 'spread' | 'editorial' | 'deck' = 'center',
+    variant: 'center' | 'spread' | 'editorial' | 'deck' | 'compact' = 'center',
     forceWhiteIcons = false
   ) => {
     const iconIdleColor = forceWhiteIcons
@@ -835,6 +863,84 @@ export function NowPlayingView({
       );
     }
 
+    if (variant === 'compact') {
+      return (
+        <div className="flex items-center justify-between gap-1.5 w-full">
+          <button
+            type="button"
+            onClick={onToggleShuffle}
+            aria-label={shuffle ? 'Disable shuffle' : 'Enable shuffle'}
+            aria-pressed={shuffle}
+            style={
+              shuffle
+                ? isMaterial
+                  ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
+                  : { color: accentColor, backgroundColor: `${accentColor}26` }
+                : undefined
+            }
+            className={`flex h-9 w-9 items-center justify-center rounded-xl transition-colors ${
+              shuffle ? '' : subIdleColor
+            }`}
+          >
+            <Shuffle className="h-4 w-4" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onPrev}
+            aria-label="Previous track"
+            className={`flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${iconIdleColor}`}
+          >
+            <SkipBack className="h-5 w-5 fill-current" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onTogglePlay}
+            aria-label={isPlaying ? 'Pause playback' : 'Play track'}
+            style={playButtonStyle}
+            className={`flex h-12 w-12 items-center justify-center ${playButtonShape} transition-transform hover:opacity-95 active:scale-95 ${
+              isMaterial ? 'border border-[var(--mat-border)]' : 'shadow-lg'
+            }`}
+          >
+            {isPlaying ? (
+              <Pause className="h-5 w-5 fill-current" aria-hidden="true" />
+            ) : (
+              <Play className="h-5 w-5 fill-current ml-0.5" aria-hidden="true" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onNext}
+            aria-label="Next track"
+            className={`flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${iconIdleColor}`}
+          >
+            <SkipForward className="h-5 w-5 fill-current" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={cycleNextMode}
+            title={`Play Mode: ${activeModeObj.label}`}
+            aria-label={`Cycle play mode (current: ${activeModeObj.label})`}
+            style={
+              repeatMode !== 'off'
+                ? isMaterial
+                  ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
+                  : { color: accentColor, backgroundColor: `${accentColor}26` }
+                : undefined
+            }
+            className={`flex h-9 w-9 items-center justify-center rounded-xl transition-colors ${
+              repeatMode !== 'off' ? '' : subIdleColor
+            }`}
+          >
+            {renderModeIcon('h-4 w-4')}
+          </button>
+        </div>
+      );
+    }
+
     return (
       <div
         className={`flex items-center w-full ${
@@ -937,7 +1043,7 @@ export function NowPlayingView({
       </button>
 
       <div className="flex items-center gap-2">
-        {onChangePlayerLayout && (
+        {showHeaderLayoutButton && onChangePlayerLayout && (
           <button
             type="button"
             onClick={() => setLayoutPickerOpen((v) => !v)}
@@ -990,7 +1096,7 @@ export function NowPlayingView({
     </header>
   );
 
-  const layoutQuickDock = layoutPickerOpen && onChangePlayerLayout && (
+  const layoutQuickDock = showHeaderLayoutButton && layoutPickerOpen && onChangePlayerLayout && (
     <div className="relative z-30 mx-4 sm:mx-6 mt-2">
       <div className="vesper-glass vesper-glass-modal rounded-2xl p-2.5 shadow-xl text-slate-900 dark:text-zinc-100">
         <div className="flex items-center justify-between px-1.5 pb-2">
@@ -1051,8 +1157,12 @@ export function NowPlayingView({
                 onPointerUp={handleCoverPointerUp}
                 onPointerCancel={handleCoverPointerCancel}
                 onClick={handleCoverActivate}
-                aria-pressed={showArtworkLyrics}
-                aria-label="Tap for lyrics, double-tap to play or pause, swipe left or right to skip track"
+                aria-pressed={allowCoverLyrics ? showArtworkLyrics : undefined}
+                aria-label={
+                  allowCoverLyrics
+                    ? 'Tap for lyrics, double-tap to play or pause, swipe left or right to skip track'
+                    : 'Double-tap to play or pause, swipe left or right to skip track'
+                }
                 style={
                   swipeOffsetPx !== 0
                     ? { transform: `translateX(${swipeOffsetPx}px)`, transition: 'none' }
@@ -1103,7 +1213,7 @@ export function NowPlayingView({
                   >
                     {routeLine}
                   </span>
-                  {!showArtworkLyrics && (
+                  {allowCoverLyrics && !showArtworkLyrics && (
                     <span className="font-mono text-[11px] text-white/65 shrink-0">
                       Tap Cover Lyrics · 2x Play
                     </span>
@@ -1202,7 +1312,11 @@ export function NowPlayingView({
                       onPointerUp={handleCoverPointerUp}
                       onPointerCancel={handleCoverPointerCancel}
                       onClick={handleCoverActivate}
-                      aria-label="Tap vinyl label for lyrics, double-tap to play or pause, swipe to skip track"
+                      aria-label={
+                        allowCoverLyrics
+                          ? 'Tap vinyl label for lyrics, double-tap to play or pause, swipe to skip track'
+                          : 'Double-tap to play or pause, swipe to skip track'
+                      }
                       className="block h-full w-full focus:outline-none"
                     >
                       <AlbumCover
@@ -1259,7 +1373,9 @@ export function NowPlayingView({
               {/* Top Asymmetric Cover + Route Spec */}
               <div className="flex items-end justify-between gap-4 pt-2">
                 {renderInteractiveCoverButton(
-                  'h-48 w-48 sm:h-60 sm:w-60 rounded-2xl shadow-xl ring-1 ring-black/10 dark:ring-white/15 bg-zinc-950'
+                  'h-48 w-48 sm:h-60 sm:w-60 rounded-2xl shadow-xl ring-1 ring-black/10 dark:ring-white/15 bg-zinc-950',
+                  '',
+                  false
                 )}
                 <div className="hidden sm:flex flex-col items-end text-right font-mono text-xs text-slate-500 dark:text-zinc-400 space-y-1 pb-1">
                   <span className="font-semibold" style={{ color: accentColor }}>
@@ -1309,58 +1425,58 @@ export function NowPlayingView({
             {topHeaderBar}
             {layoutQuickDock}
 
-            <div className="mx-auto flex w-full max-w-5xl flex-1 items-center justify-center px-5 sm:px-8 py-4 sm:py-6">
-              <div className="grid w-full grid-cols-1 md:grid-cols-12 gap-5 sm:gap-7 items-center">
-                {/* Left / Top Zone: Framed Artwork Showcase */}
-                <div className="md:col-span-6 flex flex-col items-center">
+            <div className="mx-auto flex w-full max-w-3xl flex-1 items-center justify-center px-4 sm:px-6 py-2.5 sm:py-4">
+              <div className="grid w-full grid-cols-1 md:grid-cols-12 gap-3.5 sm:gap-5 items-center">
+                {/* Left / Top Zone: Compact Framed Artwork Showcase */}
+                <div className="md:col-span-5 flex flex-col items-center">
                   <div
-                    className={`w-full max-w-sm p-3 sm:p-4 ${
+                    className={`w-full max-w-[205px] sm:max-w-[236px] p-2 sm:p-2.5 ${
                       isMaterial
-                        ? 'rounded-3xl border border-[var(--mat-border)]'
-                        : 'vesper-glass rounded-3xl'
+                        ? 'rounded-2xl border border-[var(--mat-border)]'
+                        : 'vesper-glass rounded-2xl'
                     }`}
                     style={isMaterial ? { backgroundColor: 'var(--mat-card)' } : undefined}
                   >
                     {renderInteractiveCoverButton(
-                      'aspect-square w-full rounded-2xl bg-zinc-950 ring-1 ring-white/10'
+                      'aspect-square w-full rounded-xl bg-zinc-950 ring-1 ring-white/10'
                     )}
-                    <div className="mt-3 flex items-center justify-between px-1 font-mono text-[11px] text-slate-500 dark:text-zinc-400">
+                    <div className="mt-2 flex items-center justify-between px-0.5 font-mono text-[10px] text-slate-500 dark:text-zinc-400">
                       <span className="truncate">{track.album}</span>
                       <span className="tabular-nums shrink-0">{track.year}</span>
                     </div>
                   </div>
                 </div>
 
-                {/* Right / Bottom Zone: Studio Transport Console */}
-                <div className="md:col-span-6">
+                {/* Right / Bottom Zone: High-DPI Compact Transport Console */}
+                <div className="md:col-span-7">
                   <div
-                    className={`rounded-3xl p-5 sm:p-7 space-y-5 ${
+                    className={`rounded-2xl p-3.5 sm:p-4 space-y-3 ${
                       isMaterial
                         ? 'border border-[var(--mat-border)]'
                         : 'vesper-glass'
                     }`}
                     style={isMaterial ? { backgroundColor: 'var(--mat-card-alt)' } : undefined}
                   >
-                    <div className="space-y-1.5 text-left">
-                      <div className="font-mono text-xs font-semibold" style={{ color: accentColor }}>
+                    <div className="space-y-0.5 text-left">
+                      <div className="font-mono text-[11px] font-semibold" style={{ color: accentColor }}>
                         {routeLine}
                       </div>
-                      {renderMarqueeTitle('text-left', 'text-2xl sm:text-3xl')}
-                      <p className="text-sm text-slate-600 dark:text-zinc-300 truncate">
+                      {renderMarqueeTitle('text-left', 'text-lg sm:text-xl')}
+                      <p className="text-xs text-slate-600 dark:text-zinc-300 truncate">
                         {track.artist}
                       </p>
-                      <div className="font-mono text-xs tabular-nums text-slate-500 dark:text-zinc-400">
+                      <div className="font-mono text-[10px] tabular-nums text-slate-500 dark:text-zinc-400">
                         {specLine}
                       </div>
                     </div>
 
-                    {renderWaveformScrubber(false)}
-                    {renderTransportRow('spread', false)}
+                    {renderWaveformScrubber(false, true)}
+                    {renderTransportRow('compact', false)}
                   </div>
                 </div>
               </div>
             </div>
-            <div className="pb-2" />
+            <div className="pb-1.5" />
           </div>
         );
       }
@@ -1402,7 +1518,11 @@ export function NowPlayingView({
                     onPointerUp={handleCoverPointerUp}
                     onPointerCancel={handleCoverPointerCancel}
                     onClick={handleCoverActivate}
-                    aria-label="Tap cassette window for lyrics, double-tap to play or pause, swipe to skip track"
+                    aria-label={
+                      allowCoverLyrics
+                        ? 'Tap cassette window for lyrics, double-tap to play or pause, swipe to skip track'
+                        : 'Double-tap to play or pause, swipe to skip track'
+                    }
                     className="relative flex items-center gap-3 w-full text-left rounded-xl overflow-hidden bg-white/[0.06] p-2 hover:bg-white/[0.09] transition-colors"
                   >
                     <AlbumCover
@@ -1418,7 +1538,7 @@ export function NowPlayingView({
                       </div>
                       <div className="text-xs text-zinc-300 truncate">{track.artist}</div>
                       <div className="font-mono text-[10px] text-zinc-400 truncate mt-0.5">
-                        Tap Lyrics · 2x Play · Swipe
+                        {allowCoverLyrics ? 'Tap Lyrics · 2x Play · Swipe' : '2x Play · Swipe'}
                       </div>
                     </div>
                   </button>
@@ -1670,6 +1790,8 @@ export function NowPlayingView({
           setControlsModalOpen(false);
           setShareCardOpen(true);
         }}
+        onCutRingtone={onCutRingtone}
+        onOpenAbxTest={onOpenAbxTest}
         onAdjustLyricsOffset={onAdjustLyricsOffset}
         onFetchOnlineLyrics={onFetchOnlineLyrics}
         onRateTrack={onRateTrack}

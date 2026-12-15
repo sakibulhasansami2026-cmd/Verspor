@@ -4,6 +4,7 @@ import {
   AUTO_EQ_PROFILES,
   buildAutoEqParametricBands,
   filterAutoEqProfiles,
+  parseAutoEqParametricTxt,
 } from './autoEqProfiles';
 import { buildDeterministicWaveform } from './waveformExtractor';
 import { classifySpectralMetrics } from './spectrogramAnalyzer';
@@ -14,17 +15,30 @@ import {
   getLrcDownloadFilename,
 } from './tagCleaner';
 import { deriveHarmonicPalette, ensureReadableAccentHex, liftLightMeshHex } from './artworkColors';
-import { DEFAULT_DSP_SETTINGS } from './persistence';
+import {
+  DEFAULT_DSP_SETTINGS,
+  loadPersistedState,
+  parseLocalBackup,
+  serializeLocalBackup,
+} from './persistence';
 import { SEED_DAC_DEVICES, SEED_TRACKS } from './seedLibrary';
 import {
   buildNativeDspPayload,
   buildSignalChainStages,
+  buildSmartDailyMixes,
   buildSyncedLrcFromLines,
+  canTapCoverForLyrics,
+  clampProfileVolumeToSafeLimit,
+  computeAbxBinomialPValue,
+  COVER_LYRICS_ELIGIBLE_LAYOUTS,
+  createFolderAudioPreset,
   createOutputAudioProfile,
   formatLrcTimestamp,
   getOutputProfileKey,
   resolveEffectiveDsp,
 } from './libraryEngine';
+import { computeReplayGainFromSamples } from './replayGainScanner';
+import { encodeTrimmedWav } from './audioCutter';
 
 test('AutoEQ catalog includes flagship IEM/Over-Ear/TWS profiles and filters accurately', () => {
   assert.ok(AUTO_EQ_PROFILES.length >= 16);
@@ -41,6 +55,27 @@ test('AutoEQ catalog includes flagship IEM/Over-Ear/TWS profiles and filters acc
   assert.equal(bands.length, hd600.bands.length);
   assert.ok(bands[0].id.startsWith('autoeq-sennheiser-hd600-'));
   assert.equal(bands[0].enabled, true);
+});
+
+test('parseAutoEqParametricTxt parses EqualizerAPO AutoEQ preamp and parametric filters', () => {
+  const sampleTxt = [
+    'Preamp: -4.8 dB',
+    'Filter 1: ON LSC Fc 105 Hz Gain 3.6 dB Q 0.71',
+    'Filter 2: ON PK Fc 2400 Hz Gain -2.3 dB Q 2.1',
+    'Filter 3: OFF PK Fc 5000 Hz Gain 1.5 dB Q 1.4',
+    'Filter 4: ON HSC Fc 11000 Hz Gain 2.0 dB Q 0.8',
+  ].join('\n');
+
+  const parsed = parseAutoEqParametricTxt(sampleTxt);
+  assert.ok(parsed);
+  assert.equal(parsed.preampDb, -4.8);
+  assert.equal(parsed.bands.length, 4);
+  assert.equal(parsed.bands[0].type, 'lowshelf');
+  assert.equal(parsed.bands[1].type, 'peaking');
+  assert.equal(parsed.bands[2].enabled, false);
+  assert.equal(parsed.bands[3].type, 'highshelf');
+
+  assert.equal(parseAutoEqParametricTxt('no filters here'), null);
 });
 
 test('buildDeterministicWaveform produces bounded deterministic amplitude bars', () => {
@@ -178,7 +213,7 @@ test('resolveEffectiveDsp and buildNativeDspPayload propagate pitch/reverb and b
   assert.equal(bypassedPayload.reverbWetPct, 0);
 });
 
-test('getOutputProfileKey and createOutputAudioProfile key USB DACs stably and deep-clone DSP settings', () => {
+test('getOutputProfileKey, createOutputAudioProfile, safe volume caps, and folder presets clone and clamp cleanly', () => {
   const usbDac = {
     ...SEED_DAC_DEVICES[1],
     id: 'usb-otg-instance-99',
@@ -195,13 +230,22 @@ test('getOutputProfileKey and createOutputAudioProfile key USB DACs stably and d
     bandGains: [2, 1, 0, 0, 0, 0, 0, 0, 1, 2],
     pitchSemitones: 1,
   };
-  const profile = createOutputAudioProfile(usbDac, sourceDsp);
+  const profile = createOutputAudioProfile(usbDac, sourceDsp, 65);
   assert.equal(profile.deviceKey, `usb:${0x152a}:${0x8750}`);
   assert.equal(profile.volumeStep, 76);
+  assert.equal(profile.safeVolumeLimitStep, 65);
+  assert.equal(clampProfileVolumeToSafeLimit(profile.volumeStep, profile.safeVolumeLimitStep), 65);
+  assert.equal(clampProfileVolumeToSafeLimit(52, 65), 52);
 
   // Mutating original DSP arrays should not mutate snapshot
   sourceDsp.bandGains[0] = -4;
   assert.equal(profile.dsp.bandGains[0], 2);
+
+  const folderPreset = createFolderAudioPreset('/Internal Storage/Music/Rock', sourceDsp);
+  assert.equal(folderPreset.folderName, 'Rock');
+  assert.equal(folderPreset.dsp.bandGains[0], -4);
+  sourceDsp.bandGains[0] = 6;
+  assert.equal(folderPreset.dsp.bandGains[0], -4);
 });
 
 test('formatLrcTimestamp and buildSyncedLrcFromLines format and sort stamped lyrics accurately', () => {
@@ -279,5 +323,163 @@ test('ensureReadableAccentHex and liftLightMeshHex keep dark-art accents legible
   const lightMeshOrb = liftLightMeshHex(muddyBrown);
   assert.ok(avgChannel(lightMeshOrb) > 130);
 });
+
+test('canTapCoverForLyrics restricts cover-click lyrics to 5 specific player layouts and honors global toggle', () => {
+  assert.deepEqual(COVER_LYRICS_ELIGIBLE_LAYOUTS, [
+    'full-bleed-poster',
+    'immersive-blur',
+    'vinyl-turntable',
+    'compact-split',
+    'retro-cassette',
+  ]);
+
+  assert.equal(canTapCoverForLyrics('full-bleed-poster', true), true);
+  assert.equal(canTapCoverForLyrics('immersive-blur', true), true);
+  assert.equal(canTapCoverForLyrics('vinyl-turntable', true), true);
+  assert.equal(canTapCoverForLyrics('compact-split', true), true);
+  assert.equal(canTapCoverForLyrics('retro-cassette', true), true);
+
+  assert.equal(canTapCoverForLyrics('editorial-cover', true), false);
+  assert.equal(canTapCoverForLyrics('visualizer-hero', true), false);
+
+  for (const layout of COVER_LYRICS_ELIGIBLE_LAYOUTS) {
+    assert.equal(canTapCoverForLyrics(layout, false), false);
+  }
+});
+
+test('computeReplayGainFromSamples returns bounded DR score, truePeakDb, and gain offset', () => {
+  const sampleRate = 8000;
+  const totalSamples = sampleRate * 4;
+  const chL = new Float32Array(totalSamples);
+  const chR = new Float32Array(totalSamples);
+
+  // Sparse peaks + softer body yields higher dynamic range than square brickwall
+  for (let i = 0; i < totalSamples; i++) {
+    const base = Math.sin((2 * Math.PI * 440 * i) / sampleRate) * 0.12;
+    const transient = i % 2000 < 40 ? 0.85 : 0;
+    chL[i] = base + transient;
+    chR[i] = base + transient * 0.9;
+  }
+
+  const dynamicRes = computeReplayGainFromSamples([chL, chR], sampleRate);
+  assert.ok(dynamicRes.drScore >= 1 && dynamicRes.drScore <= 20);
+  assert.ok(dynamicRes.truePeakDb <= 0);
+  assert.ok(Number.isFinite(dynamicRes.trackGainDb));
+
+  // Compressed brickwall wave has lower DR score
+  const loud = new Float32Array(totalSamples).fill(0.95);
+  const brickRes = computeReplayGainFromSamples([loud, loud], sampleRate);
+  assert.ok(brickRes.drScore <= 4);
+  assert.ok(dynamicRes.drScore > brickRes.drScore);
+});
+
+test('buildSmartDailyMixes generates Late Night Chill, High Energy, Forgotten Favorites, and Hi-Res Focus mixes', () => {
+  const now = 1_750_000_000_000;
+  const tenDaysAgo = now - 10 * 24 * 60 * 60 * 1000;
+
+  const sampleTracks = [
+    { ...SEED_TRACKS[0], id: 'mix-chill', genre: 'Acoustic Chill', bpm: 78, playCount: 1, lastPlayedAt: now - 1000 },
+    { ...SEED_TRACKS[0], id: 'mix-energy', genre: 'Electronic Rock', bpm: 138, playCount: 3, lastPlayedAt: now - 2000 },
+    {
+      ...SEED_TRACKS[0],
+      id: 'mix-forgotten',
+      genre: 'Indie Folk',
+      bpm: 105,
+      playCount: 6,
+      rating: 5,
+      lastPlayedAt: tenDaysAgo,
+    },
+  ];
+
+  const mixes = buildSmartDailyMixes(
+    sampleTracks,
+    [
+      {
+        id: 'hist-1',
+        trackId: 'mix-chill',
+        title: 'Chill Track',
+        artist: 'Artist',
+        album: 'Album',
+        playedAt: now - 1000,
+      },
+    ],
+    now
+  );
+  const ids = mixes.map((m) => m.id);
+
+  assert.ok(ids.includes('late-night-chill'));
+  assert.ok(ids.includes('high-energy'));
+  assert.ok(ids.includes('forgotten-favorites'));
+  assert.ok(ids.includes('hires-focus'));
+  assert.ok(mixes.find((m) => m.id === 'forgotten-favorites')?.tracks.some((t) => t.id === 'mix-forgotten'));
+});
+
+test('serializeLocalBackup & parseLocalBackup perform complete phone-local-only roundtrip without cloud fields', () => {
+  const base = loadPersistedState();
+  const modified = {
+    ...base,
+    dsp: {
+      ...base.dsp,
+      pureMode: false,
+      eqEnabled: true,
+      bandGains: [3, 2, 1, 0, -1, 0, 1, 2, 3, 2],
+    },
+    savedCustomPlaylists: [{ id: 'pl-local', name: 'Midnight Studio', trackIds: ['t1', 't2'] }],
+    savedFolderPresets: {
+      '/Music/FLAC': createFolderAudioPreset('/Music/FLAC', base.dsp),
+    },
+  };
+
+  const json = serializeLocalBackup(modified);
+  const rawObj = JSON.parse(json) as { storageScope: string; format: string };
+  assert.equal(rawObj.format, 'verspor-local-backup');
+  assert.equal(rawObj.storageScope, 'phone-local-only');
+
+  const restored = parseLocalBackup(json, base);
+  assert.equal(restored.ok, true);
+  if (restored.ok) {
+    assert.equal(restored.state.dsp.eqEnabled, true);
+    assert.deepEqual(restored.state.dsp.bandGains, [3, 2, 1, 0, -1, 0, 1, 2, 3, 2]);
+    assert.equal(restored.state.savedCustomPlaylists[0]?.name, 'Midnight Studio');
+    assert.ok(restored.state.savedFolderPresets['/Music/FLAC']);
+  }
+
+  const bad = parseLocalBackup('{"invalid":true}', base);
+  assert.equal(bad.ok, false);
+});
+
+test('encodeTrimmedWav generates valid 16-bit PCM RIFF/WAVE bytes with exact trimmed length and fades', () => {
+  const rate = 8000;
+  const totalSec = 5;
+  const ch0 = new Float32Array(rate * totalSec).fill(0.5);
+  const ch1 = new Float32Array(rate * totalSec).fill(-0.5);
+
+  const wav = encodeTrimmedWav([ch0, ch1], rate, {
+    startSec: 1,
+    endSec: 3,
+    fadeInSec: 0.5,
+    fadeOutSec: 0.5,
+  });
+
+  // 2 seconds @ 8kHz stereo 16-bit = 8000 * 2 * 2 * 2 = 64000 bytes + 44 header
+  assert.equal(wav.byteLength, 44 + 64000);
+  const header = String.fromCharCode(wav[0], wav[1], wav[2], wav[3], wav[8], wav[9], wav[10], wav[11]);
+  assert.equal(header, 'RIFFWAVE');
+
+  const view = new DataView(wav.buffer, wav.byteOffset, wav.byteLength);
+  // First sample has sin(0) = 0 fade-in envelope -> 0 PCM
+  assert.equal(view.getInt16(44, true), 0);
+  // Middle sample (t = 1s inside clip) has full envelope -> ~16384
+  assert.ok(view.getInt16(44 + rate * 4, true) > 15000);
+});
+
+test('computeAbxBinomialPValue yields statistically small p-value for high scores and 1.0 for 0', () => {
+  assert.equal(computeAbxBinomialPValue(0, 8), 1);
+  const perfect8 = computeAbxBinomialPValue(8, 8);
+  assert.ok(perfect8 < 0.005);
+  const chance5of10 = computeAbxBinomialPValue(5, 10);
+  assert.ok(chance5of10 > 0.5);
+});
+
 
 

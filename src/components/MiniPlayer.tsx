@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Pause, Play, SkipForward, Volume2 } from 'lucide-react';
 import { formatDuration, formatOutputRoute } from '../core/libraryEngine';
 import type { AppStyle, DacDeviceProfile, DspSettings, Track } from '../core/types';
@@ -18,7 +19,7 @@ interface MiniPlayerProps {
   onOpenDac: () => void;
 }
 
-export function MiniPlayer({
+export const MiniPlayer = memo(function MiniPlayer({
   track,
   appStyle,
   isPlaying,
@@ -36,21 +37,55 @@ export function MiniPlayer({
 
   const progressPct = track.durationSec > 0 ? Math.min(100, (currentTimeSec / track.durationSec) * 100) : 0;
   const isMaterial = appStyle === 'material';
+  const isWarmTube = appStyle === 'warm-tube';
+  const isObsidian = appStyle === 'obsidian-studio';
+  const isNordic = appStyle === 'nordic-paper';
+  const isMatcha = appStyle === 'midnight-matcha';
+  const isWalkman = appStyle === 'walkman-retro';
+
+  const containerClass = isMaterial
+    ? 'fixed bottom-[68px] md:bottom-4 left-0 right-0 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 overflow-hidden border-t border-[var(--mat-border)] md:border md:rounded-2xl bg-[var(--mat-card)]'
+    : isWarmTube
+    ? 'fixed bottom-[68px] md:bottom-4 left-0 right-0 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 overflow-hidden border-t md:border md:rounded-[18px] border-[var(--theme-border-strong)] bg-[var(--theme-surface)] shadow-xl'
+    : isObsidian
+    ? 'fixed bottom-[64px] md:bottom-4 left-0 right-0 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 overflow-hidden border-t md:border md:rounded-lg border-[var(--theme-border)] bg-[var(--theme-surface)]'
+    : isNordic
+    ? 'fixed bottom-[64px] md:bottom-4 left-0 right-0 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 overflow-hidden border-t md:border md:rounded-xl border-[var(--theme-border)] bg-[var(--theme-surface)]'
+    : isWalkman
+    ? 'fixed bottom-[66px] md:bottom-4 left-0 right-0 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 overflow-hidden border-t-2 md:border-2 md:rounded-lg border-[var(--theme-border)] bg-[var(--theme-surface)] shadow-lg'
+    : isMatcha
+    ? 'vesper-glass fixed bottom-[76px] md:bottom-4 left-3 right-3 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 overflow-hidden rounded-[28px]'
+    : 'vesper-glass fixed bottom-[76px] md:bottom-4 left-3 right-3 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 overflow-hidden rounded-[26px] md:rounded-full';
+
+  const artShapeClass =
+    isObsidian || isWalkman
+      ? 'rounded-md'
+      : isNordic || isMaterial
+      ? 'rounded-lg'
+      : isWarmTube
+      ? 'rounded-xl'
+      : isMatcha
+      ? 'rounded-2xl'
+      : 'rounded-xl md:rounded-full';
+
+  const playBtnShapeClass =
+    isObsidian || isWalkman
+      ? 'rounded-md border border-transparent'
+      : isNordic
+      ? 'rounded-lg'
+      : 'rounded-full';
 
   return (
-    <aside
-      aria-label="Mini player"
-      className={
-        isMaterial
-          ? 'fixed bottom-[68px] md:bottom-4 left-0 right-0 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 overflow-hidden border-t border-[var(--mat-border)] md:border md:rounded-2xl bg-[var(--mat-card)]'
-          : 'vesper-glass fixed bottom-[76px] md:bottom-4 left-3 right-3 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 overflow-hidden rounded-[26px] md:rounded-full'
-      }
-    >
-      {/* Subtle progress indicator hairline */}
+    <aside aria-label="Mini player" className={containerClass}>
+      {/* Progress indicator hairline */}
       <div className="h-[2px] w-full bg-slate-200/70 dark:bg-white/[0.08]">
         <div
           className="h-full transition-all duration-300"
-          style={{ width: `${progressPct}%`, backgroundColor: accentColor }}
+          style={{
+            width: `${progressPct}%`,
+            backgroundColor: accentColor,
+            boxShadow: isWarmTube ? `0 0 8px ${accentColor}` : undefined,
+          }}
         />
       </div>
 
@@ -65,10 +100,10 @@ export function MiniPlayer({
             title={track.album}
             dominantColor={track.dominantColor}
             size="sm"
-            className={`h-10 w-10 shrink-0 ${isMaterial ? 'rounded-lg' : 'rounded-xl md:rounded-full'}`}
+            className={`h-10 w-10 shrink-0 ${artShapeClass}`}
           />
           <div className="min-w-0 flex-1">
-            <div className="truncate text-xs md:text-sm font-semibold text-slate-900 dark:text-zinc-100">
+            <div className="truncate font-display text-xs md:text-sm font-semibold text-slate-900 dark:text-zinc-100">
               {track.title}
             </div>
             <div className="truncate text-[11px] md:text-xs text-slate-500 dark:text-zinc-400">
@@ -80,16 +115,23 @@ export function MiniPlayer({
           </div>
         </button>
 
-        <div className="flex items-center gap-1 md:gap-2 shrink-0">
-          <span className="hidden sm:inline font-mono text-xs tabular-nums text-slate-500 dark:text-zinc-400 mr-1">
-            {formatDuration(currentTimeSec)} / {formatDuration(track.durationSec)}
+        <div className="flex items-center gap-1.5 md:gap-2 shrink-0">
+          <span
+            className={`${
+              isObsidian || isWalkman ? 'inline' : 'hidden sm:inline'
+            } font-mono text-[11px] sm:text-xs tabular-nums text-slate-500 dark:text-zinc-400 mr-0.5 sm:mr-1`}
+          >
+            {formatDuration(currentTimeSec)}
+            <span className="hidden sm:inline"> / {formatDuration(track.durationSec)}</span>
           </span>
 
           <button
             type="button"
             onClick={onOpenDac}
             aria-label={`DAC volume step ${dac.volumeStep} of 100`}
-            className={`hidden lg:inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3 font-mono text-xs tabular-nums text-slate-800 dark:text-zinc-100 ${
+            className={`hidden lg:inline-flex min-h-[36px] items-center gap-1.5 ${
+              isObsidian || isWalkman ? 'rounded-md' : 'rounded-full'
+            } px-3 font-mono text-xs tabular-nums text-slate-800 dark:text-zinc-100 ${
               isMaterial
                 ? 'border border-[var(--mat-border)] bg-[var(--mat-card-alt)] hover:opacity-90'
                 : 'border border-slate-200 dark:border-white/[0.1] bg-slate-100/80 dark:bg-white/[0.06] hover:bg-slate-200/70 dark:hover:bg-white/[0.12]'
@@ -108,7 +150,7 @@ export function MiniPlayer({
                 ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
                 : { backgroundColor: accentColor, color: accentInkColor }
             }
-            className={`flex h-9 w-9 md:h-10 md:w-10 items-center justify-center rounded-full transition-opacity hover:opacity-90 ${
+            className={`flex h-9 w-9 md:h-10 md:w-10 items-center justify-center ${playBtnShapeClass} transition-opacity hover:opacity-90 ${
               isMaterial ? 'border border-[var(--mat-border)]' : ''
             }`}
           >
@@ -123,7 +165,11 @@ export function MiniPlayer({
             type="button"
             onClick={onNext}
             aria-label="Skip to next track"
-            className="flex h-9 w-9 md:h-10 md:w-10 items-center justify-center rounded-full text-slate-700 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.08] transition-colors"
+            className={`flex h-9 w-9 md:h-10 md:w-10 items-center justify-center ${
+              isObsidian || isWalkman
+                ? 'rounded-md border border-[var(--theme-border)] bg-[var(--theme-surface-alt)]'
+                : 'rounded-full'
+            } text-slate-700 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.08] transition-colors`}
           >
             <SkipForward className="h-4 w-4 fill-current" aria-hidden="true" />
           </button>
@@ -131,4 +177,4 @@ export function MiniPlayer({
       </div>
     </aside>
   );
-}
+});

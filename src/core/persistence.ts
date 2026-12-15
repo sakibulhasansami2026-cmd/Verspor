@@ -10,12 +10,15 @@ import type {
   DiagnosticLogEntry,
   DspSettings,
   EqPreset,
+  FolderAudioPreset,
   LibrarySettings,
   OutputAudioProfile,
   PlayHistoryEntry,
   RepeatMode,
   Track,
 } from './types';
+
+export const LOCAL_BACKUP_VERSION = 1;
 
 const STORAGE_KEY = 'vesper_hifi_state_v2';
 
@@ -40,20 +43,26 @@ export interface PersistedState {
         | 'year'
         | 'bpm'
         | 'playCount'
+        | 'lastPlayedAt'
         | 'rating'
         | 'lastPlayedPositionSec'
         | 'lyricsOffsetMs'
         | 'lrcLyrics'
         | 'plainLyrics'
         | 'lyricsSource'
+        | 'artUrl'
+        | 'dominantColor'
         | 'replayGainTrackDb'
         | 'replayGainAlbumDb'
         | 'replayGainTrackPeak'
+        | 'drScore'
+        | 'truePeakDb'
       >
     >
   >;
   savedCustomPlaylists: { id: string; name: string; trackIds: string[] }[];
   savedOutputProfiles: Record<string, OutputAudioProfile>;
+  savedFolderPresets: Record<string, FolderAudioPreset>;
   lastPlaybackSession?: {
     trackId: string;
     positionSec: number;
@@ -178,6 +187,11 @@ export const DEFAULT_LIBRARY_SETTINGS: LibrarySettings = {
   sleepFadeOutSec: 15,
   gaplessPlayback: true,
   autoSwitchProfilePerOutput: true,
+  autoSwitchFolderPreset: true,
+  volumeLongPressSkip: false,
+  tapCoverForLyrics: true,
+  showPlayerLayoutButton: false,
+  ignoreAudioFocus: true,
 };
 
 const DEFAULT_INTERNAL_DAC_ID = 'internal-ldac';
@@ -195,6 +209,7 @@ export function loadPersistedState(): PersistedState {
     trackOverrides: {},
     savedCustomPlaylists: [],
     savedOutputProfiles: {},
+    savedFolderPresets: {},
     diagnosticLogs: [
       {
         timestamp: new Date().toISOString(),
@@ -259,6 +274,10 @@ export function loadPersistedState(): PersistedState {
         lyricsAnimationStyle: resolveLyricsAnimationStyle(
           parsed.librarySettings?.lyricsAnimationStyle
         ),
+        tapCoverForLyrics: parsed.librarySettings?.tapCoverForLyrics ?? true,
+        showPlayerLayoutButton: parsed.librarySettings?.showPlayerLayoutButton ?? false,
+        autoSwitchFolderPreset: parsed.librarySettings?.autoSwitchFolderPreset ?? true,
+        volumeLongPressSkip: parsed.librarySettings?.volumeLongPressSkip ?? false,
         theme: { ...DEFAULT_LIBRARY_SETTINGS.theme, ...parsed.librarySettings?.theme },
       },
       repeatMode: parsed.repeatMode || 'folder',
@@ -275,6 +294,10 @@ export function loadPersistedState(): PersistedState {
       savedOutputProfiles:
         parsed.savedOutputProfiles && typeof parsed.savedOutputProfiles === 'object'
           ? parsed.savedOutputProfiles
+          : {},
+      savedFolderPresets:
+        parsed.savedFolderPresets && typeof parsed.savedFolderPresets === 'object'
+          ? parsed.savedFolderPresets
           : {},
       lastPlaybackSession:
         parsed.lastPlaybackSession && typeof parsed.lastPlaybackSession.trackId === 'string'
@@ -299,5 +322,114 @@ export function savePersistedState(state: PersistedState): void {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   } catch {
     // Ignore storage quota errors
+  }
+}
+
+export interface LocalBackupBundle {
+  format: 'verspor-local-backup';
+  version: number;
+  exportedAt: string;
+  storageScope: 'phone-local-only';
+  payload: Omit<PersistedState, 'diagnosticLogs'>;
+}
+
+export function serializeLocalBackup(state: PersistedState): string {
+  const { diagnosticLogs: _omitLogs, ...rest } = state;
+  // Strip large inline base64 wallpapers or cover dataUrls only if needed? Keep user artwork/settings intact locally!
+  const bundle: LocalBackupBundle = {
+    format: 'verspor-local-backup',
+    version: LOCAL_BACKUP_VERSION,
+    exportedAt: new Date().toISOString(),
+    storageScope: 'phone-local-only',
+    payload: rest,
+  };
+  return JSON.stringify(bundle, null, 2);
+}
+
+export function parseLocalBackup(
+  rawJson: string,
+  currentState: PersistedState
+): { ok: true; state: PersistedState; summary: string } | { ok: false; error: string } {
+  try {
+    const parsedRaw = JSON.parse(rawJson) as Partial<LocalBackupBundle> & Partial<PersistedState>;
+    const payload =
+      parsedRaw.format === 'verspor-local-backup' && parsedRaw.payload
+        ? parsedRaw.payload
+        : parsedRaw;
+
+    if (!payload || typeof payload !== 'object' || (!payload.dsp && !payload.librarySettings && !payload.eqPresets)) {
+      return { ok: false, error: 'Selected file is not a valid Verspor local backup JSON.' };
+    }
+
+    const merged: PersistedState = {
+      ...currentState,
+      dsp: payload.dsp
+        ? {
+            ...DEFAULT_DSP_SETTINGS,
+            ...payload.dsp,
+            mseb: { ...DEFAULT_DSP_SETTINGS.mseb, ...payload.dsp.mseb },
+            parametricBands: Array.isArray(payload.dsp.parametricBands)
+              ? payload.dsp.parametricBands
+              : currentState.dsp.parametricBands,
+          }
+        : currentState.dsp,
+      eqPresets:
+        Array.isArray(payload.eqPresets) && payload.eqPresets.length > 0
+          ? payload.eqPresets
+          : currentState.eqPresets,
+      dacProfiles:
+        Array.isArray(payload.dacProfiles) && payload.dacProfiles.length > 0
+          ? payload.dacProfiles.map((d, idx) => ({
+              ...SEED_DAC_DEVICES[idx % SEED_DAC_DEVICES.length],
+              ...d,
+              isDetectedLive: false,
+            }))
+          : currentState.dacProfiles,
+      activeDacId: typeof payload.activeDacId === 'string' ? payload.activeDacId : currentState.activeDacId,
+      librarySettings: payload.librarySettings
+        ? {
+            ...DEFAULT_LIBRARY_SETTINGS,
+            ...payload.librarySettings,
+            theme: {
+              ...DEFAULT_LIBRARY_SETTINGS.theme,
+              ...payload.librarySettings.theme,
+            },
+          }
+        : currentState.librarySettings,
+      repeatMode: payload.repeatMode || currentState.repeatMode,
+      recentlyPlayedIds: Array.isArray(payload.recentlyPlayedIds)
+        ? payload.recentlyPlayedIds
+        : currentState.recentlyPlayedIds,
+      playHistoryEntries: Array.isArray(payload.playHistoryEntries)
+        ? payload.playHistoryEntries.slice(0, 200)
+        : currentState.playHistoryEntries,
+      trackOverrides:
+        payload.trackOverrides && typeof payload.trackOverrides === 'object'
+          ? { ...currentState.trackOverrides, ...payload.trackOverrides }
+          : currentState.trackOverrides,
+      savedCustomPlaylists: Array.isArray(payload.savedCustomPlaylists)
+        ? payload.savedCustomPlaylists
+        : currentState.savedCustomPlaylists,
+      savedOutputProfiles:
+        payload.savedOutputProfiles && typeof payload.savedOutputProfiles === 'object'
+          ? { ...currentState.savedOutputProfiles, ...payload.savedOutputProfiles }
+          : currentState.savedOutputProfiles,
+      savedFolderPresets:
+        payload.savedFolderPresets && typeof payload.savedFolderPresets === 'object'
+          ? { ...currentState.savedFolderPresets, ...payload.savedFolderPresets }
+          : currentState.savedFolderPresets,
+      lastPlaybackSession: payload.lastPlaybackSession ?? currentState.lastPlaybackSession,
+      diagnosticLogs: currentState.diagnosticLogs,
+    };
+
+    const customPresetCount = merged.eqPresets.filter((p) => p.isCustom).length;
+    const folderCount = Object.keys(merged.savedFolderPresets).length;
+    const outputCount = Object.keys(merged.savedOutputProfiles).length;
+    const playlistCount = merged.savedCustomPlaylists.length;
+    const summary = `Restored ${customPresetCount} custom EQ presets, ${playlistCount} playlists, ${outputCount} device profiles & ${folderCount} folder presets.`;
+
+    return { ok: true, state: merged, summary };
+  } catch {
+    return { ok: false, error: 'Could not parse backup JSON file.' };
   }
 }

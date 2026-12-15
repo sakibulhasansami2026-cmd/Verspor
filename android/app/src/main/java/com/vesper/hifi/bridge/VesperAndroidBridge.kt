@@ -48,7 +48,13 @@ class VesperAndroidBridge(
   private val onGetUsbHardwareStatus: () -> String,
   private val onSetVolumeInterceptEnabled: (enabled: Boolean) -> Unit,
   private val onOpenSystemAudioEffects: () -> Boolean,
-  private val onGetSystemAudioEffectsInfo: () -> String
+  private val onGetSystemAudioEffectsInfo: () -> String,
+  private val onSavePosterImage: (base64Png: String, fileName: String) -> String,
+  private val onSharePosterImage: (base64Png: String, fileName: String, title: String, text: String) -> Boolean,
+  private val onSetVolumeLongPressSkipEnabled: (enabled: Boolean) -> Unit,
+  private val onSaveLocalBackupFile: (jsonContent: String, fileName: String) -> String,
+  private val onSaveAudioClipFile: (base64Wav: String, fileName: String, asRingtone: Boolean) -> String,
+  private val onOpenSoundSettings: () -> Boolean
 ) {
   @JavascriptInterface
   fun hasAudioPermission(): Boolean {
@@ -157,7 +163,23 @@ class VesperAndroidBridge(
             .put("id", "android-usb-${dev.id}")
             .put("modelName", dev.productName?.toString() ?: "USB-C Audio DAC")
             .put("maxSampleRateHz", maxRate)
+            .put("connectionType", "USB-C OTG")
             .put("hasHardwareVolume", true)
+        )
+      } else if (
+        dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+        (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+          (dev.type == AudioDeviceInfo.TYPE_BLE_HEADSET || dev.type == AudioDeviceInfo.TYPE_BLE_SPEAKER))
+      ) {
+        val rates = dev.sampleRates
+        val maxRate = rates.maxOrNull() ?: 96000
+        results.put(
+          JSONObject()
+            .put("id", "bt-${dev.id}")
+            .put("modelName", dev.productName?.toString() ?: "Bluetooth Audio Headset")
+            .put("maxSampleRateHz", maxRate)
+            .put("connectionType", "Bluetooth LDAC")
+            .put("hasHardwareVolume", false)
         )
       }
     }
@@ -171,6 +193,7 @@ class VesperAndroidBridge(
             .put("manufacturer", udev.manufacturerName ?: "USB Audio")
             .put("vendorId", udev.vendorId)
             .put("productId", udev.productId)
+            .put("connectionType", "USB-C OTG")
             .put("supportsNativeDsd", true)
             .put("supportsDsdDop", true)
             .put("hasHardwareVolume", true)
@@ -328,6 +351,36 @@ class VesperAndroidBridge(
   @JavascriptInterface
   fun getSystemAudioEffectsInfo(): String {
     return onGetSystemAudioEffectsInfo()
+  }
+
+  @JavascriptInterface
+  fun savePosterImage(base64Png: String, fileName: String): String {
+    return onSavePosterImage(base64Png, fileName)
+  }
+
+  @JavascriptInterface
+  fun sharePosterImage(base64Png: String, fileName: String, title: String, text: String): Boolean {
+    return onSharePosterImage(base64Png, fileName, title, text)
+  }
+
+  @JavascriptInterface
+  fun setVolumeLongPressSkipEnabled(enabled: Boolean) {
+    onSetVolumeLongPressSkipEnabled(enabled)
+  }
+
+  @JavascriptInterface
+  fun saveLocalBackupFile(jsonContent: String, fileName: String): String {
+    return onSaveLocalBackupFile(jsonContent, fileName)
+  }
+
+  @JavascriptInterface
+  fun saveAudioClipFile(base64Wav: String, fileName: String, asRingtone: Boolean): String {
+    return onSaveAudioClipFile(base64Wav, fileName, asRingtone)
+  }
+
+  @JavascriptInterface
+  fun openSoundSettings(): Boolean {
+    return onOpenSoundSettings()
   }
 
   private fun isUsbAudioDevice(udev: UsbDevice): Boolean {

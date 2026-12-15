@@ -1,7 +1,8 @@
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import {
   AudioLines,
   ChevronRight,
+  Disc3,
   FolderSearch,
   Pause,
   Play,
@@ -9,11 +10,13 @@ import {
   Search,
   Settings2,
   Shuffle,
+  Sparkles,
   TrendingUp,
   Usb,
 } from 'lucide-react';
-import { formatDuration, isHiResTrack } from '../core/libraryEngine';
-import type { HomeSectionId, LibrarySettings, LibraryTab, Track } from '../core/types';
+import { buildSmartDailyMixes, formatDuration, formatSampleRate, isHiResTrack } from '../core/libraryEngine';
+import { isOtherAppStyle } from '../core/themeStyles';
+import type { HomeSectionId, LibrarySettings, LibraryTab, PlayHistoryEntry, Track } from '../core/types';
 import { AlbumCover } from './AlbumCover';
 
 interface HomeViewProps {
@@ -42,9 +45,10 @@ interface HomeViewProps {
   onOpenEqualizer?: () => void;
   onOpenDac?: () => void;
   onOpenStats?: () => void;
+  playHistoryEntries?: PlayHistoryEntry[];
 }
 
-export function HomeView({
+export const HomeView = memo(function HomeView({
   tracks,
   recentTracks,
   currentTrack,
@@ -70,8 +74,11 @@ export function HomeView({
   onOpenEqualizer,
   onOpenDac,
   onOpenStats,
+  playHistoryEntries = [],
 }: HomeViewProps) {
-  const isMaterial = settings.theme.appStyle === 'material';
+  const appStyle = settings.theme.appStyle;
+  const isMaterial = appStyle === 'material';
+  const isCustomOther = isOtherAppStyle(appStyle);
 
   const albums = useMemo(() => {
     const map = new Map<
@@ -133,13 +140,579 @@ export function HomeView({
     return merged;
   }, [recentPlayedItems, tracks]);
 
+  const smartDailyMixes = useMemo(
+    () => buildSmartDailyMixes(tracks, playHistoryEntries),
+    [tracks, playHistoryEntries]
+  );
+
   const progressPct =
     currentTrack && currentTrack.durationSec > 0
       ? Math.min(100, (currentTimeSec / currentTrack.durationSec) * 100)
       : 0;
 
+  const hiResCount = useMemo(() => tracks.filter((t) => isHiResTrack(t)).length, [tracks]);
+
   const homeTitle = settings.language === 'bn' ? 'হোম' : 'Home';
   const materialGreeting = settings.language === 'bn' ? 'সুরের জগতে স্বাগতম' : 'Time to unwind';
+
+  const scanPromptStrip = (!storagePermissionGranted || localTrackCount === 0) && (
+    <div className="vesper-glass-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 rounded-2xl px-4 py-3">
+      <div className="min-w-0">
+        <div className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
+          {savedFolderLabel ? `Connected: ${savedFolderLabel}` : 'Scan Device Music'}
+        </div>
+        <div className="text-xs text-slate-500 dark:text-zinc-400">
+          Grant folder access once to index FLAC &amp; local audio offline.
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <button
+          type="button"
+          disabled={isScanning}
+          onClick={onPickAudioFiles}
+          className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 dark:border-white/[0.12] px-3.5 text-xs font-semibold text-slate-800 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.08] disabled:opacity-60"
+        >
+          <span>Select Files</span>
+        </button>
+        <button
+          type="button"
+          disabled={isScanning}
+          onClick={onGrantAndAutoScan}
+          style={{ backgroundColor: accentColor, color: accentInkColor }}
+          className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold hover:opacity-90 disabled:opacity-60"
+        >
+          {isScanning ? (
+            <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+          ) : (
+            <FolderSearch className="h-3.5 w-3.5" aria-hidden="true" />
+          )}
+          <span>{isScanning ? 'Scanning...' : 'Allow & Auto-Scan'}</span>
+        </button>
+      </div>
+    </div>
+  );
+
+  if (isCustomOther) {
+    const isWarmTube = appStyle === 'warm-tube';
+    const isObsidian = appStyle === 'obsidian-studio';
+    const isNordic = appStyle === 'nordic-paper';
+    const isMatcha = appStyle === 'midnight-matcha';
+    const isWalkman = appStyle === 'walkman-retro';
+
+    const customGreeting = isWarmTube
+      ? settings.language === 'bn'
+        ? 'সন্ধ্যার রাগ ও অ্যানালগ'
+        : 'Evening Listening'
+      : isObsidian
+      ? settings.language === 'bn'
+        ? 'মাস্টারিং কনসোল'
+        : 'Master Console'
+      : isNordic
+      ? settings.language === 'bn'
+        ? 'সংগীত সংগ্রহ'
+        : 'Listening Journal'
+      : isMatcha
+      ? settings.language === 'bn'
+        ? 'নীরব সুরের বাগান'
+        : 'Matcha Sanctuary'
+      : settings.language === 'bn'
+      ? 'পোর্টেবল হাই-রেজ ডেক'
+      : 'Hi-Res Walkman Deck';
+
+    const cardRadius = isObsidian || isWalkman ? 'rounded-lg' : isNordic ? 'rounded-xl' : isWarmTube ? 'rounded-[18px]' : 'rounded-[26px]';
+    const artRadius = isObsidian || isWalkman ? 'rounded-md' : isNordic ? 'rounded-lg' : isWarmTube ? 'rounded-xl' : 'rounded-2xl';
+    const btnRadius = isObsidian || isWalkman ? 'rounded-md' : isNordic ? 'rounded-lg' : 'rounded-full';
+
+    return (
+      <section className="space-y-6">
+        {/* Bespoke Header */}
+        <div
+          className={`flex items-end justify-between gap-4 ${
+            isNordic || isObsidian ? 'border-b border-[var(--theme-border)] pb-4' : 'pt-1'
+          }`}
+        >
+          <div className="min-w-0 space-y-1">
+            {(isObsidian || isWalkman || isWarmTube) && (
+              <div className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-widest text-slate-500 dark:text-zinc-400">
+                <span
+                  className="inline-block h-2 w-2 rounded-full"
+                  style={{
+                    backgroundColor: accentColor,
+                    boxShadow: isWarmTube ? `0 0 8px ${accentColor}` : undefined,
+                  }}
+                />
+                <span>
+                  {tracks.length} TRACKS · {hiResCount} HI-RES
+                </span>
+              </div>
+            )}
+            <h1 className="font-display text-3xl md:text-4xl font-bold tracking-tight text-slate-900 dark:text-zinc-50 truncate">
+              {customGreeting}
+            </h1>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onOpenSearch}
+              aria-label="Open search"
+              className={`vesper-glass-subtle flex h-10 w-10 items-center justify-center ${btnRadius} text-slate-700 dark:text-zinc-200 hover:opacity-90`}
+            >
+              <Search className="h-[18px] w-[18px]" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              aria-label="Open settings"
+              className={`vesper-glass-subtle flex h-10 w-10 items-center justify-center ${btnRadius} hover:opacity-90`}
+              style={{ color: accentColor }}
+            >
+              <Settings2 className="h-[18px] w-[18px]" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+
+        {scanPromptStrip}
+
+        {/* Bespoke Hero Deck per Theme */}
+        {currentTrack && isWalkman && (
+          <div className="vesper-glass p-4 sm:p-5 space-y-4">
+            {/* Recessed LCD Dot-Matrix Window */}
+            <div className="rounded-md border-2 border-slate-700/60 bg-[#0b1914] p-3.5 sm:p-4 text-emerald-300 shadow-inner">
+              <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-widest text-emerald-400/75 pb-2 border-b border-emerald-500/20">
+                <span>{isPlaying ? 'PLAYING ▶' : 'PAUSED ⏸'}</span>
+                <span>
+                  {currentTrack.codec} · {currentTrack.bitDepth}BIT/{formatSampleRate(currentTrack.sampleRateHz)}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenNowPlaying}
+                className="mt-3 flex w-full items-center gap-3.5 text-left"
+              >
+                <AlbumCover
+                  artUrl={currentTrack.artUrl}
+                  title={currentTrack.album}
+                  dominantColor={currentTrack.dominantColor}
+                  size="sm"
+                  className="h-14 w-14 shrink-0 rounded-md border border-emerald-400/30"
+                />
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="font-mono text-sm sm:text-base font-bold text-emerald-100 truncate">
+                    {currentTrack.title}
+                  </div>
+                  <div className="font-mono text-xs text-emerald-300/80 truncate">
+                    {currentTrack.artist} — {currentTrack.album}
+                  </div>
+                  <div className="flex items-center gap-2 pt-1">
+                    <div className="h-1.5 flex-1 overflow-hidden rounded-sm bg-emerald-950">
+                      <div
+                        className="h-full transition-all duration-300"
+                        style={{ width: `${progressPct}%`, backgroundColor: accentColor }}
+                      />
+                    </div>
+                    <span className="font-mono text-[11px] tabular-nums text-emerald-200 shrink-0">
+                      {formatDuration(currentTimeSec)}/{formatDuration(currentTrack.durationSec)}
+                    </span>
+                  </div>
+                </div>
+              </button>
+            </div>
+
+            {/* Physical Chamfered Transport & Rack Keys */}
+            <div className="grid grid-cols-4 gap-2">
+              <button
+                type="button"
+                onClick={onTogglePlay}
+                style={{ backgroundColor: accentColor, color: accentInkColor }}
+                className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-md font-mono text-xs font-bold uppercase tracking-wider shadow active:translate-y-0.5"
+              >
+                {isPlaying ? <Pause className="h-4 w-4 fill-current" /> : <Play className="h-4 w-4 fill-current" />}
+                <span className="hidden sm:inline">{isPlaying ? 'Pause' : 'Play'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (onShuffleLibrary) onShuffleLibrary();
+                }}
+                className="vesper-glass-subtle flex min-h-[44px] items-center justify-center gap-1.5 rounded-md font-mono text-xs font-semibold text-slate-800 dark:text-zinc-100 active:translate-y-0.5"
+              >
+                <Shuffle className="h-3.5 w-3.5" style={{ color: accentColor }} />
+                <span>Mix</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => (onOpenEqualizer ? onOpenEqualizer() : onOpenNowPlaying())}
+                className="vesper-glass-subtle flex min-h-[44px] items-center justify-center gap-1.5 rounded-md font-mono text-xs font-semibold text-slate-800 dark:text-zinc-100 active:translate-y-0.5"
+              >
+                <AudioLines className="h-3.5 w-3.5" style={{ color: accentColor }} />
+                <span>EQ</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => (onOpenDac ? onOpenDac() : onOpenLibrarySection('folders'))}
+                className="vesper-glass-subtle flex min-h-[44px] items-center justify-center gap-1.5 rounded-md font-mono text-xs font-semibold text-slate-800 dark:text-zinc-100 active:translate-y-0.5"
+              >
+                <Usb className="h-3.5 w-3.5" style={{ color: accentColor }} />
+                <span>DAC</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {currentTrack && isObsidian && (
+          <div className="vesper-glass p-4 sm:p-5 space-y-4">
+            <div className="flex items-center gap-4">
+              <button
+                type="button"
+                onClick={onOpenNowPlaying}
+                className="shrink-0"
+                aria-label={`Open ${currentTrack.title}`}
+              >
+                <AlbumCover
+                  artUrl={currentTrack.artUrl}
+                  title={currentTrack.album}
+                  dominantColor={currentTrack.dominantColor}
+                  size="md"
+                  className="h-20 w-20 rounded-md border border-[var(--theme-border)]"
+                />
+              </button>
+              <button
+                type="button"
+                onClick={onOpenNowPlaying}
+                className="min-w-0 flex-1 text-left space-y-1.5"
+              >
+                <div className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-wider" style={{ color: accentColor }}>
+                  <span>{currentTrack.codec}</span>
+                  <span>·</span>
+                  <span>{currentTrack.bitDepth}BIT / {formatSampleRate(currentTrack.sampleRateHz)}</span>
+                </div>
+                <div className="font-display text-lg sm:text-xl font-bold truncate text-slate-900 dark:text-zinc-50">
+                  {currentTrack.title}
+                </div>
+                <div className="text-xs text-slate-500 dark:text-zinc-400 truncate">
+                  {currentTrack.artist} · {currentTrack.album}
+                </div>
+                <div className="flex items-center gap-2 pt-0.5">
+                  <div className="h-[2px] flex-1 bg-slate-200 dark:bg-white/[0.1]">
+                    <div className="h-full" style={{ width: `${progressPct}%`, backgroundColor: accentColor }} />
+                  </div>
+                  <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-zinc-400">
+                    {formatDuration(currentTimeSec)}
+                  </span>
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={onTogglePlay}
+                aria-label={isPlaying ? 'Pause' : 'Play'}
+                style={{ backgroundColor: accentColor, color: accentInkColor }}
+                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-md hover:opacity-90"
+              >
+                {isPlaying ? <Pause className="h-5 w-5 fill-current" /> : <Play className="h-5 w-5 fill-current ml-0.5" />}
+              </button>
+            </div>
+            <div className="grid grid-cols-4 gap-2 pt-2 border-t border-[var(--theme-border)]">
+              <button
+                type="button"
+                onClick={() => onShuffleLibrary?.()}
+                className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-md border border-[var(--theme-border)] text-xs font-mono text-slate-700 dark:text-zinc-200 hover:border-[var(--theme-border-strong)]"
+              >
+                <Shuffle className="h-3.5 w-3.5" style={{ color: accentColor }} />
+                <span className="hidden sm:inline">Shuffle</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenEqualizer?.()}
+                className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-md border border-[var(--theme-border)] text-xs font-mono text-slate-700 dark:text-zinc-200 hover:border-[var(--theme-border-strong)]"
+              >
+                <AudioLines className="h-3.5 w-3.5" style={{ color: accentColor }} />
+                <span className="hidden sm:inline">PEQ</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenDac?.()}
+                className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-md border border-[var(--theme-border)] text-xs font-mono text-slate-700 dark:text-zinc-200 hover:border-[var(--theme-border-strong)]"
+              >
+                <Usb className="h-3.5 w-3.5" style={{ color: accentColor }} />
+                <span className="hidden sm:inline">DAC</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => (onOpenStats ? onOpenStats() : onOpenSettings())}
+                className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-md border border-[var(--theme-border)] text-xs font-mono text-slate-700 dark:text-zinc-200 hover:border-[var(--theme-border-strong)]"
+              >
+                <TrendingUp className="h-3.5 w-3.5" style={{ color: accentColor }} />
+                <span className="hidden sm:inline">Stats</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {currentTrack && isWarmTube && (
+          <div className="vesper-glass p-5 space-y-4">
+            <div className="flex items-center justify-between text-xs font-mono text-amber-700 dark:text-amber-300/80">
+              <span className="inline-flex items-center gap-2">
+                <Disc3 className={`h-4 w-4 ${isPlaying ? 'vesper-spin-reel' : ''}`} style={{ color: accentColor }} />
+                <span>CLASS-A VALVE STAGE</span>
+              </span>
+              <span className="tabular-nums">
+                {formatDuration(currentTimeSec)} / {formatDuration(currentTrack.durationSec)}
+              </span>
+            </div>
+            <div className="flex items-center gap-4">
+              <button type="button" onClick={onOpenNowPlaying} className="shrink-0">
+                <AlbumCover
+                  artUrl={currentTrack.artUrl}
+                  title={currentTrack.album}
+                  dominantColor={currentTrack.dominantColor}
+                  size="md"
+                  className="h-20 w-20 sm:h-24 sm:w-24 rounded-xl border border-amber-500/35 shadow-lg"
+                />
+              </button>
+              <button type="button" onClick={onOpenNowPlaying} className="min-w-0 flex-1 text-left space-y-1.5">
+                <h2 className="font-display text-xl sm:text-2xl font-bold truncate text-slate-900 dark:text-amber-50">
+                  {currentTrack.title}
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-600 dark:text-amber-200/75 truncate">
+                  {currentTrack.artist} · {currentTrack.album}
+                </p>
+                <div className="h-1 w-full overflow-hidden rounded-full bg-amber-950/20 dark:bg-white/[0.08] mt-2">
+                  <div
+                    className="h-full rounded-full transition-all duration-300"
+                    style={{
+                      width: `${progressPct}%`,
+                      backgroundColor: accentColor,
+                      boxShadow: `0 0 10px ${accentColor}`,
+                    }}
+                  />
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={onTogglePlay}
+                aria-label={isPlaying ? 'Pause' : 'Resume'}
+                style={{ backgroundColor: accentColor, color: accentInkColor }}
+                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full shadow-lg hover:opacity-95"
+              >
+                {isPlaying ? <Pause className="h-5 w-5 fill-current" /> : <Play className="h-5 w-5 fill-current ml-0.5" />}
+              </button>
+            </div>
+            <div className="flex items-center gap-2 pt-1 overflow-x-auto no-scrollbar">
+              <button
+                type="button"
+                onClick={() => onShuffleLibrary?.()}
+                className="vesper-glass-subtle inline-flex min-h-[36px] shrink-0 items-center gap-1.5 px-3.5 text-xs font-semibold text-slate-800 dark:text-amber-100"
+              >
+                <Shuffle className="h-3.5 w-3.5" style={{ color: accentColor }} />
+                <span>Shuffle</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenEqualizer?.()}
+                className="vesper-glass-subtle inline-flex min-h-[36px] shrink-0 items-center gap-1.5 px-3.5 text-xs font-semibold text-slate-800 dark:text-amber-100"
+              >
+                <AudioLines className="h-3.5 w-3.5" style={{ color: accentColor }} />
+                <span>Tube EQ / MSEB</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenDac?.()}
+                className="vesper-glass-subtle inline-flex min-h-[36px] shrink-0 items-center gap-1.5 px-3.5 text-xs font-semibold text-slate-800 dark:text-amber-100"
+              >
+                <Usb className="h-3.5 w-3.5" style={{ color: accentColor }} />
+                <span>USB DAC</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {currentTrack && (isNordic || isMatcha) && (
+          <div className={`vesper-glass ${cardRadius} p-4 sm:p-5`}>
+            <div className="flex items-center gap-4">
+              <button type="button" onClick={onOpenNowPlaying} className="shrink-0">
+                <AlbumCover
+                  artUrl={currentTrack.artUrl}
+                  title={currentTrack.album}
+                  dominantColor={currentTrack.dominantColor}
+                  size="md"
+                  className={`h-20 w-20 sm:h-24 sm:w-24 ${artRadius}`}
+                />
+              </button>
+              <div className="min-w-0 flex-1 space-y-2">
+                <div className="text-[11px] font-mono uppercase tracking-wider text-slate-500 dark:text-zinc-400">
+                  {isNordic ? 'Featured Edition' : 'Now Resonating'}
+                </div>
+                <button type="button" onClick={onOpenNowPlaying} className="block w-full text-left">
+                  <h2 className="font-display text-xl font-bold truncate text-slate-900 dark:text-zinc-50">
+                    {currentTrack.title}
+                  </h2>
+                  <p className="text-xs sm:text-sm text-slate-500 dark:text-zinc-300 truncate">
+                    {currentTrack.artist} · {currentTrack.album}
+                  </p>
+                </button>
+                <div className="h-1 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-white/[0.1]">
+                  <div
+                    className="h-full rounded-full transition-all duration-300"
+                    style={{ width: `${progressPct}%`, backgroundColor: accentColor }}
+                  />
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onTogglePlay}
+                aria-label={isPlaying ? 'Pause' : 'Resume'}
+                style={{ backgroundColor: accentColor, color: accentInkColor }}
+                className={`flex h-12 w-12 shrink-0 items-center justify-center ${btnRadius} transition-transform hover:opacity-95 active:scale-95`}
+              >
+                {isPlaying ? <Pause className="h-5 w-5 fill-current" /> : <Play className="h-5 w-5 fill-current ml-0.5" />}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Smart Daily Mixes styled for active Others layout */}
+        {smartDailyMixes.length > 0 && (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="inline-flex items-center gap-1.5 font-display text-lg font-semibold text-slate-900 dark:text-zinc-100">
+                <Sparkles className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
+                <span>
+                  {isWarmTube
+                    ? 'Curated Sessions'
+                    : isObsidian
+                    ? 'Console Mixes'
+                    : isNordic
+                    ? 'Editorial Mixes'
+                    : isWalkman
+                    ? 'Cassette Mixes'
+                    : 'Matcha Mixes'}
+                </span>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              {smartDailyMixes.map((mix) => {
+                const lead = mix.tracks[0];
+                return (
+                  <button
+                    key={mix.id}
+                    type="button"
+                    onClick={() => lead && onPlayTrack(lead, mix.tracks)}
+                    className={`vesper-glass ${cardRadius} group flex flex-col justify-between gap-2.5 p-3.5 text-left transition-transform hover:-translate-y-0.5`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <AlbumCover
+                        artUrl={lead?.artUrl ?? null}
+                        title={lead?.album ?? mix.title}
+                        dominantColor={mix.accentTint}
+                        size="sm"
+                        className={`h-11 w-11 shrink-0 ${artRadius}`}
+                      />
+                      <span
+                        className={`flex h-8 w-8 items-center justify-center ${btnRadius} shrink-0`}
+                        style={{ backgroundColor: accentColor, color: accentInkColor }}
+                      >
+                        <Play className="h-3.5 w-3.5 fill-current ml-0.5" aria-hidden="true" />
+                      </span>
+                    </div>
+                    <div className="min-w-0">
+                      <div className="truncate font-display text-sm font-semibold text-slate-900 dark:text-zinc-100">
+                        {mix.title}
+                      </div>
+                      <div className="truncate text-[11px] text-slate-500 dark:text-zinc-400">
+                        {mix.tracks.length} tracks · {mix.subtitle}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Quick Albums Index */}
+        {settings.showTopPicks && albums.length > 0 && (
+          <div className="space-y-3">
+            <button
+              type="button"
+              onClick={() => onOpenLibrarySection('albums')}
+              className="inline-flex items-center gap-1 font-display text-lg font-semibold text-slate-900 dark:text-zinc-100 hover:opacity-80"
+            >
+              <span>Albums</span>
+              <ChevronRight className="h-4 w-4 text-slate-400" aria-hidden="true" />
+            </button>
+            <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1 md:grid md:grid-cols-4 lg:grid-cols-6 md:overflow-visible">
+              {albums.slice(0, 6).map((alb) => (
+                <button
+                  key={alb.album}
+                  type="button"
+                  onClick={() => onPlayAlbum(alb.tracks)}
+                  className={`vesper-glass ${cardRadius} group w-[136px] sm:w-[148px] md:w-auto shrink-0 p-2 text-left transition-transform hover:-translate-y-0.5`}
+                >
+                  <AlbumCover
+                    artUrl={alb.artUrl}
+                    title={alb.album}
+                    dominantColor={alb.dominantColor}
+                    size="md"
+                    className={`aspect-square w-full ${artRadius}`}
+                  />
+                  <div className="mt-2 truncate font-display text-xs font-semibold text-slate-900 dark:text-zinc-100">
+                    {alb.album}
+                  </div>
+                  <div className="truncate text-[11px] text-slate-500 dark:text-zinc-400">
+                    {alb.artist}
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Recent / Quick Play List */}
+        {settings.showRecentlyPlayed && recentPlayedItems.length > 0 && (
+          <div className="space-y-3">
+            <button
+              type="button"
+              onClick={() => onOpenLibrarySection('songs')}
+              className="inline-flex items-center gap-1 font-display text-lg font-semibold text-slate-900 dark:text-zinc-100 hover:opacity-80"
+            >
+              <span>Recently Played</span>
+              <ChevronRight className="h-4 w-4 text-slate-400" aria-hidden="true" />
+            </button>
+            <div className={`vesper-glass ${cardRadius} overflow-hidden divide-y divide-slate-200/70 dark:divide-white/[0.06]`}>
+              {recentPlayedItems.slice(0, 6).map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => onPlayTrack(t, recentPlayedItems)}
+                  className="vesper-fast-row flex w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-slate-50 dark:hover:bg-white/[0.04] transition-colors"
+                >
+                  <AlbumCover
+                    artUrl={t.artUrl}
+                    title={t.album}
+                    dominantColor={t.dominantColor}
+                    size="sm"
+                    className={`h-10 w-10 shrink-0 ${artRadius}`}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm font-medium text-slate-900 dark:text-zinc-100">
+                      {t.title}
+                    </div>
+                    <div className="truncate text-xs text-slate-500 dark:text-zinc-400">
+                      {t.artist} · {t.codec}
+                    </div>
+                  </div>
+                  <span className="font-mono text-xs tabular-nums text-slate-400 dark:text-zinc-500 shrink-0">
+                    {formatDuration(t.durationSec)}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
+    );
+  }
 
   if (isMaterial) {
     return (
@@ -357,6 +930,53 @@ export function HomeView({
             </button>
           </div>
         </div>
+
+        {/* Smart Daily Mixes (Material You) */}
+        {smartDailyMixes.length > 0 && (
+          <div className="space-y-2.5">
+            <div className="flex items-center gap-1.5 text-base font-semibold text-slate-900 dark:text-zinc-100">
+              <Sparkles className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
+              <span>Smart Daily Mixes</span>
+            </div>
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              {smartDailyMixes.map((mix) => {
+                const lead = mix.tracks[0];
+                return (
+                  <button
+                    key={mix.id}
+                    type="button"
+                    onClick={() => lead && onPlayTrack(lead, mix.tracks)}
+                    className="vesper-glass group flex flex-col justify-between gap-2.5 rounded-[22px] p-3 text-left transition-transform hover:-translate-y-0.5 active:scale-[0.98]"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <AlbumCover
+                        artUrl={lead?.artUrl ?? null}
+                        title={lead?.album ?? mix.title}
+                        dominantColor={mix.accentTint}
+                        size="sm"
+                        className="h-11 w-11 rounded-xl shrink-0"
+                      />
+                      <span
+                        className="flex h-8 w-8 items-center justify-center rounded-full shrink-0"
+                        style={{ backgroundColor: accentColor, color: accentInkColor }}
+                      >
+                        <Play className="h-3.5 w-3.5 fill-current ml-0.5" aria-hidden="true" />
+                      </span>
+                    </div>
+                    <div className="min-w-0">
+                      <div className="truncate font-display text-sm font-semibold text-slate-900 dark:text-zinc-100">
+                        {mix.title}
+                      </div>
+                      <div className="truncate text-[11px] text-slate-500 dark:text-zinc-400">
+                        {mix.tracks.length} tracks · {mix.subtitle}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* Compact Top Picks in Material You */}
         {settings.showTopPicks && albums.length > 0 && (
@@ -793,8 +1413,55 @@ export function HomeView({
         </div>
       )}
 
+      {/* Smart Daily Mixes (Mornye) */}
+      {smartDailyMixes.length > 0 && (
+        <div className="space-y-3.5">
+          <div className="inline-flex items-center gap-1.5 font-display text-lg sm:text-xl font-semibold text-slate-900 dark:text-zinc-100">
+            <Sparkles className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
+            <span>Smart Daily Mixes</span>
+          </div>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+            {smartDailyMixes.map((mix) => {
+              const lead = mix.tracks[0];
+              return (
+                <button
+                  key={mix.id}
+                  type="button"
+                  onClick={() => lead && onPlayTrack(lead, mix.tracks)}
+                  className="vesper-glass group flex flex-col justify-between gap-3 rounded-2xl p-3.5 text-left transition-transform hover:-translate-y-0.5 active:scale-[0.98]"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <AlbumCover
+                      artUrl={lead?.artUrl ?? null}
+                      title={lead?.album ?? mix.title}
+                      dominantColor={mix.accentTint}
+                      size="sm"
+                      className="h-12 w-12 rounded-xl shrink-0"
+                    />
+                    <span
+                      className="flex h-9 w-9 items-center justify-center rounded-full shadow-sm shrink-0"
+                      style={{ backgroundColor: accentColor, color: accentInkColor }}
+                    >
+                      <Play className="h-4 w-4 fill-current ml-0.5" aria-hidden="true" />
+                    </span>
+                  </div>
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="truncate font-display text-sm font-semibold text-slate-900 dark:text-zinc-100">
+                      {mix.title}
+                    </div>
+                    <div className="truncate text-xs text-slate-500 dark:text-zinc-400">
+                      {mix.tracks.length} tracks · {mix.subtitle}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Render Sections in Configurable Order */}
       {settings.homeSectionOrder.map((sec) => renderSection(sec))}
     </section>
   );
-}
+});

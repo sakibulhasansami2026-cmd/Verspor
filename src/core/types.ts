@@ -51,6 +51,8 @@ export interface Track {
   totalSamples?: number;
   replayGainTrackPeak?: number;
   replayGainAlbumPeak?: number;
+  drScore?: number; // Dynamic Range score DR1..DR20
+  truePeakDb?: number; // True peak in dBTP
   rawTags?: Record<string, string[]>;
   durationSec: number;
   codec: AudioCodec;
@@ -70,6 +72,7 @@ export interface Track {
   lyricsSource?: LyricsSource;
   lyricsOffsetMs?: number;
   playCount: number;
+  lastPlayedAt?: number;
   rating?: number; // 0..5
   addedAt: number;
   lastPlayedPositionSec: number;
@@ -187,11 +190,34 @@ export interface OutputAudioProfile {
   connectionType: DacDeviceProfile['connectionType'];
   dsp: DspSettings;
   volumeStep: number;
+  safeVolumeLimitStep?: number; // 15..100 auto-clamp cap on connect
   updatedAt: number;
 }
 
+export interface FolderAudioPreset {
+  folderPath: string;
+  folderName: string;
+  dsp: DspSettings;
+  updatedAt: number;
+}
+
+export interface SmartDailyMix {
+  id: 'late-night-chill' | 'high-energy' | 'forgotten-favorites' | 'hires-focus';
+  title: string;
+  subtitle: string;
+  tracks: Track[];
+  accentTint: string;
+}
+
 export type ThemeMode = 'system' | 'dark' | 'amoled' | 'light';
-export type AppStyle = 'mornye' | 'material';
+export type AppStyle =
+  | 'mornye'
+  | 'material'
+  | 'warm-tube'
+  | 'obsidian-studio'
+  | 'nordic-paper'
+  | 'midnight-matcha'
+  | 'walkman-retro';
 export type MaterialPaletteId = 'ocean' | 'emerald' | 'lavender' | 'teal' | 'terracotta' | 'rose';
 export type HistoryViewMode = 'list' | 'grid';
 export type HomeSectionId = 'continue' | 'topPicks' | 'recent' | 'recommended';
@@ -294,6 +320,11 @@ export interface LibrarySettings {
   sleepFadeOutSec?: number; // 0 | 15 | 30
   gaplessPlayback: boolean;
   autoSwitchProfilePerOutput: boolean;
+  autoSwitchFolderPreset: boolean;
+  volumeLongPressSkip: boolean;
+  tapCoverForLyrics: boolean;
+  showPlayerLayoutButton: boolean;
+  ignoreAudioFocus: boolean;
 }
 
 export interface FolderNode {

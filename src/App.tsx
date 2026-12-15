@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { User as FirebaseUser } from 'firebase/auth';
 import { Download, Megaphone, Usb, Volume2, X } from 'lucide-react';
+import { AbxTestModal } from './components/AbxTestModal';
 import { AdminConsoleView } from './components/AdminConsoleView';
 import { AmbientBackdrop } from './components/AmbientBackdrop';
+import { BatchEnrichModal } from './components/BatchEnrichModal';
 import { BatchTagFixModal } from './components/BatchTagFixModal';
+import { DrScannerModal } from './components/DrScannerModal';
 import { EqualizerView } from './components/EqualizerView';
 import { FullLyricsModal } from './components/FullLyricsModal';
 import { GlassVolumeOverlay } from './components/GlassVolumeOverlay';
@@ -12,6 +14,7 @@ import { LibraryView } from './components/LibraryView';
 import { LyricsSyncEditorModal } from './components/LyricsSyncEditorModal';
 import { MiniPlayer } from './components/MiniPlayer';
 import { NowPlayingView } from './components/NowPlayingView';
+import { RingtoneCutterModal } from './components/RingtoneCutterModal';
 import { SearchView } from './components/SearchView';
 import { SettingsView, type SettingsSubPage } from './components/SettingsView';
 import { ShareCardModal } from './components/ShareCardModal';
@@ -36,9 +39,11 @@ import {
   notifyNativePlaybackState,
   requestNativeAudioPermission,
   requestNativeUsbHardwareAccess,
+  saveNativeLocalBackup,
   scanAllNativeDeviceAudio,
   setNativeHardwareVolume,
   setNativeVolumeInterceptEnabled,
+  syncNativeVolumeLongPressSkip,
   triggerNativeApkUpdate,
   type NativePlaybackSnapshot,
 } from './core/androidBridge';
@@ -51,13 +56,9 @@ import {
   type AppRemoteConfig,
   type InstalledAppVersion,
 } from './core/appUpdates';
+import type { BatchEnrichResult } from './core/batchEnricher';
 import {
   fetchPublicAppConfig,
-  loadUserCloudBackup,
-  saveUserCloudBackup,
-  signInCloudBackupUser,
-  signOutFirebase,
-  subscribeFirebaseAuth,
   testFirestoreConnection,
 } from './core/firebaseClient';
 import type { ProposedTagFix } from './core/tagCleaner';
@@ -72,8 +73,10 @@ import {
 import {
   addTrackNextInQueue,
   buildNestedFolderTree,
+  clampProfileVolumeToSafeLimit,
   clampVolumeStep,
   computeGlassSurfaceTokens,
+  createFolderAudioPreset,
   createOutputAudioProfile,
   filterActiveLibrary,
   getContrastTextColor,
@@ -91,9 +94,13 @@ import {
   DEFAULT_DSP_SETTINGS,
   DEFAULT_LIBRARY_SETTINGS,
   loadPersistedState,
+  parseLocalBackup,
   savePersistedState,
+  serializeLocalBackup,
   type PersistedState,
 } from './core/persistence';
+import { getAppStyleDescriptor, resolveRootSurfacePalette } from './core/themeStyles';
+import type { DrReplayGainResult } from './core/replayGainScanner';
 import {
   DEFAULT_EQ_PRESETS,
   MATERIAL_PALETTES,
@@ -222,12 +229,13 @@ export default function App() {
   const [globalShareCardOpen, setGlobalShareCardOpen] = useState(false);
   const [editingTrack, setEditingTrack] = useState<Track | null>(null);
   const [batchTagFixOpen, setBatchTagFixOpen] = useState(false);
+  const [abxOpen, setAbxOpen] = useState(false);
+  const [ringtoneTrack, setRingtoneTrack] = useState<Track | null>(null);
+  const [drScannerTarget, setDrScannerTarget] = useState<{ tracks: Track[]; scopeTitle: string } | null>(null);
+  const [batchEnrichOpen, setBatchEnrichOpen] = useState(false);
+  const [backupStatusMessage, setBackupStatusMessage] = useState<string | null>(null);
   const [sleepRemainingSec, setSleepRemainingSec] = useState<number | null>(null);
   const sleepDeadlineRef = useRef<number | null>(null);
-  const [cloudUser, setCloudUser] = useState<FirebaseUser | null>(null);
-  const [cloudSyncBusy, setCloudSyncBusy] = useState(false);
-  const [cloudSyncStatus, setCloudSyncStatus] = useState<string | null>(null);
-  const [cloudLastSyncedAt, setCloudLastSyncedAt] = useState<string | null>(null);
   const [volumeOverlayVisible, setVolumeOverlayVisible] = useState(false);
   const [splashVisible, setSplashVisible] = useState(() => !detectIsAdminRoute());
 
@@ -237,6 +245,7 @@ export default function App() {
   const audioFilesInputRef = useRef<HTMLInputElement | null>(null);
   const attemptedLyricsIdsRef = useRef<Set<string>>(new Set());
   const lastConnectedUsbIdRef = useRef<string | null>(null);
+  const lastAutoAppliedFolderRef = useRef<string | null>(null);
   const currentTimeRef = useRef(0);
   const lastNonPlayerSectionRef = useRef<AppSection>('home');
   const lastSubReturnSectionRef = useRef<AppSection>('home');
@@ -281,12 +290,6 @@ export default function App() {
     void testFirestoreConnection();
     void refreshRemoteConfig();
   }, [refreshRemoteConfig]);
-
-  useEffect(() => {
-    return subscribeFirebaseAuth((user) => {
-      setCloudUser(user);
-    });
-  }, []);
 
   const latestRemoteVersionCodeRef = useRef(remoteConfig.latestVersionCode);
   useEffect(() => {
@@ -509,6 +512,36 @@ export default function App() {
       isLightMat ? 'rgba(15, 23, 42, 0.16)' : isAmoledMat ? 'rgba(255, 255, 255, 0.18)' : 'rgba(255, 255, 255, 0.14)'
     );
 
+    const styleDesc = getAppStyleDescriptor(theme.appStyle);
+    const customSurface = resolveRootSurfacePalette(theme.appStyle, effectiveThemeMode);
+    const fallbackBg = isAmoledMat
+      ? '#000000'
+      : isLightMat
+      ? '#f4f5f8'
+      : '#090A0F';
+    const fallbackCard = isAmoledMat
+      ? '#0d1015'
+      : isLightMat
+      ? '#ffffff'
+      : '#131620';
+    const fallbackCardAlt = isAmoledMat
+      ? '#161b22'
+      : isLightMat
+      ? '#eef1f6'
+      : '#1b1f2c';
+    const fallbackBorder = isLightMat
+      ? 'rgba(15, 23, 42, 0.09)'
+      : 'rgba(255, 255, 255, 0.1)';
+    const fallbackBorderStrong = isLightMat
+      ? 'rgba(15, 23, 42, 0.18)'
+      : 'rgba(255, 255, 255, 0.2)';
+
+    root.style.setProperty('--theme-bg', customSurface?.bg ?? (isMaterial ? matBg : fallbackBg));
+    root.style.setProperty('--theme-surface', customSurface?.card ?? fallbackCard);
+    root.style.setProperty('--theme-surface-alt', customSurface?.cardAlt ?? fallbackCardAlt);
+    root.style.setProperty('--theme-border', customSurface?.border ?? fallbackBorder);
+    root.style.setProperty('--theme-border-strong', customSurface?.borderStrong ?? fallbackBorderStrong);
+
     const glassTokens = computeGlassSurfaceTokens({
       clarityPct: theme.glassClarityPct ?? 82,
       mode: effectiveThemeMode,
@@ -541,8 +574,8 @@ export default function App() {
         root.style.setProperty('--font-sans', `system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif`);
         root.style.setProperty('--font-display', `system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif`);
       } else {
-        root.style.setProperty('--font-sans', `'DM Sans', system-ui, -apple-system, sans-serif`);
-        root.style.setProperty('--font-display', `'Outfit', system-ui, -apple-system, sans-serif`);
+        root.style.setProperty('--font-sans', styleDesc.bodyFont);
+        root.style.setProperty('--font-display', styleDesc.displayFont);
       }
     }
   }, [
@@ -577,6 +610,7 @@ export default function App() {
       shuffle,
       gaplessPlayback: persisted.librarySettings.gaplessPlayback,
       skipSilence: persisted.librarySettings.skipSilence,
+      ignoreAudioFocus: persisted.librarySettings.ignoreAudioFocus ?? true,
     });
   }, [
     currentTrack,
@@ -586,6 +620,7 @@ export default function App() {
     shuffle,
     persisted.librarySettings.gaplessPlayback,
     persisted.librarySettings.skipSilence,
+    persisted.librarySettings.ignoreAudioFocus,
   ]);
 
   // Prebuffer next track when Gapless playback is active
@@ -600,12 +635,16 @@ export default function App() {
     }
   }, [isPlaying, persisted.librarySettings.gaplessPlayback, currentTrack, queue]);
 
-  // Keep Android hardware volume key interception strictly gated to live attached USB DACs
+  // Keep Android hardware volume key interception & pocket volume long-press skip in sync
   useEffect(() => {
     setNativeVolumeInterceptEnabled(
       Boolean(detectedUsbDacs.length > 0 && activeDac.isDetectedLive && activeDac.usbExclusiveMode)
     );
   }, [detectedUsbDacs.length, activeDac.isDetectedLive, activeDac.usbExclusiveMode]);
+
+  useEffect(() => {
+    syncNativeVolumeLongPressSkip(Boolean(persisted.librarySettings.volumeLongPressSkip));
+  }, [persisted.librarySettings.volumeLongPressSkip]);
 
   const switchActiveDacWithMemory = useCallback(
     (
@@ -620,7 +659,8 @@ export default function App() {
 
       if (prevDac && prevDac.id !== nextDacId) {
         const prevKey = getOutputProfileKey(prevDac);
-        nextProfilesMap[prevKey] = createOutputAudioProfile(prevDac, prev.dsp);
+        const prevLimit = nextProfilesMap[prevKey]?.safeVolumeLimitStep;
+        nextProfilesMap[prevKey] = createOutputAudioProfile(prevDac, prev.dsp, prevLimit);
       }
 
       const targetDac = profiles.find((d) => d.id === nextDacId);
@@ -628,14 +668,26 @@ export default function App() {
       const autoSwitch = prev.librarySettings.autoSwitchProfilePerOutput;
       const savedTargetProfile = autoSwitch && nextKey ? nextProfilesMap[nextKey] : undefined;
 
+      const restoredVolStep = savedTargetProfile
+        ? clampProfileVolumeToSafeLimit(
+            savedTargetProfile.volumeStep,
+            savedTargetProfile.safeVolumeLimitStep
+          )
+        : targetDac
+        ? clampProfileVolumeToSafeLimit(
+            targetDac.volumeStep,
+            nextKey ? nextProfilesMap[nextKey]?.safeVolumeLimitStep : undefined
+          )
+        : 75;
+
       const patchedProfiles =
         savedTargetProfile && targetDac
           ? profiles.map((d) =>
               d.id === targetDac.id
                 ? {
                     ...d,
-                    volumeStep: savedTargetProfile.volumeStep,
-                    currentDb: volumeStepToDb(savedTargetProfile.volumeStep, d),
+                    volumeStep: restoredVolStep,
+                    currentDb: volumeStepToDb(restoredVolStep, d),
                   }
                 : d
             )
@@ -683,7 +735,12 @@ export default function App() {
             ? prev.dacProfiles.map((p, i) => (i === idx ? nextProfile : p))
             : [nextProfile, ...prev.dacProfiles];
 
-        const switched = switchActiveDacWithMemory(prev, nextProfile.id, nextProfiles, true);
+        const switched = switchActiveDacWithMemory(
+          prev,
+          nextProfile.id,
+          nextProfiles,
+          detected.connectionType !== 'Bluetooth LDAC'
+        );
         resolvedStep = clampVolumeStep(
           switched.dacProfiles.find((d) => d.id === nextProfile.id)?.volumeStep ?? 75
         );
@@ -692,33 +749,42 @@ export default function App() {
       if (detected.sinkDeviceId) {
         void vesperAudio.setOutputSinkId(detected.sinkDeviceId);
       }
-      requestNativeUsbHardwareAccess();
+      if (detected.connectionType !== 'Bluetooth LDAC') {
+        requestNativeUsbHardwareAccess();
+      }
       const targetKey =
         detected.vendorId !== undefined && detected.productId !== undefined && detected.vendorId > 0
           ? `usb:${detected.vendorId}:${detected.productId}`
           : `dac:${detected.id}`;
-      const savedVol = persistedRef.current.librarySettings.autoSwitchProfilePerOutput
-        ? persistedRef.current.savedOutputProfiles?.[targetKey]?.volumeStep
+      const savedProfile = persistedRef.current.librarySettings.autoSwitchProfilePerOutput
+        ? persistedRef.current.savedOutputProfiles?.[targetKey]
         : undefined;
-      const targetStep = clampVolumeStep(savedVol ?? resolvedStep);
-      setNativeHardwareVolume(
-        targetStep,
-        detected.vendorId ?? 0,
-        detected.productId ?? 0,
-        true
+      const targetStep = clampProfileVolumeToSafeLimit(
+        savedProfile?.volumeStep ?? resolvedStep,
+        savedProfile?.safeVolumeLimitStep
       );
+      if (detected.connectionType !== 'Bluetooth LDAC') {
+        setNativeHardwareVolume(
+          targetStep,
+          detected.vendorId ?? 0,
+          detected.productId ?? 0,
+          true
+        );
+      }
       if (showBanner) {
         setUsbExclusiveBanner(
-          savedVol !== undefined
-            ? `Restored Audio Profile · ${detected.modelName}`
+          savedProfile
+            ? `Restored Audio Profile · ${detected.modelName} (Cap ${savedProfile.safeVolumeLimitStep ?? 100}%)`
+            : detected.connectionType === 'Bluetooth LDAC'
+            ? `Bluetooth Audio Active · ${detected.modelName}`
             : `USB Exclusive Bit-Perfect Enabled · ${detected.modelName}`
         );
       }
       appendLog(
         'DAC',
-        savedVol !== undefined
-          ? `USB DAC connected (${detected.modelName}); restored per-device DSP & volume.`
-          : `USB DAC connected (${detected.modelName}); USB Exclusive & Pure Bit-Perfect auto-enabled.`
+        savedProfile
+          ? `Audio output connected (${detected.modelName}); restored per-device DSP & volume cap.`
+          : `Audio output connected (${detected.modelName}); active route configured.`
       );
     },
     [appendLog, switchActiveDacWithMemory]
@@ -997,56 +1063,90 @@ export default function App() {
           ? queue
           : [track, ...queue];
 
+      userInteractedPlaybackRef.current = true;
+      vesperAudio.resetDemoClock(0);
+
+      const folderPreset =
+        persistedRef.current.librarySettings.autoSwitchFolderPreset &&
+        track.folderPath !== lastAutoAppliedFolderRef.current
+          ? persistedRef.current.savedFolderPresets?.[track.folderPath]
+          : undefined;
+      if (track.folderPath) {
+        lastAutoAppliedFolderRef.current = track.folderPath;
+      }
+      const nextDspForPlay: DspSettings = folderPreset
+        ? {
+            ...DEFAULT_DSP_SETTINGS,
+            ...folderPreset.dsp,
+            bandGains: [...folderPreset.dsp.bandGains],
+            parametricBands: folderPreset.dsp.parametricBands.map((b) => ({ ...b })),
+            mseb: { ...folderPreset.dsp.mseb },
+          }
+        : persisted.dsp;
+
+      // Dispatch hardware/audio start IMMEDIATELY inside the user gesture before React state churn
+      vesperAudio.startTrack(track, nextDspForPlay, activeDac, 0, {
+        queue: targetQueue,
+        repeatMode: persisted.repeatMode,
+        shuffle,
+        gaplessPlayback: persisted.librarySettings.gaplessPlayback,
+        skipSilence: persisted.librarySettings.skipSilence,
+        ignoreAudioFocus: persisted.librarySettings.ignoreAudioFocus ?? true,
+      });
+
       if (contextQueue && contextQueue.length > 0) {
         setQueue(contextQueue);
       } else if (!queue.some((q) => q.id === track.id)) {
         setQueue((prev) => [track, ...prev]);
       }
 
-      userInteractedPlaybackRef.current = true;
       setActiveTrackId(track.id);
       setCurrentTimeSec(0);
       currentTimeRef.current = 0;
-      vesperAudio.resetDemoClock(0);
       setAbRepeat({ aSec: null, bSec: null });
       setIsPlaying(true);
 
-      const session = { trackId: track.id, positionSec: 0, timestamp: Date.now() };
-      setPersisted((prev) => {
-        const next: PersistedState = {
-          ...prev,
-          lastPlaybackSession: session,
-          recentlyPlayedIds: [track.id, ...prev.recentlyPlayedIds.filter((id) => id !== track.id)].slice(
-            0,
-            25
-          ),
-          diagnosticLogs: [
-            ...prev.diagnosticLogs.slice(-79),
-            {
-              timestamp: new Date().toISOString(),
-              category: 'PLAYBACK',
-              message: `Started ${track.title} (${track.codec} ${track.bitDepth}bit/${track.sampleRateHz}Hz)`,
-            },
-          ],
-          trackOverrides: {
-            ...prev.trackOverrides,
-            [track.id]: {
-              ...prev.trackOverrides[track.id],
-              playCount: (prev.trackOverrides[track.id]?.playCount ?? track.playCount) + 1,
-            },
-          },
-        };
-        savePersistedState(next);
-        return next;
-      });
+      const nowMs = Date.now();
+      const session = { trackId: track.id, positionSec: 0, timestamp: nowMs };
 
-      vesperAudio.startTrack(track, persisted.dsp, activeDac, 0, {
-        queue: targetQueue,
-        repeatMode: persisted.repeatMode,
-        shuffle,
-        gaplessPlayback: persisted.librarySettings.gaplessPlayback,
-        skipSilence: persisted.librarySettings.skipSilence,
-      });
+      setPersisted((prev) => ({
+        ...prev,
+        dsp: nextDspForPlay,
+        lastPlaybackSession: session,
+        recentlyPlayedIds: [track.id, ...prev.recentlyPlayedIds.filter((id) => id !== track.id)].slice(
+          0,
+          25
+        ),
+        playHistoryEntries: [
+          {
+            id: `ph-${nowMs}-${track.id.slice(0, 8)}`,
+            trackId: track.id,
+            title: track.title,
+            artist: track.artist,
+            album: track.album,
+            playedAt: nowMs,
+          },
+          ...(prev.playHistoryEntries ?? []),
+        ].slice(0, 200),
+        diagnosticLogs: [
+          ...prev.diagnosticLogs.slice(-79),
+          {
+            timestamp: new Date().toISOString(),
+            category: 'PLAYBACK',
+            message: folderPreset
+              ? `Started ${track.title} · Applied folder EQ preset "${folderPreset.folderName}"`
+              : `Started ${track.title} (${track.codec} ${track.bitDepth}bit/${track.sampleRateHz}Hz)`,
+          },
+        ],
+        trackOverrides: {
+          ...prev.trackOverrides,
+          [track.id]: {
+            ...prev.trackOverrides[track.id],
+            playCount: (prev.trackOverrides[track.id]?.playCount ?? track.playCount) + 1,
+            lastPlayedAt: nowMs,
+          },
+        },
+      }));
     },
     [
       queue,
@@ -1056,6 +1156,7 @@ export default function App() {
       shuffle,
       persisted.librarySettings.gaplessPlayback,
       persisted.librarySettings.skipSilence,
+      persisted.librarySettings.ignoreAudioFocus,
     ]
   );
 
@@ -1078,20 +1179,21 @@ export default function App() {
       0,
       vesperAudio.getLiveTimeSec() ?? currentTimeRef.current
     );
-    if (!next) {
-      currentTimeRef.current = capturedPos;
-      setCurrentTimeSec(capturedPos);
-    }
-    setIsPlaying(next);
     vesperAudio.setPlayingState(next, currentTrack, persisted.dsp, activeDac, {
       queue,
       repeatMode: persisted.repeatMode,
       shuffle,
       gaplessPlayback: persisted.librarySettings.gaplessPlayback,
       skipSilence: persisted.librarySettings.skipSilence,
+      ignoreAudioFocus: persisted.librarySettings.ignoreAudioFocus ?? true,
       resumeAtSec: capturedPos,
     });
-    flushPlaybackSession(currentTrack.id, capturedPos);
+    if (!next) {
+      currentTimeRef.current = capturedPos;
+      setCurrentTimeSec(capturedPos);
+      flushPlaybackSession(currentTrack.id, capturedPos);
+    }
+    setIsPlaying(next);
   }, [
     currentTrack,
     isPlaying,
@@ -1102,6 +1204,7 @@ export default function App() {
     shuffle,
     persisted.librarySettings.gaplessPlayback,
     persisted.librarySettings.skipSilence,
+    persisted.librarySettings.ignoreAudioFocus,
     flushPlaybackSession,
   ]);
 
@@ -1158,6 +1261,7 @@ export default function App() {
         shuffle,
         gaplessPlayback: persisted.librarySettings.gaplessPlayback,
         skipSilence: persisted.librarySettings.skipSilence,
+        ignoreAudioFocus: persisted.librarySettings.ignoreAudioFocus ?? true,
       });
       return;
     }
@@ -1437,6 +1541,22 @@ export default function App() {
         setPendingLoudStep(null);
         return true;
       }
+      if (abxOpen) {
+        setAbxOpen(false);
+        return true;
+      }
+      if (ringtoneTrack !== null) {
+        setRingtoneTrack(null);
+        return true;
+      }
+      if (drScannerTarget !== null) {
+        setDrScannerTarget(null);
+        return true;
+      }
+      if (batchEnrichOpen) {
+        setBatchEnrichOpen(false);
+        return true;
+      }
       if (globalSyncEditorOpen) {
         setGlobalSyncEditorOpen(false);
         return true;
@@ -1491,6 +1611,10 @@ export default function App() {
     };
   }, [
     pendingLoudStep,
+    abxOpen,
+    ringtoneTrack,
+    drScannerTarget,
+    batchEnrichOpen,
     globalSyncEditorOpen,
     globalShareCardOpen,
     editingTrack,
@@ -2066,7 +2190,8 @@ export default function App() {
   };
 
   const handleSaveProfileForDac = (dac: DacDeviceProfile) => {
-    const prof = createOutputAudioProfile(dac, persisted.dsp);
+    const existingLimit = persistedRef.current.savedOutputProfiles?.[getOutputProfileKey(dac)]?.safeVolumeLimitStep;
+    const prof = createOutputAudioProfile(dac, persisted.dsp, existingLimit);
     setPersisted((prev) => ({
       ...prev,
       savedOutputProfiles: {
@@ -2077,6 +2202,24 @@ export default function App() {
     appendLog('DAC', `Saved DSP & volume profile for "${dac.name}".`);
   };
 
+  const handleUpdateSavedProfileLimit = (deviceKey: string, safeVolumeLimitStep: number) => {
+    setPersisted((prev) => {
+      const existing = prev.savedOutputProfiles?.[deviceKey];
+      if (!existing) return prev;
+      return {
+        ...prev,
+        savedOutputProfiles: {
+          ...prev.savedOutputProfiles,
+          [deviceKey]: {
+            ...existing,
+            safeVolumeLimitStep: clampProfileVolumeToSafeLimit(safeVolumeLimitStep),
+            updatedAt: Date.now(),
+          },
+        },
+      };
+    });
+  };
+
   const handleDeleteSavedProfile = (deviceKey: string) => {
     setPersisted((prev) => {
       const next = { ...(prev.savedOutputProfiles ?? {}) };
@@ -2084,6 +2227,73 @@ export default function App() {
       return { ...prev, savedOutputProfiles: next };
     });
     appendLog('DAC', `Removed saved output profile (${deviceKey}).`);
+  };
+
+  const handleSaveFolderPreset = (folderPath: string) => {
+    const preset = createFolderAudioPreset(folderPath, persistedRef.current.dsp);
+    setPersisted((prev) => ({
+      ...prev,
+      savedFolderPresets: {
+        ...(prev.savedFolderPresets ?? {}),
+        [folderPath]: preset,
+      },
+    }));
+    setScanStatusNotice(`Saved EQ/MSEB preset for folder "${preset.folderName}".`);
+    appendLog('DSP', `Saved folder auto-preset for ${folderPath}.`);
+  };
+
+  const handleClearFolderPreset = (folderPath: string) => {
+    setPersisted((prev) => {
+      const next = { ...(prev.savedFolderPresets ?? {}) };
+      delete next[folderPath];
+      return { ...prev, savedFolderPresets: next };
+    });
+    setScanStatusNotice('Removed saved folder EQ preset.');
+    appendLog('DSP', `Cleared folder auto-preset for ${folderPath}.`);
+  };
+
+  const handleApplyDrResults = (updates: Record<string, DrReplayGainResult>) => {
+    const entries = Object.entries(updates);
+    if (entries.length === 0) return;
+    setPersisted((prev) => {
+      const nextOverrides = { ...prev.trackOverrides };
+      for (const [trackId, res] of entries) {
+        nextOverrides[trackId] = {
+          ...nextOverrides[trackId],
+          replayGainTrackDb: res.trackGainDb,
+          replayGainTrackPeak: res.trackPeak,
+          drScore: res.drScore,
+          truePeakDb: res.truePeakDb,
+        };
+      }
+      return { ...prev, trackOverrides: nextOverrides };
+    });
+    setScanStatusNotice(`Saved Dynamic Range & ReplayGain scores for ${entries.length} tracks.`);
+    appendLog('SCAN', `DR & ReplayGain scan stored results for ${entries.length} tracks.`);
+  };
+
+  const handleApplyBatchEnrich = (result: BatchEnrichResult) => {
+    setPersisted((prev) => {
+      const nextOverrides = { ...prev.trackOverrides };
+      for (const [trackId, artUrl] of Object.entries(result.artUpdates)) {
+        nextOverrides[trackId] = {
+          ...nextOverrides[trackId],
+          artUrl,
+        };
+      }
+      for (const [trackId, lyr] of Object.entries(result.lyricsUpdates)) {
+        nextOverrides[trackId] = {
+          ...nextOverrides[trackId],
+          lrcLyrics: lyr.lrcLyrics,
+          plainLyrics: lyr.plainLyrics,
+          lyricsSource: lyr.lyricsSource,
+        };
+      }
+      return { ...prev, trackOverrides: nextOverrides };
+    });
+    const msg = `Enriched ${result.foundArtCount} album covers & ${result.foundLyricsCount} lyrics offline.`;
+    setScanStatusNotice(msg);
+    appendLog('SCAN', msg);
   };
 
   const handleReorderQueue = (fromIdx: number, toIdx: number) => {
@@ -2152,108 +2362,6 @@ export default function App() {
     appendLog('SCAN', `Batch Tag Auto-Fix updated ${fixes.length} tracks.`);
   };
 
-  const handleCloudSignIn = async () => {
-    setCloudSyncBusy(true);
-    setCloudSyncStatus(null);
-    try {
-      const user = await signInCloudBackupUser();
-      setCloudUser(user);
-      setCloudSyncStatus(`Signed in as ${user.email || user.displayName || 'Google Account'}.`);
-    } catch (err) {
-      setCloudSyncStatus(err instanceof Error ? err.message : 'Google Sign-In failed.');
-    } finally {
-      setCloudSyncBusy(false);
-    }
-  };
-
-  const handleCloudSignOut = async () => {
-    setCloudSyncBusy(true);
-    try {
-      await signOutFirebase();
-      setCloudUser(null);
-      setCloudSyncStatus('Signed out of Cloud Sync.');
-    } finally {
-      setCloudSyncBusy(false);
-    }
-  };
-
-  const handleCloudSaveBackup = async () => {
-    if (!cloudUser) return;
-    setCloudSyncBusy(true);
-    setCloudSyncStatus(null);
-    try {
-      const res = await saveUserCloudBackup(cloudUser, persistedRef.current);
-      const formattedTime = new Date(res.updatedAtIso).toLocaleString();
-      setCloudLastSyncedAt(formattedTime);
-      setCloudSyncStatus(
-        `Backed up ${res.playlistCount} playlists, ${res.presetCount} custom EQ presets, DSP & theme to cloud.`
-      );
-      appendLog('SCAN', `Saved cloud backup (${res.playlistCount} playlists, ${res.presetCount} EQ presets).`);
-    } catch (err) {
-      setCloudSyncStatus(err instanceof Error ? err.message : 'Cloud backup save failed.');
-    } finally {
-      setCloudSyncBusy(false);
-    }
-  };
-
-  const handleCloudRestoreBackup = async () => {
-    if (!cloudUser) return;
-    setCloudSyncBusy(true);
-    setCloudSyncStatus(null);
-    try {
-      const cloud = await loadUserCloudBackup(cloudUser);
-      if (!cloud) {
-        setCloudSyncStatus('No cloud backup found for this Google account yet.');
-        return;
-      }
-      setPersisted((prev) => {
-        const mergedOverrides = { ...prev.trackOverrides };
-        for (const r of cloud.trackRatings) {
-          mergedOverrides[r.trackId] = {
-            ...mergedOverrides[r.trackId],
-            ...(r.rating > 0 ? { rating: r.rating } : {}),
-            ...(r.lyricsOffsetMs !== 0 ? { lyricsOffsetMs: r.lyricsOffsetMs } : {}),
-          };
-        }
-        const mergedPresets = [
-          ...DEFAULT_EQ_PRESETS,
-          ...cloud.eqPresets.filter((cp) => !DEFAULT_EQ_PRESETS.some((dp) => dp.id === cp.id)),
-        ];
-        return {
-          ...prev,
-          savedCustomPlaylists: cloud.playlists,
-          eqPresets: mergedPresets,
-          dsp: {
-            ...prev.dsp,
-            ...cloud.dsp,
-          },
-          trackOverrides: mergedOverrides,
-          librarySettings: {
-            ...prev.librarySettings,
-            theme: {
-              ...prev.librarySettings.theme,
-              ...cloud.theme,
-              // Preserve local binary assets that aren't stored in Firestore
-              customWallpaperDataUrl: prev.librarySettings.theme.customWallpaperDataUrl,
-              customFontDataUrl: prev.librarySettings.theme.customFontDataUrl,
-              customFontName: prev.librarySettings.theme.customFontName,
-            },
-          },
-        };
-      });
-      const formattedTime = new Date(cloud.updatedAtIso).toLocaleString();
-      setCloudLastSyncedAt(formattedTime);
-      setCloudSyncStatus(
-        `Restored ${cloud.playlists.length} playlists, ${cloud.eqPresets.length} custom EQ presets, DSP & theme.`
-      );
-      appendLog('SCAN', `Restored cloud backup (${cloud.playlists.length} playlists, ${cloud.eqPresets.length} EQ presets).`);
-    } catch (err) {
-      setCloudSyncStatus(err instanceof Error ? err.message : 'Cloud backup restore failed.');
-    } finally {
-      setCloudSyncBusy(false);
-    }
-  };
-
   const handleAdjustLyricsOffset = (trackId: string, deltaMs: number) => {
     setPersisted((prev) => {
       const currentOffset = prev.trackOverrides[trackId]?.lyricsOffsetMs ?? 0;
@@ -2313,27 +2421,39 @@ export default function App() {
   };
 
   const handleExportBackup = () => {
-    const blob = new Blob([JSON.stringify(persisted, null, 2)], { type: 'application/json' });
+    const json = serializeLocalBackup(persistedRef.current);
+    const fileName = `verspor-phone-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    const nativePath = saveNativeLocalBackup(json, fileName);
+    if (nativePath) {
+      setBackupStatusMessage(`Backup saved locally on phone: ${nativePath}`);
+      appendLog('SCAN', `Saved phone-local backup (${nativePath}).`);
+      return;
+    }
+    const blob = new Blob([json], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'vesper-hifi-backup.json';
+    a.download = fileName;
     a.click();
     URL.revokeObjectURL(url);
+    setBackupStatusMessage(`Saved local phone backup file (${fileName}).`);
+    appendLog('SCAN', `Exported local phone backup (${fileName}).`);
   };
 
   const handleImportBackup = async (file: File) => {
     try {
       const text = await file.text();
-      const parsed = JSON.parse(text) as Partial<PersistedState>;
-      if (parsed.dsp && parsed.librarySettings) {
-        setPersisted((prev) => ({
-          ...prev,
-          ...parsed,
-        }));
+      const res = parseLocalBackup(text, persistedRef.current);
+      if (res.ok) {
+        setPersisted(res.state);
+        savePersistedState(res.state);
+        setBackupStatusMessage(res.summary);
+        appendLog('SCAN', res.summary);
+      } else {
+        setBackupStatusMessage(res.error);
       }
     } catch {
-      // Ignore malformed JSON backup
+      setBackupStatusMessage('Failed to read backup file from device storage.');
     }
   };
 
@@ -2471,7 +2591,14 @@ export default function App() {
   }
 
   const isMaterial = theme.appStyle === 'material';
-  const rootSurfaceClass = isMaterial
+  const customRootSurface = resolveRootSurfacePalette(theme.appStyle, effectiveThemeMode);
+  const useAmbientBackdrop =
+    theme.appStyle === 'mornye' || theme.appStyle === 'midnight-matcha';
+  const rootSurfaceClass = customRootSurface
+    ? effectiveThemeMode === 'light'
+      ? 'text-slate-900'
+      : 'text-zinc-100'
+    : isMaterial
     ? effectiveThemeMode === 'light'
       ? 'text-slate-900'
       : 'text-zinc-100'
@@ -2484,12 +2611,32 @@ export default function App() {
   return (
     <div
       className={`relative min-h-screen overflow-x-hidden transition-colors duration-200 ${rootSurfaceClass}`}
-      style={isMaterial ? { backgroundColor: 'var(--mat-bg)' } : undefined}
+      style={
+        customRootSurface
+          ? { backgroundColor: customRootSurface.bg }
+          : isMaterial
+          ? { backgroundColor: 'var(--mat-bg)' }
+          : undefined
+      }
     >
       {splashVisible && <SplashScreen onComplete={() => setSplashVisible(false)} />}
 
+      {/* Warm Tube radial filament glow (zero-lag CSS gradient) */}
+      {theme.appStyle === 'warm-tube' && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-0"
+          style={{
+            background:
+              effectiveThemeMode === 'light'
+                ? 'radial-gradient(circle at 50% -10%, rgba(245, 158, 11, 0.14), transparent 55%)'
+                : 'radial-gradient(circle at 50% -12%, rgba(245, 158, 11, 0.18), transparent 58%)',
+          }}
+        />
+      )}
+
       {/* Ultra-clear Frosted Crystal Backdrop: Ambient Glow, Music-Reactive Live Mesh, or Custom Wallpaper */}
-      {!isMaterial && (
+      {useAmbientBackdrop && (
         <AmbientBackdrop
           backgroundStyle={theme.backgroundStyle ?? 'ambient'}
           effectiveThemeMode={effectiveThemeMode}
@@ -2631,6 +2778,7 @@ export default function App() {
                 setSettingsSubPage('stats');
                 setActiveSection('settings');
               }}
+              playHistoryEntries={persisted.playHistoryEntries}
             />
           )}
 
@@ -2683,6 +2831,15 @@ export default function App() {
               onDeletePlaylist={handleDeletePlaylist}
               onUpdatePlaylistTracks={handleUpdatePlaylistTracks}
               onOpenBatchTagFix={() => setBatchTagFixOpen(true)}
+              savedFolderPresets={persisted.savedFolderPresets}
+              onSaveFolderPreset={handleSaveFolderPreset}
+              onClearFolderPreset={handleClearFolderPreset}
+              onOpenDrScanner={(tracksToScan, scopeTitle) =>
+                setDrScannerTarget({ tracks: tracksToScan, scopeTitle })
+              }
+              onOpenBatchEnrich={() => setBatchEnrichOpen(true)}
+              onOpenAbxTest={() => setAbxOpen(true)}
+              onCutRingtone={(t) => setRingtoneTrack(t)}
             />
           )}
 
@@ -2763,6 +2920,8 @@ export default function App() {
                 handleUpdateLibrarySettings({ lockQueue: !persisted.librarySettings.lockQueue })
               }
               onSetVolumeStep={handleSetVolumeStep}
+              onCutRingtone={(t) => setRingtoneTrack(t)}
+              onOpenAbxTest={() => setAbxOpen(true)}
               usbDacConnected={Boolean(detectedUsbDacs.length > 0 || getNativeUsbHardwareStatus()?.usbConnected)}
               onBack={() => setActiveSection(lastNonPlayerSectionRef.current)}
             />
@@ -2776,6 +2935,13 @@ export default function App() {
               savedProfileDeviceName={
                 persisted.savedOutputProfiles?.[getOutputProfileKey(activeDac)] ? activeDac.name : null
               }
+              currentFolderPath={currentTrack?.folderPath ?? null}
+              hasSavedFolderPreset={Boolean(
+                currentTrack?.folderPath && persisted.savedFolderPresets?.[currentTrack.folderPath]
+              )}
+              onSaveFolderPreset={handleSaveFolderPreset}
+              onClearFolderPreset={handleClearFolderPreset}
+              onOpenAbxTest={() => setAbxOpen(true)}
               accentColor={effectiveAccent}
               accentInkColor={accentInkColor}
               onChangeDsp={handleUpdateDsp}
@@ -2815,6 +2981,8 @@ export default function App() {
               }
               onSaveProfileForDac={handleSaveProfileForDac}
               onDeleteSavedProfile={handleDeleteSavedProfile}
+              onUpdateSavedProfileLimit={handleUpdateSavedProfileLimit}
+              onOpenAbxTest={() => setAbxOpen(true)}
               onBack={() => setActiveSection(lastSubReturnSectionRef.current)}
             />
           )}
@@ -2824,6 +2992,10 @@ export default function App() {
               settings={persisted.librarySettings}
               dsp={persisted.dsp}
               activeDac={activeDac}
+              repeatMode={repeatMode}
+              onSelectRepeatMode={(mode: RepeatMode) =>
+                setPersisted((prev) => ({ ...prev, repeatMode: mode }))
+              }
               allRawTracks={allRawTracks}
               activeTracks={activeTracks}
               localTrackCount={localImportedTracks.length}
@@ -2856,14 +3028,7 @@ export default function App() {
               apkDownloadProgress={apkDownloadProgress}
               onCheckUpdates={() => void refreshRemoteConfig()}
               onInstallUpdate={handleInstallAppUpdate}
-              cloudUser={cloudUser}
-              cloudSyncBusy={cloudSyncBusy}
-              cloudSyncStatus={cloudSyncStatus}
-              cloudLastSyncedAt={cloudLastSyncedAt}
-              onCloudSignIn={() => void handleCloudSignIn()}
-              onCloudSignOut={() => void handleCloudSignOut()}
-              onCloudSaveBackup={() => void handleCloudSaveBackup()}
-              onCloudRestoreBackup={() => void handleCloudRestoreBackup()}
+              backupStatusMessage={backupStatusMessage}
             />
           )}
         </main>
@@ -3104,6 +3269,51 @@ export default function App() {
           accentColor={effectiveAccent}
           onClose={() => setGlobalShareCardOpen(false)}
         />
+
+        {abxOpen && (
+          <AbxTestModal
+            track={currentTrack}
+            accentColor={effectiveAccent}
+            accentInkColor={accentInkColor}
+            onPauseMainPlayer={() => {
+              if (isPlaying) handleTogglePlay();
+            }}
+            onClose={() => setAbxOpen(false)}
+          />
+        )}
+
+        {ringtoneTrack && (
+          <RingtoneCutterModal
+            track={ringtoneTrack}
+            accentColor={effectiveAccent}
+            accentInkColor={accentInkColor}
+            onPauseMainPlayer={() => {
+              if (isPlaying) handleTogglePlay();
+            }}
+            onClose={() => setRingtoneTrack(null)}
+          />
+        )}
+
+        {drScannerTarget && (
+          <DrScannerModal
+            scopeTitle={drScannerTarget.scopeTitle}
+            tracks={drScannerTarget.tracks}
+            accentColor={effectiveAccent}
+            accentInkColor={accentInkColor}
+            onApplyResults={handleApplyDrResults}
+            onClose={() => setDrScannerTarget(null)}
+          />
+        )}
+
+        {batchEnrichOpen && (
+          <BatchEnrichModal
+            tracks={activeTracks}
+            accentColor={effectiveAccent}
+            accentInkColor={accentInkColor}
+            onApplyEnrichment={handleApplyBatchEnrich}
+            onClose={() => setBatchEnrichOpen(false)}
+          />
+        )}
       </div>
     </div>
   );

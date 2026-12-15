@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { ArrowLeft, BookmarkPlus, Check, Cpu, Minus, Plus, ShieldCheck, Trash2, Unlock, Usb, Volume2 } from 'lucide-react';
+import { memo, useEffect, useState } from 'react';
+import { ArrowLeft, BookmarkPlus, Check, Cpu, FlaskConical, Minus, Plus, ShieldCheck, Trash2, Unlock, Usb, Volume2 } from 'lucide-react';
 import {
   getNativeUsbHardwareStatus,
   requestNativeUsbHardwareAccess,
@@ -40,10 +40,12 @@ interface UsbDacViewProps {
   onToggleAutoSwitchProfile?: () => void;
   onSaveProfileForDac?: (dac: DacDeviceProfile) => void;
   onDeleteSavedProfile?: (deviceKey: string) => void;
+  onUpdateSavedProfileLimit?: (deviceKey: string, safeVolumeLimitStep: number) => void;
+  onOpenAbxTest?: () => void;
   onBack: () => void;
 }
 
-export function UsbDacView({
+export const UsbDacView = memo(function UsbDacView({
   devices,
   activeDac,
   detectedUsbDacs,
@@ -65,6 +67,8 @@ export function UsbDacView({
   onToggleAutoSwitchProfile,
   onSaveProfileForDac,
   onDeleteSavedProfile,
+  onUpdateSavedProfileLimit,
+  onOpenAbxTest,
   onBack,
 }: UsbDacViewProps) {
   const [webUsbStatus, setWebUsbStatus] = useState<string | null>(null);
@@ -143,6 +147,16 @@ export function UsbDacView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {onOpenAbxTest && (
+            <button
+              type="button"
+              onClick={onOpenAbxTest}
+              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-slate-200 dark:border-white/[0.12] bg-white/85 dark:bg-white/[0.06] px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-zinc-100 whitespace-nowrap hover:bg-white dark:hover:bg-white/[0.1]"
+            >
+              <FlaskConical className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
+              <span>ABX Lossless Test</span>
+            </button>
+          )}
           {hasRedactedAudioOutputs && (
             <button
               type="button"
@@ -208,7 +222,10 @@ export function UsbDacView({
           <div className="flex items-center gap-2 font-medium text-slate-900 dark:text-zinc-100 min-w-0">
             <Usb className="h-4 w-4 shrink-0" style={{ color: accentColor }} aria-hidden="true" />
             <span className="truncate">
-              USB DAC Connected: <strong>{detectedUsbDacs[0].modelName}</strong>
+              {detectedUsbDacs[0].connectionType === 'Bluetooth LDAC'
+                ? 'Bluetooth Audio Connected: '
+                : 'USB DAC Connected: '}
+              <strong>{detectedUsbDacs[0].modelName}</strong>
               {detectedUsbDacs[0].chipsetHint ? ` · ${detectedUsbDacs[0].chipsetHint}` : ''}
             </span>
           </div>
@@ -762,37 +779,60 @@ export function UsbDacView({
               )}
 
               {Object.values(savedOutputProfiles).length > 0 && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   {Object.values(savedOutputProfiles).map((prof) => {
                     const activeKey = getOutputProfileKey(activeDac);
                     const isCurrent = prof.deviceKey === activeKey;
+                    const limitStep = prof.safeVolumeLimitStep ?? 100;
                     return (
                       <div
                         key={prof.deviceKey}
-                        className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-xs ${
+                        className={`rounded-xl border px-3 py-2.5 text-xs space-y-2 ${
                           isCurrent
                             ? 'border-blue-500/40 bg-blue-500/10'
                             : 'border-slate-200/80 dark:border-white/[0.08] bg-slate-50/70 dark:bg-black/25'
                         }`}
                       >
-                        <div className="min-w-0">
-                          <div className="truncate font-semibold text-slate-900 dark:text-zinc-100">
-                            {prof.deviceName}
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="truncate font-semibold text-slate-900 dark:text-zinc-100">
+                              {prof.deviceName}
+                            </div>
+                            <div className="truncate text-[11px] text-slate-500 dark:text-zinc-400 tabular-nums">
+                              {prof.dsp.pureMode ? 'Pure Direct' : `${prof.dsp.eqMode.toUpperCase()} DSP`} · Vol{' '}
+                              {prof.volumeStep}% · Limit {limitStep}%
+                            </div>
                           </div>
-                          <div className="truncate text-[11px] text-slate-500 dark:text-zinc-400 tabular-nums">
-                            {prof.dsp.pureMode ? 'Pure Direct' : `${prof.dsp.eqMode.toUpperCase()} DSP`} · Vol{' '}
-                            {prof.volumeStep}%
-                          </div>
+                          {onDeleteSavedProfile && (
+                            <button
+                              type="button"
+                              onClick={() => onDeleteSavedProfile(prof.deviceKey)}
+                              aria-label={`Delete saved profile for ${prof.deviceName}`}
+                              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-rose-500/15 hover:text-rose-500"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                          )}
                         </div>
-                        {onDeleteSavedProfile && (
-                          <button
-                            type="button"
-                            onClick={() => onDeleteSavedProfile(prof.deviceKey)}
-                            aria-label={`Delete saved profile for ${prof.deviceName}`}
-                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-rose-500/15 hover:text-rose-500"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          </button>
+                        {onUpdateSavedProfileLimit && (
+                          <div className="flex items-center gap-2.5 pt-0.5">
+                            <span className="text-[10px] font-medium text-slate-500 dark:text-zinc-400 shrink-0">
+                              Safe Vol Cap
+                            </span>
+                            <input
+                              type="range"
+                              min={40}
+                              max={100}
+                              step={5}
+                              aria-label={`Safe volume limit for ${prof.deviceName}`}
+                              value={limitStep}
+                              onChange={(e) => onUpdateSavedProfileLimit(prof.deviceKey, Number(e.target.value))}
+                              className="vesper-slider flex-1 min-w-0"
+                            />
+                            <span className="font-mono text-[10px] tabular-nums text-slate-700 dark:text-zinc-200 w-8 text-right">
+                              {limitStep}%
+                            </span>
+                          </div>
                         )}
                       </div>
                     );
@@ -805,4 +845,4 @@ export function UsbDacView({
       </div>
     </section>
   );
-}
+});

@@ -11,6 +11,7 @@ interface WaveformSeekbarProps {
   currentTimeSec: number;
   accentColor: string;
   abRepeat: { aSec: number | null; bSec: number | null };
+  compact?: boolean;
   onScrubStart?: () => void;
   onScrubChange?: (sec: number) => void;
   onSeek: (sec: number) => void;
@@ -24,6 +25,7 @@ export function WaveformSeekbar({
   currentTimeSec,
   accentColor,
   abRepeat,
+  compact = false,
   onScrubStart,
   onScrubChange,
   onSeek,
@@ -135,7 +137,9 @@ export function WaveformSeekbar({
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerCancel}
         onKeyDown={handleKeyDown}
-        className="relative flex h-12 min-h-[44px] w-full cursor-pointer touch-none select-none items-center gap-[2px] rounded-xl px-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+        className={`relative flex ${
+          compact ? 'h-9 min-h-[36px]' : 'h-12 min-h-[44px]'
+        } w-full cursor-pointer touch-none select-none items-center gap-[2px] rounded-xl px-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400`}
       >
         {/* A-B Loop Range Highlight */}
         {aRatio !== null && bRatio !== null && bRatio > aRatio && (

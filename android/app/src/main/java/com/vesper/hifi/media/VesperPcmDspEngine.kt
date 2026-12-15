@@ -79,7 +79,8 @@ class VesperPcmDspEngine(
     val gaplessPlayback: Boolean = true,
     val pitchSemitones: Float = 0.0f,
     val reverbPreset: String = "off",
-    val reverbWetPct: Double = 0.0
+    val reverbWetPct: Double = 0.0,
+    val ignoreAudioFocus: Boolean = true
   )
 
   private class BiquadFilter {
@@ -964,7 +965,6 @@ class VesperPcmDspEngine(
     val targetRate = chooseTargetSampleRate(sourceSampleRate, cfg, dev)
 
     val wantBitPerfectDriver = cfg.bitPerfectEnabled && cfg.driverPath != "Android AudioTrack"
-    val wantLowLatency = cfg.driverPath == "Path B (Custom NDK libusb UAC2)" || cfg.usbBufferMs <= 20
 
     val existing = audioTrack
     val targetDevId = dev?.id ?: -1
@@ -1006,7 +1006,7 @@ class VesperPcmDspEngine(
     var mixerBypassEngaged = false
     var mixerLabel = when {
       cfg.driverPath == "Android AudioTrack" -> "Shared OS AudioTrack"
-      isUsbDev && cfg.driverPath == "Path B (Custom NDK libusb UAC2)" -> "Direct UAC2 USB Control + Low-Latency"
+      isUsbDev && cfg.driverPath == "Path B (Custom NDK libusb UAC2)" -> "Direct UAC2 USB Hardware Control"
       isUsbDev -> "USB Exclusive Direct PCM"
       else -> "64-bit Float Studio Engine"
     }
@@ -1050,9 +1050,10 @@ class VesperPcmDspEngine(
           AudioFormat.ENCODING_PCM_24BIT_PACKED -> 3
           else -> 2
         }
-        val targetMs = if (cfg.driverPath == "Android AudioTrack") max(60, cfg.usbBufferMs) else cfg.usbBufferMs.coerceIn(10, 80)
+        // Never route Hi-Fi / USB-C DAC audio through Android FastMixer (LOW_LATENCY), which triggers resampling & buffer underrun distortion.
+        val targetMs = max(85, cfg.usbBufferMs)
         val desiredBytes = ((rate.toLong() * bytesPerFrame * targetMs) / 1000L).toInt()
-        val bufSize = max(minBuf * 2, desiredBytes.coerceAtLeast(8192))
+        val bufSize = max(minBuf * 3, desiredBytes.coerceAtLeast(16384))
         val format = AudioFormat.Builder()
           .setSampleRate(rate)
           .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
@@ -1063,9 +1064,6 @@ class VesperPcmDspEngine(
           .setAudioFormat(format)
           .setBufferSizeInBytes(bufSize)
           .setTransferMode(AudioTrack.MODE_STREAM)
-        if (wantLowLatency && !mixerBypassEngaged) {
-          builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
-        }
         val track = builder.build()
         if (track.state == AudioTrack.STATE_INITIALIZED) track else {
           track.release()
@@ -1109,7 +1107,8 @@ class VesperPcmDspEngine(
         } else {
           1.0f
         }
-        if (abs(nextSpeed - 1.0f) > 0.005f || abs(nextPitch - 1.0f) > 0.005f || !mixerBypassEngaged) {
+        // Only attach PlaybackParams when pitch/speed actually deviates from 1.0x so OEM Sonic/TSM stays disengaged
+        if (abs(nextSpeed - 1.0f) > 0.005f || abs(nextPitch - 1.0f) > 0.005f) {
           val params = PlaybackParams().apply {
             speed = nextSpeed
             pitch = nextPitch
@@ -1198,8 +1197,9 @@ class VesperPcmDspEngine(
     val bal = cfg.balance.coerceIn(-1.0, 1.0)
     val balGainL = if (bal > 0.0) (1.0 - bal).coerceIn(0.0, 1.0) else 1.0
     val balGainR = if (bal < 0.0) (1.0 + bal).coerceIn(0.0, 1.0) else 1.0
-    val boostDb = (if (cfg.gainMode == "high") 3.0 else 0.0) + cfg.maxVolumeBoostDb.coerceIn(0.0, 6.0)
-    val extraBoostLin = if (!cfg.pureMode || boostDb > 0.05) 10.0.pow(boostDb / 20.0) else 1.0
+    // In Pure Mode or when DAC handles hardware gain, never overdrive digital 0dBFS samples into clipping/limiter distortion
+    val boostDb = if (cfg.pureMode) 0.0 else cfg.maxVolumeBoostDb.coerceIn(0.0, 6.0)
+    val extraBoostLin = if (boostDb > 0.05) 10.0.pow(boostDb / 20.0) else 1.0
     val digGain = cfg.digitalGainLinear.coerceIn(0.0, 1.0) * sleepFadeFactor.coerceIn(0.0, 1.0) * extraBoostLin
     val reverbActive = !cfg.pureMode && !useSystemEq && cfg.reverbPreset != "off" && cfg.reverbWetPct > 0.5
     val reverbWet = (cfg.reverbWetPct.coerceIn(0.0, 60.0) / 100.0)
@@ -1281,8 +1281,8 @@ class VesperPcmDspEngine(
           r = r.coerceIn(-1.0, 1.0)
         }
       } else {
-        l = if (extraBoostLin > 1.01) softLimit(l * digGain) else (l * digGain).coerceIn(-1.0, 1.0)
-        r = if (extraBoostLin > 1.01) softLimit(r * digGain) else (r * digGain).coerceIn(-1.0, 1.0)
+        l = (l * digGain).coerceIn(-1.0, 1.0)
+        r = (r * digGain).coerceIn(-1.0, 1.0)
       }
 
       sumSqL += l * l
@@ -1292,8 +1292,8 @@ class VesperPcmDspEngine(
     }
 
     val blockRms = sqrt((sumSqL + sumSqR) / max(1, frameCount * 2))
-    liveRmsL = min(1.0, sqrt(sumSqL / frameCount) * 2.8)
-    liveRmsR = min(1.0, sqrt(sumSqR / frameCount) * 2.8)
+    liveRmsL = min(1.0, sqrt(sumSqL / frameCount) * 3.4)
+    liveRmsR = min(1.0, sqrt(sumSqR / frameCount) * 3.4)
 
     if (cfg.skipSilence) {
       if (!hasAudibleStart && currentPositionMs < 10000L && blockRms < 0.0022) {
@@ -1538,8 +1538,9 @@ class VesperPcmDspEngine(
         if (db > maxPeakDb) maxPeakDb = db
       }
     }
+    // Apply balanced smart headroom so MSEB/EQ retains full musical contrast while soft limiter guards transient peaks
     val positiveBoostDb = max(0.0, maxPeakDb + max(0.0, cfg.replayGainDb))
-    computedAutoHeadroomDb = if (positiveBoostDb > 0.3) -min(18.0, positiveBoostDb + 0.5) else 0.0
+    computedAutoHeadroomDb = if (positiveBoostDb > 1.0) -min(5.5, (positiveBoostDb - 0.5) * 0.45) else 0.0
   }
 
   private fun resetFilterHistory() {
@@ -1627,7 +1628,8 @@ class VesperPcmDspEngine(
         gaplessPlayback = obj.optBoolean("gaplessPlayback", true),
         pitchSemitones = obj.optDouble("pitchSemitones", 0.0).toFloat().coerceIn(-12f, 12f),
         reverbPreset = obj.optString("reverbPreset", "off"),
-        reverbWetPct = obj.optDouble("reverbWetPct", 0.0).coerceIn(0.0, 60.0)
+        reverbWetPct = obj.optDouble("reverbWetPct", 0.0).coerceIn(0.0, 60.0),
+        ignoreAudioFocus = obj.optBoolean("ignoreAudioFocus", true)
       )
     }
   }

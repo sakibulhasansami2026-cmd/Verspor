@@ -24,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { ACCENT_PRESETS, MATERIAL_PALETTES, PLAYER_LAYOUT_OPTIONS } from '../../core/seedLibrary';
+import { getAppStyleDescriptor, OTHER_APP_STYLES } from '../../core/themeStyles';
 import type {
   AppLanguage,
   AppStyle,
@@ -33,6 +34,7 @@ import type {
   PlayerLayout,
   ThemeMode,
   ThemeSettings,
+  VisualizerMode,
 } from '../../core/types';
 
 interface AppearanceSettingsPageProps {
@@ -91,6 +93,8 @@ export function AppearanceSettingsPage({
   const [wallpaperError, setWallpaperError] = useState<string | null>(null);
   const theme = settings.theme;
   const isMaterial = theme.appStyle === 'material';
+  const styleDescriptor = getAppStyleDescriptor(theme.appStyle);
+  const supportsGlass = styleDescriptor.supportsGlassControls;
   const activePalette =
     MATERIAL_PALETTES.find((p) => p.id === theme.materialPaletteId) ?? MATERIAL_PALETTES[0];
 
@@ -268,6 +272,73 @@ export function AppearanceSettingsPage({
           })}
         </div>
 
+        {/* Others: 5 Signature Interface Architectures */}
+        <div className="pt-2 space-y-2">
+          <div className="flex items-baseline justify-between px-1">
+            <span className="text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-zinc-300">
+              Others
+            </span>
+            <span className="text-[11px] text-slate-500 dark:text-zinc-400">
+              5 distinct layouts &amp; typography
+            </span>
+          </div>
+          <div className="vesper-glass overflow-hidden rounded-3xl divide-y divide-slate-200/70 dark:divide-white/[0.06]">
+            {OTHER_APP_STYLES.map((style) => {
+              const active = theme.appStyle === style.id;
+              return (
+                <button
+                  key={style.id}
+                  type="button"
+                  onClick={() =>
+                    onUpdateTheme({
+                      appStyle: style.id,
+                      mode: style.recommendedMode,
+                      accentColor: style.defaultAccent,
+                      dynamicFromArt: false,
+                    })
+                  }
+                  className="flex w-full min-h-[62px] items-center justify-between gap-3 px-5 py-3 text-left hover:bg-slate-50 dark:hover:bg-white/[0.03]"
+                >
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <div
+                      aria-hidden="true"
+                      className="grid h-9 w-9 shrink-0 grid-cols-3 overflow-hidden rounded-xl border border-black/15 dark:border-white/15 shadow-sm"
+                    >
+                      <span style={{ backgroundColor: style.previewSwatches[0] }} />
+                      <span style={{ backgroundColor: style.previewSwatches[1] }} />
+                      <span style={{ backgroundColor: style.previewSwatches[2] }} />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className="font-display text-base font-medium truncate"
+                          style={active ? { color: accentColor } : undefined}
+                        >
+                          {style.label}
+                        </span>
+                        <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 dark:text-zinc-500 shrink-0">
+                          {style.recommendedMode}
+                        </span>
+                      </div>
+                      <div className="text-xs text-slate-500 dark:text-zinc-400 line-clamp-1">
+                        {style.tagline}
+                      </div>
+                    </div>
+                  </div>
+                  {active && (
+                    <span
+                      className="flex h-6 w-6 items-center justify-center rounded-full shrink-0"
+                      style={{ backgroundColor: accentColor, color: '#ffffff' }}
+                    >
+                      <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         {/* Live Interactive Style Preview Card */}
         {isMaterial ? (
           <div
@@ -328,21 +399,44 @@ export function AppearanceSettingsPage({
           </div>
         ) : (
           <div className="vesper-glass rounded-3xl p-5 space-y-4">
-            <div className="space-y-1">
-              <div className="font-display text-2xl font-bold text-slate-900 dark:text-zinc-50">
-                Library
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-1 min-w-0">
+                <div className="font-display text-2xl font-bold text-slate-900 dark:text-zinc-50 truncate">
+                  {styleDescriptor.label}
+                </div>
+                <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-zinc-300">
+                  <Library className="h-3.5 w-3.5 shrink-0" style={{ color: accentColor }} aria-hidden="true" />
+                  <span className="truncate">{styleDescriptor.tagline}</span>
+                </div>
               </div>
-              <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-zinc-300">
-                <Library className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
-                <span>Verspor Glass</span>
+              <div className="flex items-center gap-1 shrink-0 pt-1">
+                {styleDescriptor.previewSwatches.map((hex) => (
+                  <span
+                    key={hex}
+                    className="h-4 w-4 rounded-full border border-black/15 dark:border-white/20"
+                    style={{ backgroundColor: hex }}
+                  />
+                ))}
               </div>
             </div>
 
             <div
-              className="grid grid-cols-3 rounded-full p-1 border backdrop-blur-md"
+              className={`grid grid-cols-3 p-1 border ${
+                theme.appStyle === 'obsidian-studio' || theme.appStyle === 'walkman-retro'
+                  ? 'rounded-lg'
+                  : theme.appStyle === 'nordic-paper' || theme.appStyle === 'warm-tube'
+                  ? 'rounded-xl'
+                  : 'rounded-full backdrop-blur-md'
+              }`}
               style={{
-                backgroundColor: `rgba(255, 255, 255, ${(0.03 + (1 - clarityFraction) * 0.09).toFixed(3)})`,
-                borderColor: theme.glassOutlines ? 'rgba(255, 255, 255, 0.18)' : 'transparent',
+                backgroundColor: supportsGlass
+                  ? `rgba(255, 255, 255, ${(0.03 + (1 - clarityFraction) * 0.09).toFixed(3)})`
+                  : 'var(--theme-surface-alt)',
+                borderColor: supportsGlass
+                  ? theme.glassOutlines
+                    ? 'rgba(255, 255, 255, 0.18)'
+                    : 'transparent'
+                  : 'var(--theme-border)',
               }}
             >
               <div className="flex flex-col items-center justify-center py-2 text-[10px] text-slate-500 dark:text-zinc-400">
@@ -350,7 +444,13 @@ export function AppearanceSettingsPage({
                 <span>Home</span>
               </div>
               <div
-                className="flex flex-col items-center justify-center rounded-full py-2 text-[10px] font-semibold bg-slate-900/10 dark:bg-white/[0.12]"
+                className={`flex flex-col items-center justify-center py-2 text-[10px] font-semibold bg-slate-900/10 dark:bg-white/[0.12] ${
+                  theme.appStyle === 'obsidian-studio' || theme.appStyle === 'walkman-retro'
+                    ? 'rounded-md'
+                    : theme.appStyle === 'nordic-paper' || theme.appStyle === 'warm-tube'
+                    ? 'rounded-lg'
+                    : 'rounded-full'
+                }`}
                 style={{ color: accentColor }}
               >
                 <Library className="h-4 w-4 mb-0.5" aria-hidden="true" />
@@ -472,94 +572,98 @@ export function AppearanceSettingsPage({
               />
             </div>
 
-            {/* Glass Transparency Live Preview & Slider */}
-            <div className="space-y-3 border-t border-slate-200/70 dark:border-white/[0.06] pt-4">
-              <div>
-                <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
-                  Glass transparency
-                </div>
-                <p className="text-xs text-slate-500 dark:text-zinc-400">
-                  Adjust panel transparency from tinted (0%) to pure see-through crystal (100%) in both blur and no-blur modes.
-                </p>
-              </div>
-
-              <div
-                className="relative overflow-hidden rounded-2xl p-2"
-                style={{
-                  background: `linear-gradient(120deg, ${accentColor} 0%, #0f766e 50%, #9333ea 100%)`,
-                }}
-              >
-                <div
-                  className="flex items-center justify-between rounded-xl px-4 py-2.5 text-white transition-colors duration-150"
-                  style={{
-                    backgroundColor: `rgba(12, 15, 22, ${(
-                      0.78 * Math.pow(1 - theme.glassClarityPct / 100, 1.5)
-                    ).toFixed(3)})`,
-                    border: theme.glassOutlines
-                      ? `1px solid rgba(255, 255, 255, ${(0.14 + (theme.glassClarityPct / 100) * 0.22).toFixed(3)})`
-                      : '1px solid transparent',
-                    backdropFilter: theme.alwaysUseBlur
-                      ? `blur(${Math.round(7 + (theme.glassClarityPct / 100) * 8)}px)`
-                      : 'none',
-                  }}
-                >
-                  <span className="text-sm font-medium">Verspor Glass</span>
-                  <span className="font-mono text-xs tabular-nums">
-                    {theme.glassClarityPct}%{theme.alwaysUseBlur ? '' : ' · No Blur'}
-                  </span>
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <input
-                  type="range"
-                  aria-label="Glass transparency"
-                  min={0}
-                  max={100}
-                  step={2}
-                  value={theme.glassClarityPct}
-                  onChange={(e) => {
-                    const val = Number(e.target.value);
-                    onUpdateTheme({ glassClarityPct: val });
-                  }}
-                  className="vesper-slider w-full"
-                />
-                <div className="flex justify-between text-[11px] text-slate-500 dark:text-zinc-400">
-                  <span>Tinted (0%)</span>
-                  <span>Pure Clear (100%)</span>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between gap-3 pt-2">
-                <div className="min-w-0">
-                  <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
-                    Pure Transparent / Clear Glass (No Blur)
+            {/* Glass Transparency Live Preview & Slider (for Glass themes) */}
+            {supportsGlass && (
+              <>
+                <div className="space-y-3 border-t border-slate-200/70 dark:border-white/[0.06] pt-4">
+                  <div>
+                    <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                      Glass transparency
+                    </div>
+                    <p className="text-xs text-slate-500 dark:text-zinc-400">
+                      Adjust panel transparency from tinted (0%) to pure see-through crystal (100%) in both blur and no-blur modes.
+                    </p>
                   </div>
-                  <div className="text-xs text-slate-500 dark:text-zinc-400">
-                    Turn off frosted blur and dial transparency above from subtle tint to 100% crystal clear.
+
+                  <div
+                    className="relative overflow-hidden rounded-2xl p-2"
+                    style={{
+                      background: `linear-gradient(120deg, ${accentColor} 0%, #0f766e 50%, #9333ea 100%)`,
+                    }}
+                  >
+                    <div
+                      className="flex items-center justify-between rounded-xl px-4 py-2.5 text-white transition-colors duration-150"
+                      style={{
+                        backgroundColor: `rgba(12, 15, 22, ${(
+                          0.78 * Math.pow(1 - theme.glassClarityPct / 100, 1.5)
+                        ).toFixed(3)})`,
+                        border: theme.glassOutlines
+                          ? `1px solid rgba(255, 255, 255, ${(0.14 + (theme.glassClarityPct / 100) * 0.22).toFixed(3)})`
+                          : '1px solid transparent',
+                        backdropFilter: theme.alwaysUseBlur
+                          ? `blur(${Math.round(7 + (theme.glassClarityPct / 100) * 8)}px)`
+                          : 'none',
+                      }}
+                    >
+                      <span className="text-sm font-medium">{styleDescriptor.label}</span>
+                      <span className="font-mono text-xs tabular-nums">
+                        {theme.glassClarityPct}%{theme.alwaysUseBlur ? '' : ' · No Blur'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <input
+                      type="range"
+                      aria-label="Glass transparency"
+                      min={0}
+                      max={100}
+                      step={2}
+                      value={theme.glassClarityPct}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        onUpdateTheme({ glassClarityPct: val });
+                      }}
+                      className="vesper-slider w-full"
+                    />
+                    <div className="flex justify-between text-[11px] text-slate-500 dark:text-zinc-400">
+                      <span>Tinted (0%)</span>
+                      <span>Pure Clear (100%)</span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 pt-2">
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                        Pure Transparent / Clear Glass (No Blur)
+                      </div>
+                      <div className="text-xs text-slate-500 dark:text-zinc-400">
+                        Turn off frosted blur and dial transparency above from subtle tint to 100% crystal clear.
+                      </div>
+                    </div>
+                    <GreenSwitch
+                      checked={!theme.alwaysUseBlur}
+                      label="Pure transparent clear glass no blur"
+                      onToggle={() => onUpdateTheme({ alwaysUseBlur: !theme.alwaysUseBlur })}
+                    />
                   </div>
                 </div>
-                <GreenSwitch
-                  checked={!theme.alwaysUseBlur}
-                  label="Pure transparent clear glass no blur"
-                  onToggle={() => onUpdateTheme({ alwaysUseBlur: !theme.alwaysUseBlur })}
-                />
-              </div>
-            </div>
 
-            <div className="flex items-center justify-between gap-3 border-t border-slate-200/70 dark:border-white/[0.06] pt-4">
-              <div className="min-w-0">
-                <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">Glass outlines</div>
-                <div className="text-xs text-slate-500 dark:text-zinc-400">
-                  Show subtle rim edges around Verspor liquid glass. Turning off keeps blur.
+                <div className="flex items-center justify-between gap-3 border-t border-slate-200/70 dark:border-white/[0.06] pt-4">
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">Glass outlines</div>
+                    <div className="text-xs text-slate-500 dark:text-zinc-400">
+                      Show subtle rim edges around Verspor liquid glass. Turning off keeps blur.
+                    </div>
+                  </div>
+                  <GreenSwitch
+                    checked={theme.glassOutlines}
+                    label="Glass outlines"
+                    onToggle={() => onUpdateTheme({ glassOutlines: !theme.glassOutlines })}
+                  />
                 </div>
-              </div>
-              <GreenSwitch
-                checked={theme.glassOutlines}
-                label="Glass outlines"
-                onToggle={() => onUpdateTheme({ glassOutlines: !theme.glassOutlines })}
-              />
-            </div>
+              </>
+            )}
           </div>
         )}
       </div>
@@ -653,8 +757,8 @@ export function AppearanceSettingsPage({
         )}
       </div>
 
-      {/* Backdrop & Custom Wallpaper */}
-      {!isMaterial && (
+      {/* Backdrop & Custom Wallpaper (glass styles only) */}
+      {supportsGlass && (
         <div className="space-y-2.5">
           <div className="px-1 text-sm font-medium text-slate-700 dark:text-zinc-300">
             Backdrop &amp; Wallpaper
@@ -817,7 +921,7 @@ export function AppearanceSettingsPage({
           </div>
         </div>
 
-        <div className={`flex items-center justify-between gap-3 ${isMaterial ? 'pt-4' : 'py-4'}`}>
+        <div className={`flex items-center justify-between gap-3 ${!supportsGlass ? 'pt-4' : 'py-4'}`}>
           <div className="min-w-0">
             <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">Custom font</div>
             <div className="text-xs text-slate-500 dark:text-zinc-400">
@@ -854,14 +958,14 @@ export function AppearanceSettingsPage({
           </div>
         </div>
 
-        {!isMaterial && (
+        {supportsGlass && (
           <div className="flex items-center justify-between gap-3 pt-4">
             <div className="min-w-0">
               <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
                 Always use blur effects
               </div>
               <div className="text-xs text-slate-500 dark:text-zinc-400">
-                Keep frosted navigation bar & capsule blur active everywhere.
+                Keep frosted navigation bar &amp; capsule blur active everywhere.
               </div>
             </div>
             <GreenSwitch
@@ -932,15 +1036,16 @@ export function AppearanceSettingsPage({
 
           <div className="space-y-3 border-t border-slate-200/70 dark:border-white/[0.06] pt-4">
             <div className="flex items-center justify-between gap-2">
-              <div>
-                <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
-                  Now Playing Interface
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 text-sm font-medium text-slate-900 dark:text-zinc-100">
+                  <LayoutGrid className="h-4 w-4 shrink-0" style={{ color: accentColor }} aria-hidden="true" />
+                  <span>Now Playing Interface</span>
                 </div>
                 <div className="text-xs text-slate-500 dark:text-zinc-400">
-                  7 full-screen layouts tailored for both {isMaterial ? 'Material' : 'Verspor Glass'} and Material UI
+                  7 full-screen layouts tailored for both Verspor Glass and Material UI
                 </div>
               </div>
-              <span className="font-mono text-[11px] font-semibold" style={{ color: accentColor }}>
+              <span className="font-mono text-[11px] font-semibold shrink-0" style={{ color: accentColor }}>
                 7 Styles
               </span>
             </div>
@@ -985,6 +1090,83 @@ export function AppearanceSettingsPage({
                   </button>
                 );
               })}
+            </div>
+
+            <div className="divide-y divide-slate-200/70 dark:divide-white/[0.06] border-t border-slate-200/70 dark:border-white/[0.06] pt-2">
+              <div className="flex items-center justify-between gap-3 py-3">
+                <div className="min-w-0">
+                  <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                    Tap album art for lyrics
+                  </div>
+                  <div className="text-xs text-slate-500 dark:text-zinc-400">
+                    Active on Edge Poster, Cinema Aura, Vinyl Deck, Split Console &amp; Cassette Tape
+                  </div>
+                </div>
+                <GreenSwitch
+                  checked={settings.tapCoverForLyrics ?? true}
+                  label="Tap album art for lyrics"
+                  onToggle={() =>
+                    onUpdateSettings({ tapCoverForLyrics: !(settings.tapCoverForLyrics ?? true) })
+                  }
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-3 py-3">
+                <div className="min-w-0">
+                  <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                    Show 4-dot layout switcher on player
+                  </div>
+                  <div className="text-xs text-slate-500 dark:text-zinc-400">
+                    Display the quick layout button in the Now Playing header (off by default)
+                  </div>
+                </div>
+                <GreenSwitch
+                  checked={Boolean(settings.showPlayerLayoutButton)}
+                  label="Show 4-dot layout switcher on player"
+                  onToggle={() =>
+                    onUpdateSettings({ showPlayerLayoutButton: !settings.showPlayerLayoutButton })
+                  }
+                />
+              </div>
+
+              <div className="space-y-2 pt-3">
+                <div className="min-w-0">
+                  <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                    Visualizer style
+                  </div>
+                  <div className="text-xs text-slate-500 dark:text-zinc-400">
+                    Default audio visualizer style when DSP is active
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 rounded-2xl bg-slate-100 dark:bg-black/35 p-1.5">
+                  {(
+                    [
+                      { id: 'bars', label: 'Bars' },
+                      { id: 'waveform', label: 'Waveform' },
+                      { id: 'wave-halo', label: 'Wave Halo' },
+                      { id: 'vu', label: 'VU Meter' },
+                    ] as { id: VisualizerMode; label: string }[]
+                  ).map((viz) => {
+                    const active = settings.visualizerMode === viz.id;
+                    return (
+                      <button
+                        key={viz.id}
+                        type="button"
+                        onClick={() => onUpdateSettings({ visualizerMode: viz.id })}
+                        aria-pressed={active}
+                        className={`min-h-[44px] rounded-xl px-2 text-xs font-semibold transition-colors ${
+                          active
+                            ? 'bg-slate-900/10 dark:bg-white/[0.16] text-slate-900 dark:text-white shadow-sm'
+                            : 'text-slate-500 dark:text-zinc-400 hover:text-slate-800 dark:hover:text-zinc-200'
+                        }`}
+                        style={active ? { color: accentColor } : undefined}
+                      >
+                        {viz.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
           </div>
 

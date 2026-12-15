@@ -246,19 +246,19 @@ test('MSEB filters and Auto Pre-amp calculate expected 10 MageSound biquad bands
   assert.equal(filters.length, 10);
   // Overall temperature shelves (260 Hz warm lowshelf + 4200 Hz opposing highshelf)
   assert.equal(filters[0].freqHz, 260);
-  assert.equal(filters[0].gainDb, 1.4);
+  assert.equal(filters[0].gainDb, 2.4);
   assert.equal(filters[1].freqHz, 4200);
-  assert.equal(filters[1].gainDb, -1.4);
-  // Bass extension (55 Hz), Bass Texture (110 Hz), Vocal (1450 Hz), Air (13000 Hz)
+  assert.equal(filters[1].gainDb, -2.4);
+  // Bass extension (55 Hz), Bass Texture (115 Hz), Vocal (1450 Hz), Air (13000 Hz)
   assert.equal(filters[2].freqHz, 55);
-  assert.equal(filters[2].gainDb, 3.75);
-  assert.equal(filters[3].freqHz, 110);
-  assert.equal(filters[3].gainDb, 1.8);
+  assert.equal(filters[2].gainDb, 5.5);
+  assert.equal(filters[3].freqHz, 115);
+  assert.equal(filters[3].gainDb, 2.7);
   assert.equal(filters[5].freqHz, 1450);
-  assert.equal(filters[5].gainDb, 1.8);
+  assert.equal(filters[5].gainDb, 2.85);
   assert.equal(filters[9].freqHz, 13000);
-  assert.equal(filters[9].gainDb, 3);
-  assert.equal(computeAutoPreampDb(baseDsp), -4);
+  assert.equal(filters[9].gainDb, 4.4);
+  assert.equal(computeAutoPreampDb(baseDsp), -2);
 
   const stackedBassHeadroom = computeCumulativeHeadroomDb({
     ...baseDsp,
@@ -266,7 +266,7 @@ test('MSEB filters and Auto Pre-amp calculate expected 10 MageSound biquad bands
     bandGains: [6, 5, 2, 0, 0, 0, 0, 0, 0, 0],
     mseb: { ...baseDsp.mseb, enabled: true, bass: 6, bassTexture: 4, warmth: 4 },
   });
-  assert.ok(stackedBassHeadroom < -6 && stackedBassHeadroom >= -16);
+  assert.ok(stackedBassHeadroom <= -4 && stackedBassHeadroom >= -7.5);
 });
 
 test('formatTrackSpec and formatOutputRoute include USB Exclusive and DSD mode', () => {
@@ -580,6 +580,7 @@ test('resolveEffectiveDsp and buildNativeDspPayload forward Mono, Swap, Balance,
   assert.equal(hwPayload.maxBitDepth, dac.maxBitDepth);
   assert.equal(hwPayload.repeatMode, 'folder');
   assert.equal(hwPayload.shuffle, true);
+  assert.equal(hwPayload.ignoreAudioFocus, true);
 
   const swPayload = buildNativeDspPayload({
     track,
@@ -588,10 +589,12 @@ test('resolveEffectiveDsp and buildNativeDspPayload forward Mono, Swap, Balance,
     useHardwareVolume: false,
     gaplessPlayback: false,
     skipSilence: true,
+    ignoreAudioFocus: false,
   });
   assert.ok(swPayload.digitalGainLinear < 0.2);
   assert.equal(swPayload.equalizerEngine, 'system');
   assert.equal(swPayload.autoPreamp, true);
   assert.equal(swPayload.gaplessPlayback, false);
   assert.equal(swPayload.skipSilence, true);
+  assert.equal(swPayload.ignoreAudioFocus, false);
 });
