@@ -52,6 +52,7 @@ import {
   searchTracks,
   type SmartPlaylistId,
 } from '../core/libraryEngine';
+import { hasNativeTextDownloadBridge, saveNativeTextFile } from '../core/androidBridge';
 import type { AppStyle, CodecFilter, CueChapter, FolderAudioPreset, LibraryTab, SortField, Track } from '../core/types';
 import { AlbumCover } from './AlbumCover';
 import { ListeningStatsView } from './ListeningStatsView';
@@ -298,11 +299,28 @@ export const LibraryView = memo(function LibraryView({
       customPlaylists.find((p) => p.id === selectedPlaylistId)?.name ||
       'Verspor Playlist';
     const content = exportToM3u(label, activePlaylistTracks);
+    const fileName = `${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.m3u`;
+
+    if (hasNativeTextDownloadBridge()) {
+      const res = saveNativeTextFile({
+        content,
+        fileName,
+        subFolder: 'Playlists',
+        mimeType: 'audio/x-mpegurl',
+      });
+      if (res?.ok) {
+        setStatusMessage(`Exported ${activePlaylistTracks.length} tracks to ${res.location || fileName}.`);
+      } else {
+        setStatusMessage(res?.error || 'Could not export playlist file.');
+      }
+      return;
+    }
+
     const blob = new Blob([content], { type: 'audio/x-mpegurl' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.m3u`;
+    a.download = fileName;
     a.click();
     URL.revokeObjectURL(url);
     setStatusMessage(`Exported ${activePlaylistTracks.length} tracks to M3U.`);
@@ -1009,7 +1027,10 @@ export const LibraryView = memo(function LibraryView({
 
             {materialSongLayout === 'grid' ? (
               filteredSongs.length === 0 ? (
-                <div className="vesper-glass rounded-2xl p-10 text-center text-sm text-slate-500 dark:text-zinc-400">
+                <div
+                  className="rounded-[24px] border border-[var(--mat-border)] p-10 text-center text-sm text-slate-500 dark:text-zinc-400"
+                  style={{ backgroundColor: 'var(--mat-card)' }}
+                >
                   No tracks match your current filter.
                 </div>
               ) : (
@@ -1019,8 +1040,12 @@ export const LibraryView = memo(function LibraryView({
                     const bitLabel =
                       track.codec === 'DSD' || track.bitDepth === 1 ? 'DSD' : `${track.bitDepth}-bit`;
                     return (
-                      <div key={track.id} className="group space-y-2 min-w-0">
-                        <div className="relative aspect-square overflow-hidden rounded-2xl shadow-sm">
+                      <div
+                        key={track.id}
+                        style={{ backgroundColor: 'var(--mat-card)' }}
+                        className="group space-y-2.5 min-w-0 rounded-[24px] border border-[var(--mat-border)] p-2.5 transition-colors hover:bg-[var(--mat-card-alt)]"
+                      >
+                        <div className="relative aspect-square overflow-hidden rounded-2xl">
                           <button
                             type="button"
                             onClick={() => onPlayTrack(track, filteredSongs)}
@@ -1036,18 +1061,11 @@ export const LibraryView = memo(function LibraryView({
                             />
                           </button>
 
-                          <span
-                            className="pointer-events-none absolute left-2 top-2 rounded-md px-2 py-0.5 font-mono text-[10px] font-semibold"
-                            style={{ backgroundColor: accentColor, color: accentInkColor }}
-                          >
-                            {bitLabel}
-                          </span>
-
                           <button
                             type="button"
                             onClick={() => onAddToQueueNext(track)}
                             aria-label={`Queue ${track.title} next`}
-                            className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-full bg-black/55 text-white hover:bg-black/80"
+                            className="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-full bg-black/55 text-white hover:bg-black/80"
                           >
                             <ListPlus className="h-3.5 w-3.5" aria-hidden="true" />
                           </button>
@@ -1056,8 +1074,10 @@ export const LibraryView = memo(function LibraryView({
                             type="button"
                             onClick={() => onPlayTrack(track, filteredSongs)}
                             aria-label={`Play ${track.title}`}
-                            style={{ backgroundColor: accentColor, color: accentInkColor }}
-                            className="absolute bottom-2 right-2 flex h-9 w-9 items-center justify-center rounded-full shadow-lg transition-transform hover:scale-105 active:scale-95"
+                            style={{ backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }}
+                            className={`absolute bottom-2 right-2 flex h-10 w-10 items-center justify-center shadow-lg transition-transform hover:scale-105 active:scale-95 ${
+                              isCurrent && isPlaying ? 'rounded-full' : 'rounded-[14px]'
+                            }`}
                           >
                             <Play className="h-4 w-4 fill-current ml-0.5" aria-hidden="true" />
                           </button>
@@ -1066,7 +1086,7 @@ export const LibraryView = memo(function LibraryView({
                         <button
                           type="button"
                           onClick={() => onPlayTrack(track, filteredSongs)}
-                          className="block w-full text-left min-w-0"
+                          className="block w-full text-left min-w-0 px-0.5"
                         >
                           <div
                             className="truncate text-sm font-semibold text-slate-900 dark:text-zinc-100"
@@ -1075,7 +1095,7 @@ export const LibraryView = memo(function LibraryView({
                             {track.title}
                           </div>
                           <div className="truncate text-xs text-slate-500 dark:text-zinc-400">
-                            {track.artist}
+                            {track.artist} · <span className="font-mono">{bitLabel} {track.codec}</span>
                           </div>
                         </button>
                       </div>

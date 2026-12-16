@@ -230,6 +230,7 @@ export type LyricsAnimationStyle =
   | 'focus-scale'
   | 'instant';
 export type HeadphoneAutoPlayMode = 'off' | 'reconnect' | 'always';
+export type OtherAppAudioMode = 'pause' | 'duck' | 'ignore';
 export type AppLanguage = 'system' | 'en' | 'bn';
 
 export type BackgroundStyle = 'ambient' | 'mesh-wave' | 'wallpaper';
@@ -325,6 +326,7 @@ export interface LibrarySettings {
   tapCoverForLyrics: boolean;
   showPlayerLayoutButton: boolean;
   ignoreAudioFocus: boolean;
+  otherAppAudioMode?: OtherAppAudioMode;
 }
 
 export interface FolderNode {
@@ -355,6 +357,13 @@ export interface LyricLine {
   timeSec: number;
   text: string;
   words?: LyricWordToken[];
+}
+
+export interface TrackBookmark {
+  id: string;
+  timeSec: number;
+  label: string;
+  createdAt: number;
 }
 
 export type AppSection = 'home' | 'library' | 'search' | 'settings' | 'playing' | 'equalizer' | 'dac';

@@ -23,6 +23,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { computeGlassSurfaceTokens } from '../../core/libraryEngine';
 import { ACCENT_PRESETS, MATERIAL_PALETTES, PLAYER_LAYOUT_OPTIONS } from '../../core/seedLibrary';
 import { getAppStyleDescriptor, OTHER_APP_STYLES } from '../../core/themeStyles';
 import type {
@@ -183,6 +184,22 @@ export function AppearanceSettingsPage({
   };
 
   const clarityFraction = theme.glassClarityPct / 100;
+  const previewMode: 'light' | 'dark' | 'amoled' =
+    theme.mode === 'light'
+      ? 'light'
+      : theme.mode === 'amoled'
+      ? 'amoled'
+      : theme.mode === 'dark'
+      ? 'dark'
+      : typeof document !== 'undefined' && document.documentElement.classList.contains('dark')
+      ? 'dark'
+      : 'light';
+  const glassPreviewTokens = computeGlassSurfaceTokens({
+    clarityPct: theme.glassClarityPct,
+    mode: previewMode,
+    alwaysUseBlur: theme.alwaysUseBlur,
+    glassOutlines: theme.glassOutlines,
+  });
   const themeBadgeLabel =
     theme.mode === 'amoled'
       ? 'AMOLED'
@@ -576,38 +593,72 @@ export function AppearanceSettingsPage({
             {supportsGlass && (
               <>
                 <div className="space-y-3 border-t border-slate-200/70 dark:border-white/[0.06] pt-4">
-                  <div>
-                    <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
-                      Glass transparency
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                        Glass transparency
+                      </div>
+                      <p className="text-xs text-slate-500 dark:text-zinc-400">
+                        Adjust panel transparency from frosted (0%) to pure see-through crystal (100%) in both blur and no-blur modes.
+                      </p>
                     </div>
-                    <p className="text-xs text-slate-500 dark:text-zinc-400">
-                      Adjust panel transparency from tinted (0%) to pure see-through crystal (100%) in both blur and no-blur modes.
-                    </p>
+                    <span
+                      className="shrink-0 font-mono text-xs font-semibold tabular-nums"
+                      style={{ color: accentColor }}
+                    >
+                      {theme.glassClarityPct}%
+                    </span>
                   </div>
 
                   <div
-                    className="relative overflow-hidden rounded-2xl p-2"
+                    className="relative overflow-hidden rounded-2xl p-2.5"
                     style={{
-                      background: `linear-gradient(120deg, ${accentColor} 0%, #0f766e 50%, #9333ea 100%)`,
+                      background: `linear-gradient(120deg, ${accentColor} 0%, #0d9488 48%, #9333ea 100%)`,
                     }}
                   >
                     <div
-                      className="flex items-center justify-between rounded-xl px-4 py-2.5 text-white transition-colors duration-150"
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -right-4 -top-5 h-16 w-16 rounded-full bg-white/40"
+                    />
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute left-10 bottom-0 h-10 w-24 rounded-full bg-amber-300/45"
+                    />
+                    <div
+                      className={`relative flex items-center justify-between rounded-xl px-4 py-3 ${
+                        previewMode === 'light' ? 'text-slate-900' : 'text-white'
+                      }`}
                       style={{
-                        backgroundColor: `rgba(12, 15, 22, ${(
-                          0.78 * Math.pow(1 - theme.glassClarityPct / 100, 1.5)
-                        ).toFixed(3)})`,
+                        background: `linear-gradient(145deg, ${glassPreviewTokens.topRgba} 0%, ${glassPreviewTokens.midRgba} 52%, ${glassPreviewTokens.bottomRgba} 100%)`,
                         border: theme.glassOutlines
-                          ? `1px solid rgba(255, 255, 255, ${(0.14 + (theme.glassClarityPct / 100) * 0.22).toFixed(3)})`
+                          ? `1px solid ${
+                              previewMode === 'light'
+                                ? `rgba(15, 23, 42, ${glassPreviewTokens.outlineAlpha})`
+                                : `rgba(255, 255, 255, ${glassPreviewTokens.outlineAlpha})`
+                            }`
                           : '1px solid transparent',
                         backdropFilter: theme.alwaysUseBlur
-                          ? `blur(${Math.round(7 + (theme.glassClarityPct / 100) * 8)}px)`
+                          ? `blur(${glassPreviewTokens.blurPx}px) saturate(145%)`
+                          : 'none',
+                        WebkitBackdropFilter: theme.alwaysUseBlur
+                          ? `blur(${glassPreviewTokens.blurPx}px) saturate(145%)`
                           : 'none',
                       }}
                     >
-                      <span className="text-sm font-medium">{styleDescriptor.label}</span>
-                      <span className="font-mono text-xs tabular-nums">
-                        {theme.glassClarityPct}%{theme.alwaysUseBlur ? '' : ' · No Blur'}
+                      <span
+                        className={`text-sm font-semibold ${
+                          previewMode === 'light' && theme.glassClarityPct > 55 ? 'text-white drop-shadow-sm' : ''
+                        }`}
+                      >
+                        {styleDescriptor.label}
+                      </span>
+                      <span
+                        className={`font-mono text-xs tabular-nums ${
+                          previewMode === 'light' && theme.glassClarityPct > 55 ? 'text-white drop-shadow-sm' : ''
+                        }`}
+                      >
+                        {theme.glassClarityPct}%
+                        {theme.alwaysUseBlur ? ` · Blur ${glassPreviewTokens.blurPx}px` : ' · No Blur'}
                       </span>
                     </div>
                   </div>
@@ -627,7 +678,7 @@ export function AppearanceSettingsPage({
                       className="vesper-slider w-full"
                     />
                     <div className="flex justify-between text-[11px] text-slate-500 dark:text-zinc-400">
-                      <span>Tinted (0%)</span>
+                      <span>Frosted (0%)</span>
                       <span>Pure Clear (100%)</span>
                     </div>
                   </div>

@@ -3,6 +3,7 @@ import { Pause, Play, SkipForward, Volume2 } from 'lucide-react';
 import { formatDuration, formatOutputRoute } from '../core/libraryEngine';
 import type { AppStyle, DacDeviceProfile, DspSettings, Track } from '../core/types';
 import { AlbumCover } from './AlbumCover';
+import { UsbHqBadge } from './UsbHqBadge';
 
 interface MiniPlayerProps {
   track: Track | null;
@@ -13,6 +14,7 @@ interface MiniPlayerProps {
   dsp: DspSettings;
   accentColor: string;
   accentInkColor: string;
+  usbDacConnected?: boolean;
   onOpenNowPlaying: () => void;
   onTogglePlay: () => void;
   onNext: () => void;
@@ -28,6 +30,7 @@ export const MiniPlayer = memo(function MiniPlayer({
   dsp,
   accentColor,
   accentInkColor,
+  usbDacConnected = false,
   onOpenNowPlaying,
   onTogglePlay,
   onNext,
@@ -44,7 +47,7 @@ export const MiniPlayer = memo(function MiniPlayer({
   const isWalkman = appStyle === 'walkman-retro';
 
   const containerClass = isMaterial
-    ? 'fixed bottom-[68px] md:bottom-4 left-0 right-0 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 overflow-hidden border-t border-[var(--mat-border)] md:border md:rounded-2xl bg-[var(--mat-card)]'
+    ? 'fixed bottom-[74px] md:bottom-4 left-2.5 right-2.5 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 overflow-hidden rounded-[22px] border border-[var(--mat-border-strong)] bg-[var(--mat-card)] shadow-lg'
     : isWarmTube
     ? 'fixed bottom-[68px] md:bottom-4 left-0 right-0 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 overflow-hidden border-t md:border md:rounded-[18px] border-[var(--theme-border-strong)] bg-[var(--theme-surface)] shadow-xl'
     : isObsidian
@@ -60,8 +63,10 @@ export const MiniPlayer = memo(function MiniPlayer({
   const artShapeClass =
     isObsidian || isWalkman
       ? 'rounded-md'
-      : isNordic || isMaterial
+      : isNordic
       ? 'rounded-lg'
+      : isMaterial
+      ? 'rounded-2xl'
       : isWarmTube
       ? 'rounded-xl'
       : isMatcha
@@ -73,12 +78,16 @@ export const MiniPlayer = memo(function MiniPlayer({
       ? 'rounded-md border border-transparent'
       : isNordic
       ? 'rounded-lg'
+      : isMaterial
+      ? isPlaying
+        ? 'rounded-full'
+        : 'rounded-[14px]'
       : 'rounded-full';
 
   return (
     <aside aria-label="Mini player" className={containerClass}>
       {/* Progress indicator hairline */}
-      <div className="h-[2px] w-full bg-slate-200/70 dark:bg-white/[0.08]">
+      <div className={`${isMaterial ? 'h-[3px]' : 'h-[2px]'} w-full bg-slate-200/70 dark:bg-white/[0.08]`}>
         <div
           className="h-full transition-all duration-300"
           style={{
@@ -89,7 +98,7 @@ export const MiniPlayer = memo(function MiniPlayer({
         />
       </div>
 
-      <div className="flex items-center justify-between gap-2.5 md:gap-4 px-3 md:px-4 py-2">
+      <div className="flex items-center justify-between gap-2 md:gap-4 px-3 md:px-4 py-2">
         <button
           type="button"
           onClick={onOpenNowPlaying}
@@ -116,6 +125,16 @@ export const MiniPlayer = memo(function MiniPlayer({
         </button>
 
         <div className="flex items-center gap-1.5 md:gap-2 shrink-0">
+          <UsbHqBadge
+            compact
+            dac={dac}
+            dsp={dsp}
+            track={track}
+            usbDacConnected={usbDacConnected}
+            accentColor={accentColor}
+            onClick={onOpenDac}
+          />
+
           <span
             className={`${
               isObsidian || isWalkman ? 'inline' : 'hidden sm:inline'
@@ -150,7 +169,7 @@ export const MiniPlayer = memo(function MiniPlayer({
                 ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
                 : { backgroundColor: accentColor, color: accentInkColor }
             }
-            className={`flex h-9 w-9 md:h-10 md:w-10 items-center justify-center ${playBtnShapeClass} transition-opacity hover:opacity-90 ${
+            className={`flex h-9 w-9 md:h-10 md:w-10 items-center justify-center ${playBtnShapeClass} transition-all duration-300 hover:opacity-90 ${
               isMaterial ? 'border border-[var(--mat-border)]' : ''
             }`}
           >

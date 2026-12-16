@@ -3,7 +3,15 @@
   <string name="app_name">Verspor Hi-Fi</string>
   <string name="playback_channel_name">Lossless Playback Controls</string>
   <string name="playback_channel_desc">Controls for currently playing FLAC and lossless tracks</string>
-  <string name="widget_description">4x1 Hi-Fi mini player with album art and playback controls</string>
+  <string name="widget_description">4x1 Hi-Fi compact bar with album art and playback controls</string>
+  <string name="widget_artwork_description">2x2 Full-bleed album cover player widget</string>
+  <string name="widget_studio_description">4x2 Studio Hi-Res &amp; live synced lyrics player widget</string>
+  <string name="widget_mini_description">2x1 Minimal quick play and next pill widget</string>
+  <string name="widget_label_compact">Verspor Compact Bar (4x1)</string>
+  <string name="widget_label_artwork">Verspor Album Cover (2x2)</string>
+  <string name="widget_label_studio">Verspor Studio Lyrics (4x2)</string>
+  <string name="widget_label_mini">Verspor Mini Pill (2x1)</string>
+  <string name="widget_studio_lyric_fallback">Pure Bit-Perfect Hi-Fi Audio</string>
   <string name="widget_default_subtitle">Tap to play lossless audio</string>
   <string name="widget_prev_desc">Previous track</string>
   <string name="widget_play_pause_desc">Play or pause</string>

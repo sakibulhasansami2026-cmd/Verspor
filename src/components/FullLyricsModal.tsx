@@ -1,6 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Download, Globe, Mic2, Minus, Pause, Play, Plus, RefreshCw, Share2, Upload, X } from 'lucide-react';
 import {
+  hasNativeTextDownloadBridge,
+  saveNativeTextFile,
+  shareNativeTextFile,
+} from '../core/androidBridge';
+import {
   formatDuration,
   getActiveLyricIndex,
   getLyricLineVisualState,
@@ -46,6 +51,7 @@ export function FullLyricsModal({
   onOpenShareCard,
 }: FullLyricsModalProps) {
   const [userScrollingPausedUntil, setUserScrollingPausedUntil] = useState(0);
+  const [lrcNotice, setLrcNotice] = useState<string | null>(null);
   const modalScrollRef = useRef<HTMLDivElement | null>(null);
   const activeLineRef = useRef<HTMLButtonElement | null>(null);
 
@@ -89,15 +95,50 @@ export function FullLyricsModal({
   const lrcExportDoc = formatTrackToLrcDocument(track);
   const handleSaveLrc = () => {
     if (!lrcExportDoc) return;
+    const fileName = getLrcDownloadFilename(track);
+
+    if (hasNativeTextDownloadBridge()) {
+      const res = saveNativeTextFile({
+        content: lrcExportDoc,
+        fileName,
+        subFolder: 'Lyrics',
+        mimeType: 'text/plain',
+      });
+      if (res?.ok) {
+        setLrcNotice(`Saved ${res.location || `Downloads/Verspor/Lyrics/${fileName}`}`);
+      } else {
+        setLrcNotice(res?.error || 'Could not save .lrc file to Downloads.');
+      }
+      window.setTimeout(() => setLrcNotice(null), 4200);
+      return;
+    }
+
     const blob = new Blob([lrcExportDoc], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = getLrcDownloadFilename(track);
+    a.download = fileName;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setLrcNotice(`Downloaded ${fileName}`);
+    window.setTimeout(() => setLrcNotice(null), 3600);
+  };
+
+  const handleShareLrc = () => {
+    if (!lrcExportDoc) return;
+    const fileName = getLrcDownloadFilename(track);
+    const shared = shareNativeTextFile({
+      content: lrcExportDoc,
+      fileName,
+      title: `${track.title} — ${track.artist} (.lrc)`,
+      mimeType: 'text/plain',
+    });
+    if (shared) {
+      setLrcNotice(`Opened share sheet for ${fileName}`);
+      window.setTimeout(() => setLrcNotice(null), 3200);
+    }
   };
 
   const plainText = track.plainLyrics?.trim() || (lines.length === 0 ? (track.lrcLyrics?.trim() ?? '') : '');
@@ -219,6 +260,18 @@ export function FullLyricsModal({
             </button>
           )}
 
+          {lrcExportDoc && hasNativeTextDownloadBridge() && (
+            <button
+              type="button"
+              onClick={handleShareLrc}
+              title="Share .lrc lyrics file"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-black/25 px-3 text-xs font-medium border border-white/15 hover:bg-white/15"
+            >
+              <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Share .lrc</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onClose}
@@ -229,6 +282,19 @@ export function FullLyricsModal({
           </button>
         </div>
       </div>
+
+      {lrcNotice && (
+        <div className="px-4 sm:px-6 py-2 text-xs font-medium text-emerald-200 bg-emerald-950/70 border-b border-emerald-400/25 flex items-center justify-between gap-3">
+          <span className="truncate">{lrcNotice}</span>
+          <button
+            type="button"
+            onClick={() => setLrcNotice(null)}
+            className="text-emerald-200/80 hover:text-white shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Scrollable Lyrics */}
       <div

@@ -35,6 +35,7 @@ import {
   resolveEffectiveThemeMode,
   resolveLyricsAnimationStyle,
   resolveNextPlaybackAction,
+  resolveOtherAppAudioMode,
   searchTracks,
   shouldConfirmLoudVolume,
   shouldScrollMarqueeTitle,
@@ -42,10 +43,12 @@ import {
   stepDacVolume100,
   volumeStepToDb,
 } from './libraryEngine';
-import { DEFAULT_EXCLUDED_FOLDERS, DEFAULT_PARAMETRIC_BANDS, SEED_DAC_DEVICES, SEED_TRACKS } from './seedLibrary';
+import { DEFAULT_EQ_PRESETS, DEFAULT_EXCLUDED_FOLDERS, DEFAULT_PARAMETRIC_BANDS, SEED_DAC_DEVICES, SEED_TRACKS } from './seedLibrary';
+import { DEFAULT_DSP_SETTINGS, DEFAULT_LIBRARY_SETTINGS, parseLocalBackup, type PersistedState } from './persistence';
 import { inferDacCapabilities, isLikelyExternalUsbAudioLabel } from './usbDetector';
 import { mergeScannedTracks } from './localScanner';
 import { resolveAbsoluteArtworkUrl } from '../playback/mediaSession';
+import { pickBestLrclibCandidate, sanitizeTrackMetadataForLyrics } from './lyricsOnline';
 import type { DspSettings } from './types';
 
 const baseDsp: DspSettings = {
@@ -597,4 +600,178 @@ test('resolveEffectiveDsp and buildNativeDspPayload forward Mono, Swap, Balance,
   assert.equal(swPayload.gaplessPlayback, false);
   assert.equal(swPayload.skipSilence, true);
   assert.equal(swPayload.ignoreAudioFocus, false);
+  assert.equal(swPayload.otherAppAudioMode, 'pause');
+
+  const duckPayload = buildNativeDspPayload({
+    track,
+    dsp: customDsp,
+    dac,
+    useHardwareVolume: true,
+    otherAppAudioMode: 'duck',
+  });
+  assert.equal(duckPayload.otherAppAudioMode, 'duck');
+  assert.equal(duckPayload.ignoreAudioFocus, false);
 });
+
+test('resolveOtherAppAudioMode and parseLocalBackup normalize duck/pause/ignore settings consistently', () => {
+  assert.equal(resolveOtherAppAudioMode(undefined), 'ignore');
+  assert.equal(resolveOtherAppAudioMode({ ignoreAudioFocus: true }), 'ignore');
+  assert.equal(resolveOtherAppAudioMode({ ignoreAudioFocus: false }), 'pause');
+  assert.equal(resolveOtherAppAudioMode({ otherAppAudioMode: 'duck', ignoreAudioFocus: true }), 'duck');
+  assert.equal(resolveOtherAppAudioMode({ otherAppAudioMode: 'pause', ignoreAudioFocus: true }), 'pause');
+
+  const currentState: PersistedState = {
+    dsp: DEFAULT_DSP_SETTINGS,
+    eqPresets: DEFAULT_EQ_PRESETS,
+    dacProfiles: SEED_DAC_DEVICES,
+    activeDacId: SEED_DAC_DEVICES[0].id,
+    librarySettings: DEFAULT_LIBRARY_SETTINGS,
+    repeatMode: 'folder',
+    recentlyPlayedIds: [],
+    playHistoryEntries: [],
+    trackOverrides: {},
+    savedCustomPlaylists: [],
+    savedOutputProfiles: {},
+    savedFolderPresets: {},
+    diagnosticLogs: [],
+  };
+
+  const legacyPauseJson = JSON.stringify({
+    format: 'verspor-local-backup',
+    version: 1,
+    payload: {
+      dsp: DEFAULT_DSP_SETTINGS,
+      librarySettings: { ignoreAudioFocus: false },
+    },
+  });
+  const legacyRestored = parseLocalBackup(legacyPauseJson, currentState);
+  assert.equal(legacyRestored.ok, true);
+  if (legacyRestored.ok) {
+    assert.equal(legacyRestored.state.librarySettings.otherAppAudioMode, 'pause');
+    assert.equal(legacyRestored.state.librarySettings.ignoreAudioFocus, false);
+  }
+
+  const duckJson = JSON.stringify({
+    format: 'verspor-local-backup',
+    version: 1,
+    payload: {
+      dsp: DEFAULT_DSP_SETTINGS,
+      librarySettings: { otherAppAudioMode: 'duck', ignoreAudioFocus: false },
+    },
+  });
+  const duckRestored = parseLocalBackup(duckJson, currentState);
+  assert.equal(duckRestored.ok, true);
+  if (duckRestored.ok) {
+    assert.equal(duckRestored.state.librarySettings.otherAppAudioMode, 'duck');
+    assert.equal(duckRestored.state.librarySettings.ignoreAudioFocus, false);
+  }
+});
+
+test('sanitizeTrackMetadataForLyrics strips filenames, track prefixes, and splits Artist - Title cleanly', () => {
+  const cleaned = sanitizeTrackMetadataForLyrics({
+    title: '03. Artcell - Oniket Prantor (Official Audio) [24bit FLAC].flac',
+    artist: 'Unknown Artist',
+    album: 'Download',
+    durationSec: 980,
+  });
+  assert.equal(cleaned.artist, 'Artcell');
+  assert.equal(cleaned.primaryArtist, 'Artcell');
+  assert.equal(cleaned.title, 'Oniket Prantor');
+  assert.equal(cleaned.album, '');
+
+  const featCleaned = sanitizeTrackMetadataForLyrics({
+    title: 'Midnight City (feat. M83 Crew) [Remastered 2024]',
+    artist: 'M83 ft. Anthony Gonzalez',
+    album: 'Hurry Up, Were Dreaming',
+    durationSec: 243,
+  });
+  assert.equal(featCleaned.title, 'Midnight City');
+  assert.equal(featCleaned.primaryArtist, 'M83');
+  assert.equal(featCleaned.album, 'Hurry Up, Were Dreaming');
+});
+
+test('pickBestLrclibCandidate prefers synced lyrics and closer duration matches', () => {
+  const cleaned = sanitizeTrackMetadataForLyrics({
+    title: 'Dhushor Shomoy',
+    artist: 'Artcell',
+    album: '',
+    durationSec: 250,
+  });
+  const best = pickBestLrclibCandidate(
+    [
+      {
+        trackName: 'Dhushor Shomoy',
+        artistName: 'Artcell',
+        duration: 249,
+        plainLyrics: 'Plain only text',
+      },
+      {
+        trackName: 'Dhushor Shomoy',
+        artistName: 'Artcell',
+        duration: 251,
+        syncedLyrics: '[00:12.40] Line one\n[00:18.00] Line two',
+      },
+      {
+        trackName: 'Completely Different Song',
+        artistName: 'Other Band',
+        duration: 250,
+        syncedLyrics: '[00:01.00] Wrong',
+      },
+    ],
+    cleaned.title,
+    cleaned.artist,
+    250
+  );
+  assert.ok(best?.syncedLyrics?.includes('Line one'));
+});
+
+test('parseLrc supports 1-digit minutes, colon ms, and skips metadata header tags cleanly', () => {
+  const parsed = parseLrc('[ar:Artcell]\n[0:05.5] First line\n[01:10:25] Second line');
+  assert.equal(parsed.length, 2);
+  assert.equal(parsed[0].text, 'First line');
+  assert.ok(Math.abs(parsed[0].timeSec - 5.5) < 0.01);
+  assert.equal(parsed[1].text, 'Second line');
+  assert.ok(Math.abs(parsed[1].timeSec - 70.25) < 0.01);
+});
+
+test('parseLocalBackup preserves per-track timestamp bookmarks', () => {
+  const currentState: PersistedState = {
+    dsp: DEFAULT_DSP_SETTINGS,
+    eqPresets: DEFAULT_EQ_PRESETS,
+    dacProfiles: SEED_DAC_DEVICES,
+    activeDacId: SEED_DAC_DEVICES[0].id,
+    librarySettings: DEFAULT_LIBRARY_SETTINGS,
+    repeatMode: 'folder',
+    recentlyPlayedIds: [],
+    playHistoryEntries: [],
+    trackOverrides: {},
+    trackBookmarks: {},
+    savedCustomPlaylists: [],
+    savedOutputProfiles: {},
+    savedFolderPresets: {},
+    diagnosticLogs: [],
+  };
+
+  const backupJson = JSON.stringify({
+    format: 'verspor-local-backup',
+    version: 1,
+    payload: {
+      dsp: DEFAULT_DSP_SETTINGS,
+      trackBookmarks: {
+        'track-1': [
+          { id: 'bm-1', timeSec: 42.5, label: 'Solo start', createdAt: 1765843200000 },
+        ],
+      },
+    },
+  });
+
+  const restored = parseLocalBackup(backupJson, currentState);
+  assert.equal(restored.ok, true);
+  if (restored.ok) {
+    const restoredBookmarks = restored.state.trackBookmarks?.['track-1'];
+    assert.equal(restoredBookmarks?.length, 1);
+    assert.equal(restoredBookmarks?.[0].timeSec, 42.5);
+    assert.equal(restoredBookmarks?.[0].label, 'Solo start');
+  }
+});
+

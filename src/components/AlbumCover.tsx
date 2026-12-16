@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { Disc3 } from 'lucide-react';
 
 export const V_PLAY_FALLBACK_ART_URL = '/assets/aistudio/Glossy_V_Play_Ribbon_Logo_9d99496d.png';
@@ -11,7 +11,7 @@ interface AlbumCoverProps {
   size?: 'sm' | 'md' | 'lg';
 }
 
-export function AlbumCover({
+export const AlbumCover = memo(function AlbumCover({
   artUrl,
   title,
   dominantColor = '#d97706',
@@ -50,6 +50,8 @@ export function AlbumCover({
         <img
           src={V_PLAY_FALLBACK_ART_URL}
           alt={`${title} default Verspor artwork`}
+          draggable={false}
+          decoding="async"
           onError={() => setFallbackFailed(true)}
           className="h-[74%] w-[74%] object-contain drop-shadow-[0_6px_14px_rgba(124,58,237,0.35)]"
         />
@@ -61,9 +63,11 @@ export function AlbumCover({
     <img
       src={artUrl}
       alt={`${title} album art`}
+      draggable={false}
+      decoding="async"
       referrerPolicy="no-referrer"
       onError={() => setFailedArtUrl(artUrl)}
       className={`object-cover bg-slate-200 dark:bg-zinc-900 ${className}`}
     />
   );
-}
+});

@@ -31,6 +31,7 @@ import {
 } from './core/artworkColors';
 import {
   checkNativeAudioPermission,
+  controlNativePlaybackOnAndroid,
   getNativeAppVersionInfo,
   getNativeUsbHardwareStatus,
   getPlatformScanMode,
@@ -44,6 +45,7 @@ import {
   setNativeHardwareVolume,
   setNativeVolumeInterceptEnabled,
   syncNativeVolumeLongPressSkip,
+  syncSystemBarsToAndroid,
   triggerNativeApkUpdate,
   type NativePlaybackSnapshot,
 } from './core/androidBridge';
@@ -79,10 +81,13 @@ import {
   createFolderAudioPreset,
   createOutputAudioProfile,
   filterActiveLibrary,
+  getActiveLyricIndex,
   getContrastTextColor,
   getOutputProfileKey,
+  parseLrc,
   resolveEffectiveThemeMode,
   resolveNextPlaybackAction,
+  resolveOtherAppAudioMode,
   shouldConfirmLoudVolume,
   stepDacVolume100,
   volumeStepToDb,
@@ -431,6 +436,25 @@ export default function App() {
     [activeTracks, queue, activeTrackId]
   );
 
+  const activeLyricText = useMemo(() => {
+    if (!currentTrack) return '';
+    const offsetMs = currentTrack.lyricsOffsetMs ?? 0;
+    const parsed = parseLrc(currentTrack.lrcLyrics, offsetMs);
+    if (parsed.length === 0) return '';
+    const idx = getActiveLyricIndex(parsed, currentTimeSec);
+    return idx >= 0 ? parsed[idx]?.text ?? '' : '';
+  }, [currentTrack, currentTimeSec]);
+
+  const lastSentWidgetLyricRef = useRef<string>('');
+  useEffect(() => {
+    const nextLine = activeLyricText.trim();
+    if (nextLine === lastSentWidgetLyricRef.current) return;
+    lastSentWidgetLyricRef.current = nextLine;
+    if (hasNativePlaybackEngine()) {
+      controlNativePlaybackOnAndroid('lyric', 0, { lyricLine: nextLine });
+    }
+  }, [activeLyricText]);
+
   const theme = persisted.librarySettings.theme;
   const effectiveThemeMode = resolveEffectiveThemeMode(theme.mode, systemPrefersDark);
   const activeMaterialPalette =
@@ -514,21 +538,23 @@ export default function App() {
 
     const styleDesc = getAppStyleDescriptor(theme.appStyle);
     const customSurface = resolveRootSurfacePalette(theme.appStyle, effectiveThemeMode);
+    const matCardResolved = isAmoledMat
+      ? '#0d1015'
+      : isLightMat
+      ? activeMaterialPalette.lightCard
+      : activeMaterialPalette.darkCard;
+    const matCardAltResolved = isAmoledMat
+      ? '#161b22'
+      : isLightMat
+      ? activeMaterialPalette.lightCardAlt
+      : activeMaterialPalette.darkCardAlt;
     const fallbackBg = isAmoledMat
       ? '#000000'
       : isLightMat
       ? '#f4f5f8'
       : '#090A0F';
-    const fallbackCard = isAmoledMat
-      ? '#0d1015'
-      : isLightMat
-      ? '#ffffff'
-      : '#131620';
-    const fallbackCardAlt = isAmoledMat
-      ? '#161b22'
-      : isLightMat
-      ? '#eef1f6'
-      : '#1b1f2c';
+    const fallbackCard = isMaterial ? matCardResolved : isAmoledMat ? '#0d1015' : isLightMat ? '#ffffff' : '#131620';
+    const fallbackCardAlt = isMaterial ? matCardAltResolved : isAmoledMat ? '#161b22' : isLightMat ? '#eef1f6' : '#1b1f2c';
     const fallbackBorder = isLightMat
       ? 'rgba(15, 23, 42, 0.09)'
       : 'rgba(255, 255, 255, 0.1)';
@@ -536,11 +562,13 @@ export default function App() {
       ? 'rgba(15, 23, 42, 0.18)'
       : 'rgba(255, 255, 255, 0.2)';
 
-    root.style.setProperty('--theme-bg', customSurface?.bg ?? (isMaterial ? matBg : fallbackBg));
+    const resolvedBg = customSurface?.bg ?? (isMaterial ? matBg : fallbackBg);
+    root.style.setProperty('--theme-bg', resolvedBg);
     root.style.setProperty('--theme-surface', customSurface?.card ?? fallbackCard);
     root.style.setProperty('--theme-surface-alt', customSurface?.cardAlt ?? fallbackCardAlt);
     root.style.setProperty('--theme-border', customSurface?.border ?? fallbackBorder);
     root.style.setProperty('--theme-border-strong', customSurface?.borderStrong ?? fallbackBorderStrong);
+    syncSystemBarsToAndroid(resolvedBg, isLightMat);
 
     const glassTokens = computeGlassSurfaceTokens({
       clarityPct: theme.glassClarityPct ?? 82,
@@ -603,14 +631,25 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [persisted]);
 
+  // Auto-dismiss USB / audio output toast banner after 3.6s
+  useEffect(() => {
+    if (!usbExclusiveBanner) return;
+    const timer = window.setTimeout(() => {
+      setUsbExclusiveBanner(null);
+    }, 3600);
+    return () => window.clearTimeout(timer);
+  }, [usbExclusiveBanner]);
+
   // Sync DSP & hardware DAC gain whenever track/DSP/DAC/queue/output flags change
   useEffect(() => {
+    const otherAppAudioMode = resolveOtherAppAudioMode(persisted.librarySettings);
     vesperAudio.applyDspAndVolume(currentTrack, persisted.dsp, activeDac, {
       repeatMode: persisted.repeatMode,
       shuffle,
       gaplessPlayback: persisted.librarySettings.gaplessPlayback,
       skipSilence: persisted.librarySettings.skipSilence,
-      ignoreAudioFocus: persisted.librarySettings.ignoreAudioFocus ?? true,
+      ignoreAudioFocus: otherAppAudioMode === 'ignore',
+      otherAppAudioMode,
     });
   }, [
     currentTrack,
@@ -621,6 +660,7 @@ export default function App() {
     persisted.librarySettings.gaplessPlayback,
     persisted.librarySettings.skipSilence,
     persisted.librarySettings.ignoreAudioFocus,
+    persisted.librarySettings.otherAppAudioMode,
   ]);
 
   // Prebuffer next track when Gapless playback is active
@@ -1085,13 +1125,15 @@ export default function App() {
         : persisted.dsp;
 
       // Dispatch hardware/audio start IMMEDIATELY inside the user gesture before React state churn
+      const otherAppAudioMode = resolveOtherAppAudioMode(persisted.librarySettings);
       vesperAudio.startTrack(track, nextDspForPlay, activeDac, 0, {
         queue: targetQueue,
         repeatMode: persisted.repeatMode,
         shuffle,
         gaplessPlayback: persisted.librarySettings.gaplessPlayback,
         skipSilence: persisted.librarySettings.skipSilence,
-        ignoreAudioFocus: persisted.librarySettings.ignoreAudioFocus ?? true,
+        ignoreAudioFocus: otherAppAudioMode === 'ignore',
+        otherAppAudioMode,
       });
 
       if (contextQueue && contextQueue.length > 0) {
@@ -1179,13 +1221,15 @@ export default function App() {
       0,
       vesperAudio.getLiveTimeSec() ?? currentTimeRef.current
     );
+    const otherAppAudioMode = resolveOtherAppAudioMode(persisted.librarySettings);
     vesperAudio.setPlayingState(next, currentTrack, persisted.dsp, activeDac, {
       queue,
       repeatMode: persisted.repeatMode,
       shuffle,
       gaplessPlayback: persisted.librarySettings.gaplessPlayback,
       skipSilence: persisted.librarySettings.skipSilence,
-      ignoreAudioFocus: persisted.librarySettings.ignoreAudioFocus ?? true,
+      ignoreAudioFocus: otherAppAudioMode === 'ignore',
+      otherAppAudioMode,
       resumeAtSec: capturedPos,
     });
     if (!next) {
@@ -1205,6 +1249,7 @@ export default function App() {
     persisted.librarySettings.gaplessPlayback,
     persisted.librarySettings.skipSilence,
     persisted.librarySettings.ignoreAudioFocus,
+    persisted.librarySettings.otherAppAudioMode,
     flushPlaybackSession,
   ]);
 
@@ -1227,6 +1272,7 @@ export default function App() {
             track: currentTrack,
             isPlaying,
             positionSec: clamped,
+            lyricLine: activeLyricText,
           });
         }
       }
@@ -1236,6 +1282,7 @@ export default function App() {
       currentTrack,
       activeTrackId,
       isPlaying,
+      activeLyricText,
       persisted.dsp.playbackSpeed,
       flushPlaybackSession,
     ]
@@ -1255,13 +1302,15 @@ export default function App() {
       setCurrentTimeSec(0);
       currentTimeRef.current = 0;
       vesperAudio.resetDemoClock(0);
+      const otherAppAudioMode = resolveOtherAppAudioMode(persisted.librarySettings);
       vesperAudio.startTrack(currentTrack, persisted.dsp, activeDac, 0, {
         queue,
         repeatMode,
         shuffle,
         gaplessPlayback: persisted.librarySettings.gaplessPlayback,
         skipSilence: persisted.librarySettings.skipSilence,
-        ignoreAudioFocus: persisted.librarySettings.ignoreAudioFocus ?? true,
+        ignoreAudioFocus: otherAppAudioMode === 'ignore',
+        otherAppAudioMode,
       });
       return;
     }
@@ -1429,7 +1478,10 @@ export default function App() {
       return;
     }
 
+    let pausedByWebFocus = false;
     const onPlay = () => {
+      pausedByWebFocus = false;
+      vesperAudio.setFocusDuckFactor(1.0);
       if (currentTrackRef.current) {
         userInteractedPlaybackRef.current = true;
         setIsPlaying(true);
@@ -1439,6 +1491,8 @@ export default function App() {
       }
     };
     const onPause = () => {
+      pausedByWebFocus = false;
+      vesperAudio.setFocusDuckFactor(1.0);
       userInteractedPlaybackRef.current = true;
       setIsPlaying(false);
       vesperAudio.setPlayingState(false, currentTrackRef.current, dspRef.current, activeDacRef.current);
@@ -1449,6 +1503,19 @@ export default function App() {
       else if (action === 'pause_noisy') {
         onPause();
         appendLog('PLAYBACK', 'Audio output disconnected; playback paused.');
+      } else if (action === 'focus_duck') {
+        vesperAudio.setFocusDuckFactor(0.2);
+      } else if (action === 'focus_pause') {
+        if (isPlayingRef.current) {
+          pausedByWebFocus = true;
+          setIsPlaying(false);
+          vesperAudio.setPlayingState(false, currentTrackRef.current, dspRef.current, activeDacRef.current);
+        }
+      } else if (action === 'focus_restore') {
+        vesperAudio.setFocusDuckFactor(1.0);
+        if (pausedByWebFocus && !isPlayingRef.current) {
+          onPlay();
+        }
       } else if (action === 'pause' || action === 'stop') onPause();
       else if (action === 'toggle') handleTogglePlayRef.current();
       else if (action === 'next') handleNextRef.current();
@@ -1817,15 +1884,54 @@ export default function App() {
     ]
   );
 
-  // Keyboard shortcuts: Space (Play/Pause), + / - (100-Step DAC Volume)
+  // Native desktop / APK application shell behavior: keyboard shortcuts, Escape back, and suppress web context menus/drag ghosts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
+      const inEditable = Boolean(
+        target &&
+          (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable)
+      );
 
-      if (e.code === 'Space') {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        handleTogglePlay();
+        setActiveSection('search');
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        const win = window as unknown as { __vesperHandleBack?: () => boolean };
+        if (win.__vesperHandleBack?.()) {
+          e.preventDefault();
+        }
+        return;
+      }
+
+      if (inEditable) return;
+
+      if (e.code === 'Space' || e.key === 'MediaPlayPause') {
+        e.preventDefault();
+        handleTogglePlayRef.current();
+      } else if (e.key === 'MediaTrackNext') {
+        e.preventDefault();
+        handleNextRef.current();
+      } else if (e.key === 'MediaTrackPrevious') {
+        e.preventDefault();
+        handlePrevRef.current();
+      } else if (e.key === 'ArrowRight' && !e.altKey && !e.ctrlKey && !e.metaKey) {
+        const dur = currentTrackRef.current?.durationSec ?? 0;
+        if (dur > 0) {
+          e.preventDefault();
+          handleSeekRef.current(Math.min(dur, currentTimeRef.current + 5));
+        }
+      } else if (e.key === 'ArrowLeft' && !e.altKey && !e.ctrlKey && !e.metaKey) {
+        if (currentTrackRef.current) {
+          e.preventDefault();
+          handleSeekRef.current(Math.max(0, currentTimeRef.current - 5));
+        }
+      } else if (e.key === '/' && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        setActiveSection('search');
       } else if (e.key === '+' || e.key === '=') {
         e.preventDefault();
         handleStepHardwareVolume(2);
@@ -1834,9 +1940,34 @@ export default function App() {
         handleStepHardwareVolume(-2);
       }
     };
+
+    const onContextMenu = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.closest('input, textarea, select, [contenteditable="true"], .vesper-selectable'))
+      ) {
+        return;
+      }
+      e.preventDefault();
+    };
+
+    const onDragStart = (e: DragEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && target.closest('img, a, button')) {
+        e.preventDefault();
+      }
+    };
+
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleTogglePlay, handleStepHardwareVolume]);
+    window.addEventListener('contextmenu', onContextMenu);
+    window.addEventListener('dragstart', onDragStart);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('contextmenu', onContextMenu);
+      window.removeEventListener('dragstart', onDragStart);
+    };
+  }, [handleStepHardwareVolume]);
 
   // Continuously persist last playback session so reopening app resumes exact second
   useEffect(() => {
@@ -2406,6 +2537,57 @@ export default function App() {
     }));
   };
 
+  const handleAddBookmark = useCallback(
+    (trackId: string, timeSec: number, label?: string) => {
+      const clampedSec = Math.max(0, Math.round(timeSec * 10) / 10);
+      const entry = {
+        id: `bm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        timeSec: clampedSec,
+        label: label?.trim() || '',
+        createdAt: Date.now(),
+      };
+      setPersisted((prev) => {
+        const currentList = prev.trackBookmarks?.[trackId] ?? [];
+        const nextList = [...currentList, entry].sort((a, b) => a.timeSec - b.timeSec);
+        return {
+          ...prev,
+          trackBookmarks: {
+            ...(prev.trackBookmarks ?? {}),
+            [trackId]: nextList,
+          },
+        };
+      });
+      appendLog('PLAYBACK', `Pinned bookmark at ${Math.floor(clampedSec)}s on track ${trackId}.`);
+    },
+    [appendLog]
+  );
+
+  const handleDeleteBookmark = useCallback((trackId: string, bookmarkId: string) => {
+    setPersisted((prev) => {
+      const currentList = prev.trackBookmarks?.[trackId] ?? [];
+      const nextList = currentList.filter((b) => b.id !== bookmarkId);
+      const nextMap = { ...(prev.trackBookmarks ?? {}) };
+      if (nextList.length === 0) {
+        delete nextMap[trackId];
+      } else {
+        nextMap[trackId] = nextList;
+      }
+      return {
+        ...prev,
+        trackBookmarks: nextMap,
+      };
+    });
+  }, []);
+
+  const handleSaveQueueAsPlaylist = useCallback(
+    (name: string) => {
+      const ids = queue.map((t) => t.id);
+      if (ids.length === 0) return;
+      handleCreatePlaylist(name, ids);
+    },
+    [queue, handleCreatePlaylist]
+  );
+
   const handleSetAbPoint = (point: 'A' | 'B' | 'clear') => {
     if (point === 'clear') {
       setAbRepeat({ aSec: null, bSec: null });
@@ -2610,7 +2792,7 @@ export default function App() {
 
   return (
     <div
-      className={`relative min-h-screen overflow-x-hidden transition-colors duration-200 ${rootSurfaceClass}`}
+      className={`relative min-h-screen overflow-x-clip transition-colors duration-200 ${rootSurfaceClass}`}
       style={
         customRootSurface
           ? { backgroundColor: customRootSurface.bg }
@@ -2711,15 +2893,36 @@ export default function App() {
 
           {/* Top in-app update banner intentionally moved to launch-only centered Update Modal */}
 
-          {/* Auto USB Exclusive Detection Banner */}
+          {/* Auto USB Exclusive Detection Banner (auto-dismisses after ~3.6s) */}
           {usbExclusiveBanner && remoteConfig.enableUsbDacMode && activeSection !== 'playing' && (
-            <div className="mb-4 vesper-glass flex items-center justify-between gap-3 rounded-2xl px-4 py-2.5 text-xs">
-              <div className="flex min-w-0 items-center gap-2.5">
-                <Usb className="h-4 w-4 shrink-0" style={{ color: effectiveAccent }} aria-hidden="true" />
-                <span className="truncate font-mono font-medium text-slate-900 dark:text-zinc-100">
+            <div
+              className={`mb-4 flex items-center justify-between gap-3 rounded-2xl px-4 py-2.5 text-xs ${
+                theme.appStyle === 'material'
+                  ? 'bg-[var(--mat-container)] text-[var(--mat-on-container)]'
+                  : 'vesper-glass'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setUsbExclusiveBanner(null);
+                  handleNavigateSection('dac');
+                }}
+                className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+              >
+                <Usb
+                  className="h-4 w-4 shrink-0"
+                  style={{ color: theme.appStyle === 'material' ? 'var(--mat-on-container)' : effectiveAccent }}
+                  aria-hidden="true"
+                />
+                <span
+                  className={`truncate font-mono font-medium ${
+                    theme.appStyle === 'material' ? '' : 'text-slate-900 dark:text-zinc-100'
+                  }`}
+                >
                   {usbExclusiveBanner}
                 </span>
-              </div>
+              </button>
               <button
                 type="button"
                 onClick={() => setUsbExclusiveBanner(null)}
@@ -2922,6 +3125,10 @@ export default function App() {
               onSetVolumeStep={handleSetVolumeStep}
               onCutRingtone={(t) => setRingtoneTrack(t)}
               onOpenAbxTest={() => setAbxOpen(true)}
+              trackBookmarks={persisted.trackBookmarks}
+              onAddBookmark={handleAddBookmark}
+              onDeleteBookmark={handleDeleteBookmark}
+              onSaveQueueAsPlaylist={handleSaveQueueAsPlaylist}
               usbDacConnected={Boolean(detectedUsbDacs.length > 0 || getNativeUsbHardwareStatus()?.usbConnected)}
               onBack={() => setActiveSection(lastNonPlayerSectionRef.current)}
             />
@@ -3029,6 +3236,8 @@ export default function App() {
               onCheckUpdates={() => void refreshRemoteConfig()}
               onInstallUpdate={handleInstallAppUpdate}
               backupStatusMessage={backupStatusMessage}
+              currentTrack={currentTrack}
+              isPlaying={isPlaying}
             />
           )}
         </main>
@@ -3043,6 +3252,7 @@ export default function App() {
             dsp={persisted.dsp}
             accentColor={effectiveAccent}
             accentInkColor={accentInkColor}
+            usbDacConnected={Boolean(detectedUsbDacs.length > 0 || getNativeUsbHardwareStatus()?.usbConnected)}
             onOpenNowPlaying={() => setActiveSection('playing')}
             onTogglePlay={handleTogglePlay}
             onNext={handleNext}

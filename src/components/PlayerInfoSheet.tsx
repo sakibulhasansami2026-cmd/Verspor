@@ -28,7 +28,11 @@ import {
   Unlock,
   X,
 } from 'lucide-react';
-import { getNativeUsbHardwareStatus } from '../core/androidBridge';
+import {
+  getNativeUsbHardwareStatus,
+  hasNativeTextDownloadBridge,
+  saveNativeTextFile,
+} from '../core/androidBridge';
 import {
   formatDuration,
   formatTrackSpec,
@@ -50,6 +54,7 @@ import type {
   PlayerLayout,
   RepeatMode,
   Track,
+  TrackBookmark,
   VisualizerMode,
 } from '../core/types';
 import { SignalChainMeter } from './SignalChainMeter';
@@ -138,6 +143,10 @@ interface PlayerInfoSheetProps {
   onRateTrack: (trackId: string, rating: number) => void;
   onToggleLockQueue?: () => void;
   onSetVolumeStep?: (step: number) => void;
+  bookmarks?: TrackBookmark[];
+  onAddBookmark?: (trackId: string, timeSec: number, label?: string) => void;
+  onDeleteBookmark?: (trackId: string, bookmarkId: string) => void;
+  onSaveQueueAsPlaylist?: (name: string) => void;
 }
 
 export function PlayerInfoSheet({
@@ -188,10 +197,17 @@ export function PlayerInfoSheet({
   onRateTrack,
   onToggleLockQueue,
   onSetVolumeStep: _onSetVolumeStep,
+  bookmarks = [],
+  onAddBookmark,
+  onDeleteBookmark,
+  onSaveQueueAsPlaylist,
 }: PlayerInfoSheetProps) {
   const [activeTab, setActiveTab] = useState<InfoModalTab>(initialTab);
   const [spectralAnalysis, setSpectralAnalysis] = useState<SpectrogramAnalysis | null>(null);
   const [spectralBusy, setSpectralBusy] = useState(false);
+  const [lrcSaveNotice, setLrcSaveNotice] = useState<string | null>(null);
+  const [bookmarkNote, setBookmarkNote] = useState('');
+  const [queueSavedNotice, setQueueSavedNotice] = useState<string | null>(null);
   const [dragFromIdx, setDragFromIdx] = useState<number | null>(null);
   const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
 
@@ -216,6 +232,12 @@ export function PlayerInfoSheet({
   const plainLyricsText =
     track.plainLyrics?.trim() || (lyrics.length === 0 ? track.lrcLyrics?.trim() ?? '' : '');
   const lrcExportDoc = formatTrackToLrcDocument(track);
+  const queueRemainingSec = useMemo(() => {
+    const idx = queue.findIndex((item) => item.id === track.id);
+    const slice = idx >= 0 ? queue.slice(idx) : queue;
+    const total = slice.reduce((acc, item) => acc + item.durationSec, 0);
+    return Math.max(0, total - (idx >= 0 ? effectiveTimeSec : 0));
+  }, [queue, track.id, effectiveTimeSec]);
 
   useEffect(() => {
     if (open) {
@@ -336,15 +358,35 @@ export function PlayerInfoSheet({
 
   const handleSaveLrcFile = () => {
     if (!lrcExportDoc) return;
+    const fileName = getLrcDownloadFilename(track);
+
+    if (hasNativeTextDownloadBridge()) {
+      const res = saveNativeTextFile({
+        content: lrcExportDoc,
+        fileName,
+        subFolder: 'Lyrics',
+        mimeType: 'text/plain',
+      });
+      if (res?.ok) {
+        setLrcSaveNotice(`Saved ${res.location || `Downloads/Verspor/Lyrics/${fileName}`}`);
+      } else {
+        setLrcSaveNotice(res?.error || 'Could not save .lrc file.');
+      }
+      window.setTimeout(() => setLrcSaveNotice(null), 4000);
+      return;
+    }
+
     const blob = new Blob([lrcExportDoc], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = getLrcDownloadFilename(track);
+    a.download = fileName;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setLrcSaveNotice(`Downloaded ${fileName}`);
+    window.setTimeout(() => setLrcSaveNotice(null), 3500);
   };
 
   const handleRunSpectralAudit = async () => {
@@ -750,6 +792,93 @@ export function PlayerInfoSheet({
                 </div>
               </div>
 
+              {/* 9b. Per-Track Timestamp Bookmarks */}
+              {onAddBookmark && (
+                <div className="vesper-glass-subtle rounded-2xl px-4 py-3 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Bookmark className="h-4 w-4 shrink-0" style={{ color: accentColor }} aria-hidden="true" />
+                      <span className="text-xs font-semibold text-slate-800 dark:text-zinc-100">
+                        Timestamp Bookmarks
+                      </span>
+                      <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-zinc-400">
+                        {bookmarks.length} saved
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onAddBookmark(track.id, effectiveTimeSec, bookmarkNote.trim() || undefined);
+                        setBookmarkNote('');
+                      }}
+                      style={
+                        isMaterial
+                          ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
+                          : { backgroundColor: accentColor, color: accentInkColor }
+                      }
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3 text-xs font-semibold hover:opacity-90"
+                    >
+                      <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span className="tabular-nums">Pin {formatDuration(effectiveTimeSec)}</span>
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={bookmarkNote}
+                      onChange={(e) => setBookmarkNote(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          onAddBookmark(track.id, effectiveTimeSec, bookmarkNote.trim() || undefined);
+                          setBookmarkNote('');
+                        }
+                      }}
+                      placeholder="Optional note (e.g., Guitar solo, Drop, Vocal chorus)"
+                      className="min-w-0 flex-1 rounded-xl border border-slate-200/80 dark:border-white/[0.1] bg-white/60 dark:bg-white/[0.05] px-3 py-2 text-xs text-slate-800 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-amber-400/60"
+                    />
+                  </div>
+
+                  {bookmarks.length > 0 && (
+                    <div className="space-y-1.5 pt-0.5 max-h-40 overflow-y-auto">
+                      {bookmarks.map((bm) => (
+                        <div
+                          key={bm.id}
+                          className="flex items-center justify-between gap-2 rounded-xl border border-slate-200/70 dark:border-white/[0.08] bg-slate-900/[0.03] dark:bg-white/[0.04] px-2.5 py-1.5"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => onSeek(bm.timeSec)}
+                            className="flex min-w-0 flex-1 items-center gap-2.5 text-left min-h-[36px]"
+                          >
+                            <span
+                              className="shrink-0 font-mono text-xs font-semibold tabular-nums"
+                              style={{ color: accentColor }}
+                            >
+                              {formatDuration(bm.timeSec)}
+                            </span>
+                            <span className="truncate text-xs font-medium text-slate-700 dark:text-zinc-200">
+                              {bm.label || `Saved spot @ ${formatDuration(bm.timeSec)}`}
+                            </span>
+                          </button>
+                          {onDeleteBookmark && (
+                            <button
+                              type="button"
+                              onClick={() => onDeleteBookmark(track.id, bm.id)}
+                              aria-label={`Delete bookmark at ${formatDuration(bm.timeSec)}`}
+                              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-rose-500/15 hover:text-rose-500 dark:text-zinc-500 dark:hover:text-rose-400"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* 10. Rating & Tag Editor */}
               <div className="vesper-glass-subtle flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3">
                 <div className="flex items-center gap-1" aria-label="Track rating">
@@ -931,6 +1060,12 @@ export function PlayerInfoSheet({
                 </div>
               </div>
 
+              {lrcSaveNotice && (
+                <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+                  {lrcSaveNotice}
+                </div>
+              )}
+
               <div
                 className="relative rounded-2xl overflow-hidden border border-slate-200/80 dark:border-white/[0.1]"
                 style={{
@@ -1018,9 +1153,31 @@ export function PlayerInfoSheet({
 
           {activeTab === 'queue' && (
             <div className="space-y-2.5">
-              <div className="flex items-center justify-between text-xs text-slate-500 dark:text-zinc-400 px-1 gap-2">
-                <span>Active Queue ({queue.length})</span>
+              <div className="flex flex-wrap items-center justify-between text-xs text-slate-500 dark:text-zinc-400 px-1 gap-2">
                 <div className="flex items-center gap-2">
+                  <span>Active Queue ({queue.length})</span>
+                  <span className="font-mono tabular-nums text-[11px] text-slate-400 dark:text-zinc-500">
+                    · {formatDuration(queueRemainingSec)} left
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  {onSaveQueueAsPlaylist && queue.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const label = `Queue Mix · ${new Date().toLocaleDateString(undefined, {
+                          month: 'short',
+                          day: 'numeric',
+                        })}`;
+                        onSaveQueueAsPlaylist(label);
+                        setQueueSavedNotice(`Saved ${queue.length} tracks as "${label}"`);
+                      }}
+                      className="inline-flex min-h-[34px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold bg-slate-100 hover:bg-slate-200/80 dark:bg-white/[0.06] dark:hover:bg-white/[0.12] text-slate-700 dark:text-zinc-200"
+                    >
+                      <ListMusic className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
+                      <span>Save Queue</span>
+                    </button>
+                  )}
                   {onToggleLockQueue && (
                     <button
                       type="button"
@@ -1031,7 +1188,7 @@ export function PlayerInfoSheet({
                           ? { backgroundColor: `${accentColor}22`, color: accentColor }
                           : undefined
                       }
-                      className="inline-flex min-h-[32px] items-center gap-1 rounded-full px-3 text-[11px] font-medium bg-slate-100 dark:bg-white/[0.06] text-slate-600 dark:text-zinc-300"
+                      className="inline-flex min-h-[34px] items-center gap-1 rounded-full px-3 text-[11px] font-medium bg-slate-100 dark:bg-white/[0.06] text-slate-600 dark:text-zinc-300"
                     >
                       {librarySettings.lockQueue ? (
                         <Lock className="h-3 w-3" aria-hidden="true" />
@@ -1044,6 +1201,11 @@ export function PlayerInfoSheet({
                   <span className="font-mono">{activeModeLabel}</span>
                 </div>
               </div>
+              {queueSavedNotice && (
+                <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+                  {queueSavedNotice}
+                </div>
+              )}
               <div
                 className="divide-y divide-slate-200/70 dark:divide-white/[0.06]"
                 onPointerMove={(e) => {

@@ -12,6 +12,7 @@ import type {
   LyricsAnimationStyle,
   MsebSettings,
   NestedFolderNode,
+  OtherAppAudioMode,
   OutputAudioProfile,
   PlayHistoryEntry,
   PlayerLayout,
@@ -21,6 +22,20 @@ import type {
   SortField,
   Track,
 } from './types';
+
+export function resolveOtherAppAudioMode(settings?: {
+  otherAppAudioMode?: OtherAppAudioMode;
+  ignoreAudioFocus?: boolean;
+}): OtherAppAudioMode {
+  if (
+    settings?.otherAppAudioMode === 'pause' ||
+    settings?.otherAppAudioMode === 'duck' ||
+    settings?.otherAppAudioMode === 'ignore'
+  ) {
+    return settings.otherAppAudioMode;
+  }
+  return settings?.ignoreAudioFocus === false ? 'pause' : 'ignore';
+}
 
 export function formatDuration(seconds: number): string {
   const safe = Math.max(0, Math.floor(seconds));
@@ -657,6 +672,7 @@ export interface NativeDspPayload {
   repeatMode?: string;
   shuffle?: boolean;
   ignoreAudioFocus?: boolean;
+  otherAppAudioMode?: OtherAppAudioMode;
 }
 
 export function buildNativeDspPayload(params: {
@@ -669,6 +685,7 @@ export function buildNativeDspPayload(params: {
   repeatMode?: string;
   shuffle?: boolean;
   ignoreAudioFocus?: boolean;
+  otherAppAudioMode?: OtherAppAudioMode;
 }): NativeDspPayload {
   const {
     track,
@@ -680,11 +697,13 @@ export function buildNativeDspPayload(params: {
     repeatMode,
     shuffle,
     ignoreAudioFocus,
+    otherAppAudioMode,
   } = params;
   const effective = resolveEffectiveDsp(track, dsp, dac);
   const digitalGainLinear = useHardwareVolume
     ? 1.0
     : Math.min(1.0, Math.max(0.02, dbToLinearGain(dac.currentDb)));
+  const resolvedFocusMode = resolveOtherAppAudioMode({ otherAppAudioMode, ignoreAudioFocus });
 
   return {
     pureMode: effective.isBitPerfectPath,
@@ -725,15 +744,16 @@ export function buildNativeDspPayload(params: {
     ...(skipSilence !== undefined ? { skipSilence } : {}),
     ...(repeatMode ? { repeatMode } : {}),
     ...(shuffle !== undefined ? { shuffle } : {}),
-    ignoreAudioFocus: ignoreAudioFocus ?? true,
+    ignoreAudioFocus: resolvedFocusMode === 'ignore',
+    otherAppAudioMode: resolvedFocusMode,
   };
 }
 
 export function parseLrc(lrcContent: string | undefined | null, offsetMs = 0): LyricLine[] {
   if (!lrcContent || !lrcContent.trim()) return [];
   const lines: LyricLine[] = [];
-  const lineRegex = /\[(\d{2}):(\d{2})(?:\.(\d{2,3}))?\](.*)/;
-  const wordRegex = /<(\d{2}):(\d{2})(?:\.(\d{2,3}))?>([^<]*)/g;
+  const lineRegex = /\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\](.*)/;
+  const wordRegex = /<(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?>([^<]*)/g;
   const offsetSec = offsetMs / 1000;
 
   for (const raw of lrcContent.split('\n')) {
@@ -742,7 +762,7 @@ export function parseLrc(lrcContent: string | undefined | null, offsetMs = 0): L
     const minutes = Number(match[1]);
     const seconds = Number(match[2]);
     const fracStr = match[3] || '0';
-    const frac = Number(fracStr) / (fracStr.length === 3 ? 1000 : 100);
+    const frac = Number(fracStr) / Math.pow(10, fracStr.length);
     const body = match[4].trim();
     if (!body) continue;
 
@@ -1196,15 +1216,16 @@ export function computeGlassSurfaceTokens(params: {
 }): GlassSurfaceTokens {
   const clamped = Math.max(0, Math.min(100, Number.isFinite(params.clarityPct) ? params.clarityPct : 82));
   const clarity = clamped / 100;
-  const blurPx = params.alwaysUseBlur ? Math.round(7 + clarity * 8) : 0;
+  const tint = 1 - clarity;
+  const blurPx = params.alwaysUseBlur ? Math.round(10 + clarity * 10) : 0;
 
   if (params.mode === 'light') {
-    const surfaceAlpha = Math.round(0.72 * Math.pow(1 - clarity, 1.45) * 1000) / 1000;
-    const midAlpha = Math.round(surfaceAlpha * 0.84 * 1000) / 1000;
-    const botAlpha = Math.round(surfaceAlpha * 0.92 * 1000) / 1000;
-    const subtleAlpha = Math.round((surfaceAlpha * 0.72 + (1 - clarity) * 0.03) * 1000) / 1000;
+    const surfaceAlpha = Math.round(0.88 * Math.pow(tint, 1.35) * 1000) / 1000;
+    const midAlpha = Math.round(surfaceAlpha * 0.86 * 1000) / 1000;
+    const botAlpha = Math.round(surfaceAlpha * 0.94 * 1000) / 1000;
+    const subtleAlpha = Math.round((surfaceAlpha * 0.78 + tint * 0.03) * 1000) / 1000;
     const outlineAlpha = params.glassOutlines
-      ? Math.round((0.12 + clarity * 0.07) * 1000) / 1000
+      ? Math.round((0.12 + clarity * 0.09) * 1000) / 1000
       : 0;
 
     return {
@@ -1218,21 +1239,24 @@ export function computeGlassSurfaceTokens(params: {
     };
   }
 
-  // Dark & AMOLED: crystal-clear tint strictly from 0.78 (frosted) -> 0.00 (pure clear)
-  // with crisp edge reflection and zero milky wash, usable both with blur and no-blur.
-  const surfaceAlpha = Math.round(0.78 * Math.pow(1 - clarity, 1.5) * 1000) / 1000;
+  // Dark & AMOLED: smoothly interpolate elevated frosted slate (46,54,76 @ 0.86) -> pure clear crystal (12,15,22 @ 0.000)
+  // so dragging the transparency slider stays clearly visible in both Blur and No-Blur modes.
+  const r = Math.round(12 + 34 * tint);
+  const g = Math.round(15 + 39 * tint);
+  const b = Math.round(22 + 54 * tint);
+  const surfaceAlpha = Math.round(0.86 * Math.pow(tint, 1.35) * 1000) / 1000;
   const midAlpha = Math.round(surfaceAlpha * 0.88 * 1000) / 1000;
   const botAlpha = Math.round(surfaceAlpha * 0.96 * 1000) / 1000;
-  const subtleAlpha = Math.round((surfaceAlpha * 0.76 + (1 - clarity) * 0.015) * 1000) / 1000;
+  const subtleAlpha = Math.round((surfaceAlpha * 0.78 + tint * 0.02) * 1000) / 1000;
   const outlineAlpha = params.glassOutlines
-    ? Math.round((0.14 + clarity * 0.08) * 1000) / 1000
+    ? Math.round((0.15 + clarity * 0.11) * 1000) / 1000
     : 0;
 
   return {
-    topRgba: `rgba(12, 15, 22, ${surfaceAlpha.toFixed(3)})`,
-    midRgba: `rgba(12, 15, 22, ${midAlpha.toFixed(3)})`,
-    bottomRgba: `rgba(12, 15, 22, ${botAlpha.toFixed(3)})`,
-    subtleRgba: `rgba(12, 15, 22, ${subtleAlpha.toFixed(3)})`,
+    topRgba: `rgba(${r}, ${g}, ${b}, ${surfaceAlpha.toFixed(3)})`,
+    midRgba: `rgba(${r}, ${g}, ${b}, ${midAlpha.toFixed(3)})`,
+    bottomRgba: `rgba(${r}, ${g}, ${b}, ${botAlpha.toFixed(3)})`,
+    subtleRgba: `rgba(${r}, ${g}, ${b}, ${subtleAlpha.toFixed(3)})`,
     surfaceAlpha,
     blurPx,
     outlineAlpha,

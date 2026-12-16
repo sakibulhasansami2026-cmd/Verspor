@@ -4,10 +4,17 @@ import {
   computeCumulativeHeadroomDb,
   dbToLinearGain,
   resolveEffectiveDsp,
+  resolveOtherAppAudioMode,
   shouldUseHardwareVolume,
 } from '../core/libraryEngine';
 import { EQ_FREQUENCIES } from '../core/types';
-import type { DacDeviceProfile, DspSettings, ReverbPreset, Track } from '../core/types';
+import type {
+  DacDeviceProfile,
+  DspSettings,
+  OtherAppAudioMode,
+  ReverbPreset,
+  Track,
+} from '../core/types';
 import {
   controlNativePlaybackOnAndroid,
   getAndroidBridge,
@@ -114,10 +121,12 @@ class VesperAudioEngine {
   private gaplessPlaybackEnabled = true;
   private skipSilenceEnabled = false;
   private ignoreAudioFocusEnabled = true;
+  private otherAppAudioModeSetting: OtherAppAudioMode = 'ignore';
   private lastNativePollMs = 0;
   private trailingSilenceStartMs: number | null = null;
   private lastLeadingSkipAtMs = 0;
   private sleepFadeFactor = 1.0;
+  private focusDuckFactor = 1.0;
   private lastActiveDac: DacDeviceProfile | null = null;
   private lastTargetGainLinear = 1.0;
   private lastNativeQueueSignature: string | null = null;
@@ -649,6 +658,24 @@ class VesperAudioEngine {
     return Math.min(1.0, Math.max(0.02, linear));
   }
 
+  private applyCombinedWebGain(): void {
+    const combined = Math.max(0, Math.min(1, this.sleepFadeFactor * this.focusDuckFactor));
+    if (this.pureMediaEl && this.lastActiveDac) {
+      this.pureMediaEl.volume = Math.max(
+        0,
+        Math.min(1, this.computePureVolume(this.lastActiveDac) * combined)
+      );
+    }
+    if (this.ctx && this.masterGain) {
+      const now = this.ctx.currentTime;
+      this.masterGain.gain.setTargetAtTime(
+        Math.max(0, Math.min(1, this.lastTargetGainLinear * combined)),
+        now,
+        0.04
+      );
+    }
+  }
+
   public setSleepFadeFactor(factor: number): void {
     const clamped = Math.max(0, Math.min(1, Number.isFinite(factor) ? factor : 1));
     this.sleepFadeFactor = clamped;
@@ -658,20 +685,14 @@ class VesperAudioEngine {
       return;
     }
 
-    if (this.pureMediaEl && this.lastActiveDac) {
-      this.pureMediaEl.volume = Math.max(
-        0,
-        Math.min(1, this.computePureVolume(this.lastActiveDac) * clamped)
-      );
-    }
+    this.applyCombinedWebGain();
+  }
 
-    if (this.ctx && this.masterGain) {
-      const now = this.ctx.currentTime;
-      this.masterGain.gain.setTargetAtTime(
-        Math.max(0, Math.min(1, this.lastTargetGainLinear * clamped)),
-        now,
-        0.04
-      );
+  public setFocusDuckFactor(factor: number): void {
+    const clamped = Math.max(0.05, Math.min(1, Number.isFinite(factor) ? factor : 1));
+    this.focusDuckFactor = clamped;
+    if (this.activeMode !== 'native') {
+      this.applyCombinedWebGain();
     }
   }
 
@@ -685,6 +706,7 @@ class VesperAudioEngine {
       gaplessPlayback?: boolean;
       skipSilence?: boolean;
       ignoreAudioFocus?: boolean;
+      otherAppAudioMode?: OtherAppAudioMode;
     }
   ): void {
     this.lastActiveDac = dac;
@@ -695,8 +717,13 @@ class VesperAudioEngine {
     if (extraNative?.skipSilence !== undefined) {
       this.skipSilenceEnabled = extraNative.skipSilence;
     }
-    if (extraNative?.ignoreAudioFocus !== undefined) {
-      this.ignoreAudioFocusEnabled = extraNative.ignoreAudioFocus;
+    if (extraNative?.otherAppAudioMode !== undefined || extraNative?.ignoreAudioFocus !== undefined) {
+      const resolved = resolveOtherAppAudioMode({
+        otherAppAudioMode: extraNative?.otherAppAudioMode,
+        ignoreAudioFocus: extraNative?.ignoreAudioFocus,
+      });
+      this.otherAppAudioModeSetting = resolved;
+      this.ignoreAudioFocusEnabled = resolved === 'ignore';
     }
     const effective = resolveEffectiveDsp(track, dsp, dac);
 
@@ -711,6 +738,7 @@ class VesperAudioEngine {
         repeatMode: extraNative?.repeatMode,
         shuffle: extraNative?.shuffle,
         ignoreAudioFocus: this.ignoreAudioFocusEnabled,
+        otherAppAudioMode: this.otherAppAudioModeSetting,
       });
       const fingerprint = JSON.stringify(nativePayload);
       if (fingerprint === this.lastAppliedDspFingerprint) {
@@ -774,7 +802,7 @@ class VesperAudioEngine {
       this.applyElementSpeedAndPitch(this.pureMediaEl, dsp.playbackSpeed, 0, true);
       this.pureMediaEl.volume = Math.max(
         0,
-        Math.min(1, this.computePureVolume(dac) * this.sleepFadeFactor)
+        Math.min(1, this.computePureVolume(dac) * this.sleepFadeFactor * this.focusDuckFactor)
       );
     }
     if (this.dspMediaEl) {
@@ -909,7 +937,11 @@ class VesperAudioEngine {
     const dacLinear = this.usesHardwareVolume(dac) ? 1.0 : dbToLinearGain(dac.currentDb);
     const targetGain = Math.min(1.0, Math.max(0, dacLinear * rgLinear));
     this.lastTargetGainLinear = targetGain;
-    this.masterGain.gain.setTargetAtTime(targetGain * this.sleepFadeFactor, now, 0.03);
+    this.masterGain.gain.setTargetAtTime(
+      targetGain * this.sleepFadeFactor * this.focusDuckFactor,
+      now,
+      0.03
+    );
   }
 
   public startTrack(
@@ -924,10 +956,12 @@ class VesperAudioEngine {
       gaplessPlayback?: boolean;
       skipSilence?: boolean;
       ignoreAudioFocus?: boolean;
+      otherAppAudioMode?: OtherAppAudioMode;
     }
   ): void {
     this.stopBothElements();
     this.sleepFadeFactor = 1.0;
+    this.focusDuckFactor = 1.0;
     this.lastActiveDac = dac;
     this.currentTrack = track;
     this.isPlaying = true;
@@ -941,8 +975,13 @@ class VesperAudioEngine {
     if (options?.skipSilence !== undefined) {
       this.skipSilenceEnabled = options.skipSilence;
     }
-    if (options?.ignoreAudioFocus !== undefined) {
-      this.ignoreAudioFocusEnabled = options.ignoreAudioFocus;
+    if (options?.otherAppAudioMode !== undefined || options?.ignoreAudioFocus !== undefined) {
+      const resolved = resolveOtherAppAudioMode({
+        otherAppAudioMode: options?.otherAppAudioMode,
+        ignoreAudioFocus: options?.ignoreAudioFocus,
+      });
+      this.otherAppAudioModeSetting = resolved;
+      this.ignoreAudioFocusEnabled = resolved === 'ignore';
     }
 
     const effective = resolveEffectiveDsp(track, dsp, dac);
@@ -950,7 +989,9 @@ class VesperAudioEngine {
     // On Android APK with MediaStore tracks, hand full queue to Foreground VesperMediaService
     // so music keeps playing cleanly across Back button, Screen Off, and Recents swipe-away.
     if (hasNativePlaybackEngine() && isNativeAndroidMediaUri(track.objectUrl)) {
-      const queueList = options?.queue && options.queue.length > 0 ? options.queue : [track];
+      const rawQueueList = options?.queue && options.queue.length > 0 ? options.queue : [track];
+      const nativeQueueList = rawQueueList.filter((t) => isNativeAndroidMediaUri(t.objectUrl));
+      const queueList = nativeQueueList.length > 0 ? nativeQueueList : [track];
       const startIndex = Math.max(
         0,
         queueList.findIndex((t) => t.id === track.id)
@@ -966,6 +1007,7 @@ class VesperAudioEngine {
         repeatMode: options?.repeatMode ?? 'folder',
         shuffle: Boolean(options?.shuffle),
         ignoreAudioFocus: this.ignoreAudioFocusEnabled,
+        otherAppAudioMode: this.otherAppAudioModeSetting,
       });
       const dspFingerprint = JSON.stringify(nativeDspPayload);
 
@@ -1122,12 +1164,14 @@ class VesperAudioEngine {
       gaplessPlayback?: boolean;
       skipSilence?: boolean;
       ignoreAudioFocus?: boolean;
+      otherAppAudioMode?: OtherAppAudioMode;
       resumeAtSec?: number;
     }
   ): void {
     this.isPlaying = playing;
     this.lastClockMs = performance.now();
     if (playing) {
+      this.focusDuckFactor = 1.0;
       this.setSleepFadeFactor(1.0);
     }
 

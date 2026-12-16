@@ -4,6 +4,7 @@ import { getSystemAudioEffectsInfo, openSystemAudioEffectsPanel } from '../../co
 import {
   LYRICS_ANIMATION_OPTIONS,
   resolveLyricsAnimationStyle,
+  resolveOtherAppAudioMode,
 } from '../../core/libraryEngine';
 import type {
   CoverArtStyle,
@@ -12,6 +13,7 @@ import type {
   HeadphoneAutoPlayMode,
   LibrarySettings,
   LyricsPreviewLength,
+  OtherAppAudioMode,
   RepeatMode,
   ReplayGainMode,
 } from '../../core/types';
@@ -398,24 +400,90 @@ export function PlaybackSettingsPage({
             />
           </div>
 
-          <div className="space-y-2 border-t border-slate-200/70 dark:border-white/[0.06] pt-4">
-            <div className="flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
-                  Ignore other app sounds
-                </div>
-                <div className="text-xs text-slate-500 dark:text-zinc-400">
-                  Keep playing hi-fi music continuously even if another app makes sound or sends a notification
-                </div>
-              </div>
-              <GreenSwitch
-                checked={settings.ignoreAudioFocus ?? true}
-                label="Ignore other app sounds"
-                onToggle={() =>
-                  onUpdateSettings({ ignoreAudioFocus: !(settings.ignoreAudioFocus ?? true) })
-                }
-              />
-            </div>
+          <div className="space-y-3 border-t border-slate-200/70 dark:border-white/[0.06] pt-4">
+            {(() => {
+              const otherAppMode = resolveOtherAppAudioMode(settings);
+              const yieldEnabled = otherAppMode !== 'ignore';
+              const activeYieldMode: 'duck' | 'pause' =
+                otherAppMode === 'pause' ? 'pause' : 'duck';
+              return (
+                <>
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                        Other apps audio response
+                      </div>
+                      <div className="text-xs text-slate-500 dark:text-zinc-400">
+                        {yieldEnabled
+                          ? activeYieldMode === 'duck'
+                            ? 'Automatically lowers music volume when videos (Facebook/YouTube) or voice notes play'
+                            : 'Automatically pauses music when videos, reels, or voice notes play'
+                          : 'Uninterrupted HiBy-style focus hold — other apps will not pause or quiet your music'}
+                      </div>
+                    </div>
+                    <GreenSwitch
+                      checked={yieldEnabled}
+                      label="Pause or lower volume for other apps"
+                      onToggle={() => {
+                        const nextMode: OtherAppAudioMode = yieldEnabled ? 'ignore' : activeYieldMode;
+                        onUpdateSettings({
+                          otherAppAudioMode: nextMode,
+                          ignoreAudioFocus: nextMode === 'ignore',
+                        });
+                      }}
+                    />
+                  </div>
+                  {yieldEnabled && (
+                    <div className="grid grid-cols-2 gap-2 rounded-2xl bg-slate-100 dark:bg-black/35 p-1.5">
+                      {(
+                        [
+                          {
+                            id: 'duck',
+                            title: 'Lower Volume',
+                            desc: 'Dim music to 20% over videos/voice',
+                          },
+                          {
+                            id: 'pause',
+                            title: 'Auto-Pause',
+                            desc: 'Pause music until other audio ends',
+                          },
+                        ] as { id: 'duck' | 'pause'; title: string; desc: string }[]
+                      ).map((opt) => {
+                        const selected = activeYieldMode === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() =>
+                              onUpdateSettings({
+                                otherAppAudioMode: opt.id,
+                                ignoreAudioFocus: false,
+                              })
+                            }
+                            aria-pressed={selected}
+                            className={`min-h-[52px] rounded-xl px-3 py-2 text-left transition-colors ${
+                              selected
+                                ? 'bg-white dark:bg-white/[0.14] text-slate-900 dark:text-white shadow-sm'
+                                : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200'
+                            }`}
+                          >
+                            <div
+                              className="text-xs font-semibold"
+                              style={selected ? { color: accentColor } : undefined}
+                            >
+                              {opt.title}
+                            </div>
+                            <div className="text-[11px] opacity-80 leading-tight mt-0.5">
+                              {opt.desc}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </>
+              );
+            })()}
           </div>
 
           <div className="space-y-2 border-t border-slate-200/70 dark:border-white/[0.06] pt-4">

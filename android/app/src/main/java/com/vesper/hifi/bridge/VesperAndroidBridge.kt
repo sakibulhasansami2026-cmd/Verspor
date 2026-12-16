@@ -54,7 +54,13 @@ class VesperAndroidBridge(
   private val onSetVolumeLongPressSkipEnabled: (enabled: Boolean) -> Unit,
   private val onSaveLocalBackupFile: (jsonContent: String, fileName: String) -> String,
   private val onSaveAudioClipFile: (base64Wav: String, fileName: String, asRingtone: Boolean) -> String,
-  private val onOpenSoundSettings: () -> Boolean
+  private val onOpenSoundSettings: () -> Boolean,
+  private val onSyncSystemBars: (bgHex: String, isLight: Boolean) -> Unit = { _, _ -> },
+  private val onFetchHttpsGetAsync: (requestId: String, url: String) -> Unit = { _, _ -> },
+  private val onSaveTextDownloadFile: (content: String, fileName: String, subFolder: String, mimeType: String) -> String = { _, _, _, _ -> "{\"ok\":false}" },
+  private val onShareTextFile: (content: String, fileName: String, title: String, mimeType: String) -> Boolean = { _, _, _, _ -> false },
+  private val onIsWidgetPinSupported: () -> Boolean = { false },
+  private val onRequestPinWidget: (widgetType: String) -> Boolean = { false }
 ) {
   @JavascriptInterface
   fun hasAudioPermission(): Boolean {
@@ -381,6 +387,36 @@ class VesperAndroidBridge(
   @JavascriptInterface
   fun openSoundSettings(): Boolean {
     return onOpenSoundSettings()
+  }
+
+  @JavascriptInterface
+  fun syncSystemBars(bgHex: String, isLight: Boolean) {
+    onSyncSystemBars(bgHex, isLight)
+  }
+
+  @JavascriptInterface
+  fun fetchHttpsGetAsync(requestId: String, url: String) {
+    onFetchHttpsGetAsync(requestId, url)
+  }
+
+  @JavascriptInterface
+  fun saveTextDownloadFile(content: String, fileName: String, subFolder: String, mimeType: String): String {
+    return onSaveTextDownloadFile(content, fileName, subFolder, mimeType)
+  }
+
+  @JavascriptInterface
+  fun shareTextFile(content: String, fileName: String, title: String, mimeType: String): Boolean {
+    return onShareTextFile(content, fileName, title, mimeType)
+  }
+
+  @JavascriptInterface
+  fun isWidgetPinSupported(): Boolean {
+    return onIsWidgetPinSupported()
+  }
+
+  @JavascriptInterface
+  fun requestPinWidget(widgetType: String): Boolean {
+    return onRequestPinWidget(widgetType)
   }
 
   private fun isUsbAudioDevice(udev: UsbDevice): Boolean {

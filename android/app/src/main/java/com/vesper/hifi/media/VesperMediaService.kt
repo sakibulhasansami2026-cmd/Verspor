@@ -108,6 +108,8 @@ class VesperMediaService : Service() {
   private var currentDspConfig = VesperPcmDspEngine.DspConfig()
   private var usbExclusiveMode: Boolean = true
   private var ignoreAudioFocus: Boolean = true
+  private var otherAppAudioMode: String = "ignore"
+  @Volatile private var duckedByFocus: Boolean = false
   private var volumeInterceptEnabled: Boolean = false
   private var volumeLongPressSkipEnabled: Boolean = false
   private var lastRemoteAdjustDirection: Int = 0
@@ -131,46 +133,95 @@ class VesperMediaService : Service() {
   private var lastArtist: String? = null
   private var lastArtUrl: String? = null
   private var lastSpecLine: String = ""
+  private var lastLyricLine: String = ""
   private var cachedBitmap: Bitmap? = null
   private var fallbackBrandBitmap: Bitmap? = null
   private var isForegroundStarted = false
 
+  private fun resolveFocusMode(): String {
+    return when (otherAppAudioMode) {
+      "duck" -> "duck"
+      "pause" -> "pause"
+      "ignore" -> "ignore"
+      else -> if (ignoreAudioFocus) "ignore" else "pause"
+    }
+  }
+
   private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
-    val keepPlayingOverOtherApps =
-      ignoreAudioFocus || (usbExclusiveMode && usbUacController.hasConnectedUsbDac())
+    val focusMode = resolveFocusMode()
     when (focusChange) {
       AudioManager.AUDIOFOCUS_LOSS -> {
         audioFocusGranted = false
-        if (keepPlayingOverOtherApps) {
+        if (focusMode == "ignore") {
           return@OnAudioFocusChangeListener
         }
         mainHandler.post {
-          pausedByTransientFocus = false
-          if (nativePlaybackActive && desiredPlaying) {
-            pauseNative(userInitiated = true)
-          } else if (!nativePlaybackActive) {
-            onMediaAction?.invoke("pause_noisy", null)
+          if (focusMode == "duck") {
+            duckedByFocus = true
+            dspEngine.setDuckGainFactor(0.20)
+            try {
+              mediaPlayer?.setVolume(0.20f, 0.20f)
+            } catch (_: Exception) {
+            }
+            if (!nativePlaybackActive) {
+              onMediaAction?.invoke("focus_duck", null)
+            }
+          } else {
+            pausedByTransientFocus = false
+            duckedByFocus = false
+            dspEngine.setDuckGainFactor(1.0)
+            if (nativePlaybackActive && desiredPlaying) {
+              pauseNative(userInitiated = true)
+            } else if (!nativePlaybackActive) {
+              onMediaAction?.invoke("focus_pause", null)
+            }
           }
         }
       }
       AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
       AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-        if (keepPlayingOverOtherApps) {
+        if (focusMode == "ignore") {
           return@OnAudioFocusChangeListener
         }
         mainHandler.post {
-          if (nativePlaybackActive && desiredPlaying) {
-            pausedByTransientFocus = true
-            pauseNative(userInitiated = false)
+          if (focusMode == "duck") {
+            duckedByFocus = true
+            dspEngine.setDuckGainFactor(0.20)
+            try {
+              mediaPlayer?.setVolume(0.20f, 0.20f)
+            } catch (_: Exception) {
+            }
+            if (!nativePlaybackActive) {
+              onMediaAction?.invoke("focus_duck", null)
+            }
+          } else {
+            duckedByFocus = false
+            dspEngine.setDuckGainFactor(1.0)
+            if (nativePlaybackActive && desiredPlaying) {
+              pausedByTransientFocus = true
+              pauseNative(userInitiated = false)
+            } else if (!nativePlaybackActive) {
+              onMediaAction?.invoke("focus_pause", null)
+            }
           }
         }
       }
       AudioManager.AUDIOFOCUS_GAIN -> {
         audioFocusGranted = true
         mainHandler.post {
+          val wasDucked = duckedByFocus
+          duckedByFocus = false
+          dspEngine.setDuckGainFactor(1.0)
+          try {
+            mediaPlayer?.setVolume(1.0f, 1.0f)
+          } catch (_: Exception) {
+          }
           if (nativePlaybackActive && pausedByTransientFocus && !userPausedExplicitly && currentTrack() != null) {
             pausedByTransientFocus = false
             resumeNative()
+          } else if (!nativePlaybackActive && (wasDucked || pausedByTransientFocus)) {
+            pausedByTransientFocus = false
+            onMediaAction?.invoke("focus_restore", null)
           }
         }
       }
@@ -394,7 +445,8 @@ class VesperMediaService : Service() {
       lastArtist ?: "Tap to play lossless audio",
       false,
       cachedBitmap ?: getFallbackBrandArtwork(),
-      lastSpecLine
+      lastSpecLine,
+      lastLyricLine
     )
     super.onDestroy()
   }
@@ -564,14 +616,30 @@ class VesperMediaService : Service() {
           if (obj.has("gaplessPlayback")) {
             gaplessPlayback = obj.optBoolean("gaplessPlayback", gaplessPlayback)
           }
-          if (obj.has("ignoreAudioFocus")) {
+          if (obj.has("otherAppAudioMode")) {
+            val modeVal = obj.optString("otherAppAudioMode", otherAppAudioMode)
+            if (modeVal == "pause" || modeVal == "duck" || modeVal == "ignore") {
+              otherAppAudioMode = modeVal
+              ignoreAudioFocus = modeVal == "ignore"
+            }
+          } else if (obj.has("ignoreAudioFocus")) {
             ignoreAudioFocus = obj.optBoolean("ignoreAudioFocus", ignoreAudioFocus)
+            otherAppAudioMode = if (ignoreAudioFocus) "ignore" else "pause"
+          }
+          if (resolveFocusMode() == "ignore") {
+            duckedByFocus = false
+            dspEngine.setDuckGainFactor(1.0)
+            try {
+              mediaPlayer?.setVolume(1f, 1f)
+            } catch (_: Exception) {
+            }
           }
           currentDspConfig = VesperPcmDspEngine.parseDspConfig(obj).copy(
             pureMode = pureMode,
             speed = playbackSpeed,
             gaplessPlayback = gaplessPlayback,
-            ignoreAudioFocus = ignoreAudioFocus
+            ignoreAudioFocus = ignoreAudioFocus,
+            otherAppAudioMode = otherAppAudioMode
           )
         } catch (_: Exception) {
         }
@@ -584,8 +652,29 @@ class VesperMediaService : Service() {
       "sleepfade" -> {
         val factor = value.coerceIn(0.0, 1.0)
         dspEngine.setSleepFadeFactor(factor)
+        val duckMult = if (duckedByFocus) 0.20f else 1.0f
         try {
-          mediaPlayer?.setVolume(factor.toFloat(), factor.toFloat())
+          mediaPlayer?.setVolume(factor.toFloat() * duckMult, factor.toFloat() * duckMult)
+        } catch (_: Exception) {
+        }
+        return true
+      }
+      "lyric" -> {
+        try {
+          val obj = JSONObject(extraJson)
+          val nextLyric = obj.optString("lyricLine", "").trim()
+          if (nextLyric != lastLyricLine) {
+            lastLyricLine = nextLyric
+            com.vesper.hifi.widget.VesperWidgetProvider.updateAllWidgets(
+              this,
+              lastTitle ?: "Verspor Hi-Fi",
+              lastArtist ?: getString(R.string.widget_default_subtitle),
+              desiredPlaying,
+              cachedBitmap ?: getFallbackBrandArtwork(),
+              lastSpecLine,
+              lastLyricLine
+            )
+          }
         } catch (_: Exception) {
         }
         return true
@@ -594,8 +683,10 @@ class VesperMediaService : Service() {
         desiredPlaying = false
         userPausedExplicitly = true
         pausedByTransientFocus = false
+        duckedByFocus = false
         nativePlaybackActive = false
         dspEngine.setSleepFadeFactor(1.0)
+        dspEngine.setDuckGainFactor(1.0)
         closeAudioEffectSession()
         dspEngine.release()
         releaseMediaPlayerFallback()
@@ -825,8 +916,15 @@ class VesperMediaService : Service() {
       if (obj.has("gaplessPlayback")) {
         gaplessPlayback = obj.optBoolean("gaplessPlayback", gaplessPlayback)
       }
-      if (obj.has("ignoreAudioFocus")) {
+      if (obj.has("otherAppAudioMode")) {
+        val modeVal = obj.optString("otherAppAudioMode", otherAppAudioMode)
+        if (modeVal == "pause" || modeVal == "duck" || modeVal == "ignore") {
+          otherAppAudioMode = modeVal
+          ignoreAudioFocus = modeVal == "ignore"
+        }
+      } else if (obj.has("ignoreAudioFocus")) {
         ignoreAudioFocus = obj.optBoolean("ignoreAudioFocus", ignoreAudioFocus)
+        otherAppAudioMode = if (ignoreAudioFocus) "ignore" else "pause"
       }
       val parsed = VesperPcmDspEngine.parseDspConfig(obj)
       val hasAnyBandGain = obj.has("bandGains")
@@ -835,7 +933,8 @@ class VesperMediaService : Service() {
         speed = if (obj.has("speed")) parsed.speed else playbackSpeed,
         bandGains = if (hasAnyBandGain) parsed.bandGains else bandGainsDb.copyOf(),
         gaplessPlayback = gaplessPlayback,
-        ignoreAudioFocus = ignoreAudioFocus
+        ignoreAudioFocus = ignoreAudioFocus,
+        otherAppAudioMode = otherAppAudioMode
       )
     } catch (_: Exception) {
       VesperPcmDspEngine.DspConfig(
@@ -843,7 +942,8 @@ class VesperMediaService : Service() {
         speed = playbackSpeed,
         bandGains = bandGainsDb.copyOf(),
         gaplessPlayback = gaplessPlayback,
-        ignoreAudioFocus = ignoreAudioFocus
+        ignoreAudioFocus = ignoreAudioFocus,
+        otherAppAudioMode = otherAppAudioMode
       )
     }
   }
@@ -975,7 +1075,9 @@ class VesperMediaService : Service() {
 
   private fun resumeNative() {
     val track = currentTrack() ?: return
+    duckedByFocus = false
     dspEngine.setSleepFadeFactor(1.0)
+    dspEngine.setDuckGainFactor(1.0)
     try {
       mediaPlayer?.setVolume(1f, 1f)
     } catch (_: Exception) {
@@ -1487,6 +1589,10 @@ class VesperMediaService : Service() {
     val album = payload.optString("album", "")
     val artUrl = payload.optString("artUrl", "")
     val specLine = payload.optString("specLine", "")
+    val lyricLine = payload.optString("lyricLine", "").trim()
+    if (payload.has("lyricLine")) {
+      lastLyricLine = lyricLine
+    }
     val durationMs = (payload.optDouble("durationSec", 0.0) * 1000.0).toLong().coerceAtLeast(1000L)
     val positionMs = (payload.optDouble("positionSec", 0.0) * 1000.0).toLong().coerceAtLeast(0L)
     val isPlaying = payload.optBoolean("isPlaying", false)
@@ -1616,7 +1722,8 @@ class VesperMediaService : Service() {
       artist,
       isPlaying,
       resolvedArtwork,
-      lastSpecLine
+      lastSpecLine,
+      lastLyricLine
     )
   }
 
@@ -1714,6 +1821,8 @@ class VesperMediaService : Service() {
               .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
               .build()
           )
+          .setWillPauseWhenDucked(false)
+          .setAcceptsDelayedFocusGain(true)
           .setOnAudioFocusChangeListener(audioFocusListener, mainHandler)
           .build()
       }
@@ -1786,7 +1895,8 @@ class VesperMediaService : Service() {
       lastArtist ?: "Tap to play lossless audio",
       false,
       cachedBitmap ?: getFallbackBrandArtwork(),
-      lastSpecLine
+      lastSpecLine,
+      lastLyricLine
     )
   }
 

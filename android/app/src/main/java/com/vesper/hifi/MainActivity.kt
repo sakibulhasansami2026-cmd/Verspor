@@ -3,6 +3,7 @@ package com.vesper.hifi
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ComponentName
@@ -12,6 +13,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.ServiceConnection
+import android.graphics.Color
 import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
@@ -33,6 +35,7 @@ import android.util.Base64
 import android.util.Size
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
+import android.view.View
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -46,9 +49,13 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.webkit.WebViewAssetLoader
 import com.vesper.hifi.bridge.VesperAndroidBridge
 import com.vesper.hifi.media.VesperMediaService
+import com.vesper.hifi.widget.VesperArtworkWidgetProvider
+import com.vesper.hifi.widget.VesperMiniWidgetProvider
+import com.vesper.hifi.widget.VesperStudioWidgetProvider
 import com.vesper.hifi.widget.VesperWidgetProvider
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
@@ -59,6 +66,7 @@ import java.io.FileOutputStream
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.Executors
 import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
@@ -70,6 +78,7 @@ class MainActivity : AppCompatActivity() {
   private var filePathCallback: ValueCallback<Array<Uri>>? = null
   private var pendingInstallApkFile: File? = null
   private var pendingOpenPlayerFromWidget = false
+  private val nativeHttpExecutor = Executors.newFixedThreadPool(3)
   private val volumeKeyHandler = Handler(Looper.getMainLooper())
   private var pendingVolumeLongPressKeyCode: Int = 0
   private var volumeLongPressTriggered: Boolean = false
@@ -232,8 +241,15 @@ class MainActivity : AppCompatActivity() {
       .addPathHandler("/", WebViewAssetLoader.AssetsPathHandler(this))
       .build()
 
-    webView = WebView(this)
+    webView = WebView(this).apply {
+      overScrollMode = View.OVER_SCROLL_NEVER
+      isVerticalScrollBarEnabled = false
+      isHorizontalScrollBarEnabled = false
+      isHapticFeedbackEnabled = true
+      setBackgroundColor(Color.parseColor("#090A0F"))
+    }
     setContentView(webView)
+    syncNativeSystemBars("#090A0F", false)
 
     webView.settings.apply {
       javaScriptEnabled = true
@@ -242,6 +258,12 @@ class MainActivity : AppCompatActivity() {
       mediaPlaybackRequiresUserGesture = false
       allowFileAccess = true
       mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+      setSupportZoom(false)
+      builtInZoomControls = false
+      displayZoomControls = false
+      textZoom = 100
+      useWideViewPort = true
+      loadWithOverviewMode = true
     }
 
     val bridge = VesperAndroidBridge(
@@ -349,6 +371,26 @@ class MainActivity : AppCompatActivity() {
       },
       onOpenSoundSettings = {
         openSystemSoundSettings()
+      },
+      onSyncSystemBars = { bgHex, isLight ->
+        runOnUiThread {
+          syncNativeSystemBars(bgHex, isLight)
+        }
+      },
+      onFetchHttpsGetAsync = { requestId, rawUrl ->
+        fetchNativeHttpsGetAsync(requestId, rawUrl)
+      },
+      onSaveTextDownloadFile = { content, fileName, subFolder, mimeType ->
+        saveTextDownloadFileToPhone(content, fileName, subFolder, mimeType)
+      },
+      onShareTextFile = { content, fileName, title, mimeType ->
+        shareTextFileSheet(content, fileName, title, mimeType)
+      },
+      onIsWidgetPinSupported = {
+        isWidgetPinningSupportedCompat()
+      },
+      onRequestPinWidget = { widgetType ->
+        requestPinWidgetCompat(widgetType)
       }
     )
     webView.addJavascriptInterface(bridge, "VesperAndroidBridge")
@@ -1214,6 +1256,216 @@ class MainActivity : AppCompatActivity() {
         }
       }
       true
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  @Suppress("DEPRECATION")
+  private fun syncNativeSystemBars(bgHex: String, isLight: Boolean) {
+    try {
+      val parsed = Color.parseColor(bgHex.trim())
+      window.statusBarColor = parsed
+      window.navigationBarColor = parsed
+      if (::webView.isInitialized) {
+        webView.setBackgroundColor(parsed)
+      }
+      val controller = WindowCompat.getInsetsController(window, webView)
+      controller.isAppearanceLightStatusBars = isLight
+      controller.isAppearanceLightNavigationBars = isLight
+    } catch (_: Exception) {
+    }
+  }
+
+  private fun fetchNativeHttpsGetAsync(requestId: String, rawUrl: String) {
+    nativeHttpExecutor.execute {
+      var status = 0
+      var body = ""
+      var conn: HttpURLConnection? = null
+      try {
+        val parsed = URL(rawUrl.trim())
+        val host = parsed.host.lowercase()
+        val allowed = host == "lrclib.net" ||
+          host == "api.lyrics.ovh" ||
+          host == "lyrics.ovh" ||
+          host == "itunes.apple.com" ||
+          host == "api.deezer.com" ||
+          host == "musicbrainz.org" ||
+          host == "coverartarchive.org"
+        if (parsed.protocol.equals("https", ignoreCase = true) && allowed) {
+          conn = (parsed.openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            instanceFollowRedirects = true
+            connectTimeout = 9000
+            readTimeout = 10000
+            setRequestProperty("User-Agent", "VersporHiFi/2.0 (Android; lossless-player)")
+            setRequestProperty("Accept", "application/json, text/plain, */*")
+          }
+          status = conn.responseCode
+          val stream = if (status in 200..299) conn.inputStream else conn.errorStream
+          if (stream != null) {
+            body = stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+          }
+        } else {
+          status = 403
+          body = "{\"error\":\"Domain not permitted\"}"
+        }
+      } catch (e: Exception) {
+        status = 0
+        body = e.message ?: "Network request failed"
+      } finally {
+        try {
+          conn?.disconnect()
+        } catch (_: Exception) {
+        }
+      }
+      val safeStatus = status
+      val quotedId = JSONObject.quote(requestId)
+      val quotedBody = JSONObject.quote(body)
+      runOnUiThread {
+        if (::webView.isInitialized) {
+          webView.evaluateJavascript(
+            "window.__vesperNativeHttpCallback && window.__vesperNativeHttpCallback($quotedId, $safeStatus, $quotedBody);",
+            null
+          )
+        }
+      }
+    }
+  }
+
+  private fun saveTextDownloadFileToPhone(
+    content: String,
+    fileName: String,
+    subFolder: String,
+    mimeType: String
+  ): String {
+    return try {
+      val bytes = content.toByteArray(Charsets.UTF_8)
+      if (bytes.isEmpty()) {
+        return JSONObject().put("ok", false).put("error", "Empty file content").toString()
+      }
+      val cleanFolder = subFolder.replace(Regex("[^A-Za-z0-9_-]+"), "").ifBlank { "Exports" }
+      val ext = fileName.substringAfterLast('.', "txt").lowercase().replace(Regex("[^a-z0-9]"), "").ifBlank { "txt" }
+      val safeName = sanitizeGenericFilename(fileName, "verspor_export", ext)
+      val resolvedMime = mimeType.ifBlank { "text/plain" }
+
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val relPath = "${Environment.DIRECTORY_DOWNLOADS}/Verspor/$cleanFolder"
+        val values = ContentValues().apply {
+          put(MediaStore.Downloads.DISPLAY_NAME, safeName)
+          put(MediaStore.Downloads.MIME_TYPE, resolvedMime)
+          put(MediaStore.Downloads.RELATIVE_PATH, relPath)
+          put(MediaStore.Downloads.IS_PENDING, 1)
+        }
+        val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+          ?: throw IllegalStateException("Could not create Downloads entry")
+        try {
+          contentResolver.openOutputStream(uri)?.use { out ->
+            out.write(bytes)
+            out.flush()
+          } ?: throw IllegalStateException("Could not open output stream")
+          values.clear()
+          values.put(MediaStore.Downloads.IS_PENDING, 0)
+          contentResolver.update(uri, values, null, null)
+          JSONObject().put("ok", true).put("location", "Downloads/Verspor/$cleanFolder/$safeName").toString()
+        } catch (inner: Exception) {
+          try {
+            contentResolver.delete(uri, null, null)
+          } catch (_: Exception) {
+          }
+          throw inner
+        }
+      } else {
+        @Suppress("DEPRECATION")
+        val publicDownloads = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Verspor/$cleanFolder")
+        val targetDir = try {
+          if (!publicDownloads.exists()) publicDownloads.mkdirs()
+          if (publicDownloads.exists() && publicDownloads.canWrite()) publicDownloads
+          else File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir, "Verspor/$cleanFolder").apply { mkdirs() }
+        } catch (_: Exception) {
+          File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir, "Verspor/$cleanFolder").apply { mkdirs() }
+        }
+        val outFile = File(targetDir, safeName)
+        FileOutputStream(outFile).use { out ->
+          out.write(bytes)
+          out.flush()
+        }
+        MediaScannerConnection.scanFile(this, arrayOf(outFile.absolutePath), arrayOf(resolvedMime), null)
+        JSONObject().put("ok", true).put("location", outFile.absolutePath).toString()
+      }
+    } catch (e: Exception) {
+      JSONObject().put("ok", false).put("error", e.message ?: "Failed to save file").toString()
+    }
+  }
+
+  private fun shareTextFileSheet(
+    content: String,
+    fileName: String,
+    title: String,
+    mimeType: String
+  ): Boolean {
+    return try {
+      val bytes = content.toByteArray(Charsets.UTF_8)
+      if (bytes.isEmpty()) return false
+      val ext = fileName.substringAfterLast('.', "lrc").lowercase().replace(Regex("[^a-z0-9]"), "").ifBlank { "lrc" }
+      val safeName = sanitizeGenericFilename(fileName, "lyrics", ext)
+      val shareDir = File(cacheDir, "shared_docs").apply { mkdirs() }
+      shareDir.listFiles()?.forEach { old ->
+        if (System.currentTimeMillis() - old.lastModified() > 24L * 60L * 60L * 1000L) {
+          old.delete()
+        }
+      }
+      val outFile = File(shareDir, safeName)
+      FileOutputStream(outFile).use { out ->
+        out.write(bytes)
+        out.flush()
+      }
+      val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", outFile)
+      val shareTitle = title.ifBlank { safeName }
+      val sendIntent = Intent(Intent.ACTION_SEND).apply {
+        type = mimeType.ifBlank { "text/plain" }
+        putExtra(Intent.EXTRA_STREAM, uri)
+        putExtra(Intent.EXTRA_SUBJECT, shareTitle)
+        clipData = ClipData.newRawUri(shareTitle, uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      }
+      val chooser = Intent.createChooser(sendIntent, shareTitle).apply {
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      }
+      runOnUiThread {
+        startActivity(chooser)
+      }
+      true
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  private fun isWidgetPinningSupportedCompat(): Boolean {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      try {
+        AppWidgetManager.getInstance(this).isRequestPinAppWidgetSupported
+      } catch (_: Exception) {
+        false
+      }
+    } else {
+      false
+    }
+  }
+
+  private fun requestPinWidgetCompat(widgetType: String): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+    return try {
+      val manager = AppWidgetManager.getInstance(this)
+      if (!manager.isRequestPinAppWidgetSupported) return false
+      val cls = when (widgetType.lowercase()) {
+        "artwork", "cover", "square" -> VesperArtworkWidgetProvider::class.java
+        "studio", "lyrics" -> VesperStudioWidgetProvider::class.java
+        "mini", "pill" -> VesperMiniWidgetProvider::class.java
+        else -> VesperWidgetProvider::class.java
+      }
+      val provider = ComponentName(this, cls)
+      manager.requestPinAppWidget(provider, null, null)
     } catch (_: Exception) {
       false
     }

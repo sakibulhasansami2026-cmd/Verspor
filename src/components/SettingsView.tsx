@@ -12,6 +12,7 @@ import {
   FolderMinus,
   FolderPlus,
   HardDrive,
+  LayoutGrid,
   Palette,
   RotateCcw,
   Search,
@@ -46,8 +47,17 @@ import {
   UpdatesSettingsPage,
   type ApkUpdateProgressState,
 } from './settings/UpdatesSettingsPage';
+import { WidgetsSettingsPage } from './settings/WidgetsSettingsPage';
 
-export type SettingsSubPage = 'hub' | 'appearance' | 'playback' | 'storage' | 'stats' | 'updates' | 'backup';
+export type SettingsSubPage =
+  | 'hub'
+  | 'appearance'
+  | 'playback'
+  | 'widgets'
+  | 'storage'
+  | 'stats'
+  | 'updates'
+  | 'backup';
 
 interface SettingsViewProps {
   settings: LibrarySettings;
@@ -88,6 +98,8 @@ interface SettingsViewProps {
   onCheckUpdates: () => void;
   onInstallUpdate: () => void;
   backupStatusMessage?: string | null;
+  currentTrack?: Track | null;
+  isPlaying?: boolean;
 }
 
 export const SettingsView = memo(function SettingsView({
@@ -129,6 +141,8 @@ export const SettingsView = memo(function SettingsView({
   onCheckUpdates,
   onInstallUpdate,
   backupStatusMessage = null,
+  currentTrack = null,
+  isPlaying = false,
 }: SettingsViewProps) {
   const [internalSubPage, setInternalSubPage] = useState<SettingsSubPage>('hub');
   const subPage = activeSubPage ?? internalSubPage;
@@ -183,6 +197,14 @@ export const SettingsView = memo(function SettingsView({
         subtitle: 'Bit-perfect audio, tap-cover lyrics, queue lock, loud volume guard, haptics & scrobbling',
         icon: Disc3,
         onClick: () => setSubPage('playback'),
+      },
+      {
+        id: 'widgets',
+        group: 1,
+        title: 'Home Screen Widgets',
+        subtitle: '4 widgets: Compact Bar (4×1), Album Cover (2×2), Studio Lyrics (4×2) & Mini Pill (2×1)',
+        icon: LayoutGrid,
+        onClick: () => setSubPage('widgets'),
       },
       ...(remoteConfig.enableEqualizer
         ? [
@@ -319,6 +341,18 @@ export const SettingsView = memo(function SettingsView({
         accentColor={accentColor}
         onUpdateSettings={onUpdateSettings}
         onUpdateTheme={onUpdateTheme}
+        onBack={() => setSubPage('hub')}
+      />
+    );
+  }
+
+  if (subPage === 'widgets') {
+    return (
+      <WidgetsSettingsPage
+        currentTrack={currentTrack}
+        isPlaying={isPlaying}
+        accentColor={accentColor}
+        accentInkColor={accentInkColor}
         onBack={() => setSubPage('hub')}
       />
     );

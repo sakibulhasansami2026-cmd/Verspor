@@ -122,6 +122,12 @@ export interface VesperAndroidBridgeApi {
   saveLocalBackupFile?: (jsonContent: string, fileName: string) => string;
   saveAudioClipFile?: (base64Wav: string, fileName: string, asRingtone: boolean) => string;
   openSoundSettings?: () => boolean;
+  syncSystemBars?: (bgHex: string, isLight: boolean) => void;
+  fetchHttpsGetAsync?: (requestId: string, url: string) => void;
+  saveTextDownloadFile?: (content: string, fileName: string, subFolder: string, mimeType: string) => string;
+  shareTextFile?: (content: string, fileName: string, title: StringOrStr, mimeType: string) => boolean;
+  isWidgetPinSupported?: () => boolean;
+  requestPinWidget?: (widgetType: string) => boolean;
 }
 
 type StringOrStr = string;
@@ -431,7 +437,7 @@ export function playNativeQueueOnAndroid(params: {
 }
 
 export function controlNativePlaybackOnAndroid(
-  action: 'play' | 'pause' | 'toggle' | 'seek' | 'next' | 'prev' | 'speed' | 'dsp' | 'sleepfade' | 'stop',
+  action: 'play' | 'pause' | 'toggle' | 'seek' | 'jump' | 'next' | 'prev' | 'speed' | 'dsp' | 'sleepfade' | 'stop' | 'lyric',
   value = 0,
   extra?: Record<string, unknown>
 ): boolean {
@@ -460,6 +466,7 @@ export function notifyNativePlaybackState(params: {
   track: Track | null;
   isPlaying: boolean;
   positionSec: number;
+  lyricLine?: string;
 }): void {
   const bridge = getAndroidBridge();
   if (!bridge?.updateMediaNotification) return;
@@ -474,6 +481,7 @@ export function notifyNativePlaybackState(params: {
         specLine: params.track
           ? `${params.track.codec} · ${params.track.codec === 'DSD' ? '1-bit' : `${params.track.bitDepth}bit`} · ${formatSampleRate(params.track.sampleRateHz)}`
           : '',
+        ...(params.lyricLine !== undefined ? { lyricLine: params.lyricLine } : {}),
         durationSec: params.track?.durationSec ?? 0,
         positionSec: params.positionSec,
         isPlaying: params.isPlaying,
@@ -655,3 +663,153 @@ export function openNativeSoundSettings(): boolean {
     return false;
   }
 }
+
+export function syncSystemBarsToAndroid(bgHex: string, isLight: boolean): void {
+  const bridge = getAndroidBridge();
+  if (!bridge?.syncSystemBars) return;
+  try {
+    bridge.syncSystemBars(bgHex, isLight);
+  } catch {
+    // Ignore bridge error
+  }
+}
+
+const nativeHttpWaiters = new Map<
+  string,
+  { resolve: (val: { ok: boolean; status: number; text: string }) => void; timer: number }
+>();
+
+let nativeHttpSeq = 0;
+
+export async function fetchHttpsTextCompat(
+  url: string,
+  timeoutMs = 9500
+): Promise<{ ok: boolean; status: number; text: string }> {
+  const bridge = getAndroidBridge();
+  if (bridge?.fetchHttpsGetAsync && typeof window !== 'undefined') {
+    const win = window as unknown as {
+      __vesperNativeHttpCallback?: (id: string, status: number, body: string) => void;
+    };
+    if (!win.__vesperNativeHttpCallback) {
+      win.__vesperNativeHttpCallback = (id: string, status: number, body: string) => {
+        const entry = nativeHttpWaiters.get(id);
+        if (!entry) return;
+        nativeHttpWaiters.delete(id);
+        window.clearTimeout(entry.timer);
+        entry.resolve({
+          ok: status >= 200 && status < 300,
+          status,
+          text: typeof body === 'string' ? body : '',
+        });
+      };
+    }
+
+    return new Promise((resolve) => {
+      const reqId = `req_${Date.now()}_${++nativeHttpSeq}`;
+      const timer = window.setTimeout(() => {
+        nativeHttpWaiters.delete(reqId);
+        resolve({ ok: false, status: 0, text: '' });
+      }, timeoutMs);
+      nativeHttpWaiters.set(reqId, { resolve, timer });
+      try {
+        bridge.fetchHttpsGetAsync!(reqId, url);
+      } catch {
+        nativeHttpWaiters.delete(reqId);
+        window.clearTimeout(timer);
+        resolve({ ok: false, status: 0, text: '' });
+      }
+    });
+  }
+
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer =
+    controller && typeof window !== 'undefined'
+      ? window.setTimeout(() => controller.abort(), timeoutMs)
+      : null;
+
+  try {
+    const res = await fetch(url, {
+      signal: controller?.signal,
+      headers: { Accept: 'application/json, text/plain, */*' },
+    });
+    const text = await res.text();
+    return { ok: res.ok, status: res.status, text };
+  } catch {
+    return { ok: false, status: 0, text: '' };
+  } finally {
+    if (timer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(timer);
+    }
+  }
+}
+
+export function hasNativeTextDownloadBridge(): boolean {
+  const bridge = getAndroidBridge();
+  return Boolean(bridge?.saveTextDownloadFile);
+}
+
+export function saveNativeTextFile(params: {
+  content: string;
+  fileName: string;
+  subFolder: string;
+  mimeType: string;
+}): { ok: boolean; location?: string; error?: string } | null {
+  const bridge = getAndroidBridge();
+  if (!bridge?.saveTextDownloadFile) return null;
+  try {
+    const raw = bridge.saveTextDownloadFile(
+      params.content,
+      params.fileName,
+      params.subFolder,
+      params.mimeType
+    );
+    const parsed = JSON.parse(raw) as { ok?: boolean; location?: string; error?: string };
+    return {
+      ok: Boolean(parsed.ok),
+      location: typeof parsed.location === 'string' ? parsed.location : undefined,
+      error: typeof parsed.error === 'string' ? parsed.error : undefined,
+    };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Native file save failed' };
+  }
+}
+
+export function shareNativeTextFile(params: {
+  content: string;
+  fileName: string;
+  title: string;
+  mimeType: string;
+}): boolean | null {
+  const bridge = getAndroidBridge();
+  if (!bridge?.shareTextFile) return null;
+  try {
+    return Boolean(
+      bridge.shareTextFile(params.content, params.fileName, params.title, params.mimeType)
+    );
+  } catch {
+    return false;
+  }
+}
+
+export type NativeWidgetKind = 'compact' | 'artwork' | 'studio' | 'mini';
+
+export function isNativeWidgetPinSupported(): boolean {
+  const bridge = getAndroidBridge();
+  if (!bridge?.isWidgetPinSupported) return false;
+  try {
+    return Boolean(bridge.isWidgetPinSupported());
+  } catch {
+    return false;
+  }
+}
+
+export function requestPinNativeWidget(kind: NativeWidgetKind): boolean {
+  const bridge = getAndroidBridge();
+  if (!bridge?.requestPinWidget) return false;
+  try {
+    return Boolean(bridge.requestPinWidget(kind));
+  } catch {
+    return false;
+  }
+}
+

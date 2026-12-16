@@ -80,7 +80,8 @@ class VesperPcmDspEngine(
     val pitchSemitones: Float = 0.0f,
     val reverbPreset: String = "off",
     val reverbWetPct: Double = 0.0,
-    val ignoreAudioFocus: Boolean = true
+    val ignoreAudioFocus: Boolean = true,
+    val otherAppAudioMode: String = "ignore"
   )
 
   private class BiquadFilter {
@@ -260,6 +261,8 @@ class VesperPcmDspEngine(
   private var builtForVersion = -1L
   private var builtForRate = 0
   @Volatile private var sleepFadeFactor: Double = 1.0
+  @Volatile private var duckGainFactor: Double = 1.0
+  private var smoothedDuckFactor: Double = 1.0
   @Volatile private var computedAutoHeadroomDb = 0.0
   @Volatile var onAudioTrackSessionChanged: ((audioSessionId: Int) -> Unit)? = null
 
@@ -446,6 +449,12 @@ class VesperPcmDspEngine(
     sleepFadeFactor = factor.coerceIn(0.0, 1.0)
   }
 
+  fun setDuckGainFactor(factor: Double) {
+    duckGainFactor = factor.coerceIn(0.05, 1.0)
+  }
+
+  fun getDuckGainFactor(): Double = duckGainFactor
+
   fun getAudioSessionId(): Int = audioTrack?.audioSessionId ?: AudioManager.AUDIO_SESSION_ID_GENERATE
 
   fun setPreferredDevice(device: AudioDeviceInfo?) {
@@ -553,6 +562,7 @@ class VesperPcmDspEngine(
     preferredDevice = outputDevice
     appliedPlaybackSpeed = 1.0f
     appliedPlaybackPitch = 1.0f
+    smoothedDuckFactor = duckGainFactor.coerceIn(0.05, 1.0)
     reverbTank.reset()
     running = true
     paused = !playOnPrepare
@@ -1200,7 +1210,12 @@ class VesperPcmDspEngine(
     // In Pure Mode or when DAC handles hardware gain, never overdrive digital 0dBFS samples into clipping/limiter distortion
     val boostDb = if (cfg.pureMode) 0.0 else cfg.maxVolumeBoostDb.coerceIn(0.0, 6.0)
     val extraBoostLin = if (boostDb > 0.05) 10.0.pow(boostDb / 20.0) else 1.0
-    val digGain = cfg.digitalGainLinear.coerceIn(0.0, 1.0) * sleepFadeFactor.coerceIn(0.0, 1.0) * extraBoostLin
+    val targetDuck = duckGainFactor.coerceIn(0.05, 1.0)
+    smoothedDuckFactor += (targetDuck - smoothedDuckFactor) * 0.14
+    if (abs(targetDuck - smoothedDuckFactor) < 0.002) {
+      smoothedDuckFactor = targetDuck
+    }
+    val digGain = cfg.digitalGainLinear.coerceIn(0.0, 1.0) * sleepFadeFactor.coerceIn(0.0, 1.0) * smoothedDuckFactor * extraBoostLin
     val reverbActive = !cfg.pureMode && !useSystemEq && cfg.reverbPreset != "off" && cfg.reverbWetPct > 0.5
     val reverbWet = (cfg.reverbWetPct.coerceIn(0.0, 60.0) / 100.0)
     if (reverbActive) {
@@ -1629,7 +1644,11 @@ class VesperPcmDspEngine(
         pitchSemitones = obj.optDouble("pitchSemitones", 0.0).toFloat().coerceIn(-12f, 12f),
         reverbPreset = obj.optString("reverbPreset", "off"),
         reverbWetPct = obj.optDouble("reverbWetPct", 0.0).coerceIn(0.0, 60.0),
-        ignoreAudioFocus = obj.optBoolean("ignoreAudioFocus", true)
+        ignoreAudioFocus = obj.optBoolean("ignoreAudioFocus", true),
+        otherAppAudioMode = obj.optString(
+          "otherAppAudioMode",
+          if (obj.optBoolean("ignoreAudioFocus", true)) "ignore" else "pause"
+        )
       )
     }
   }

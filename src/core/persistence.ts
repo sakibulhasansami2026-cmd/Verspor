@@ -1,4 +1,4 @@
-import { resolveLyricsAnimationStyle } from './libraryEngine';
+import { resolveLyricsAnimationStyle, resolveOtherAppAudioMode } from './libraryEngine';
 import {
   DEFAULT_EQ_PRESETS,
   DEFAULT_EXCLUDED_FOLDERS,
@@ -16,6 +16,7 @@ import type {
   PlayHistoryEntry,
   RepeatMode,
   Track,
+  TrackBookmark,
 } from './types';
 
 export const LOCAL_BACKUP_VERSION = 1;
@@ -63,6 +64,7 @@ export interface PersistedState {
   savedCustomPlaylists: { id: string; name: string; trackIds: string[] }[];
   savedOutputProfiles: Record<string, OutputAudioProfile>;
   savedFolderPresets: Record<string, FolderAudioPreset>;
+  trackBookmarks?: Record<string, TrackBookmark[]>;
   lastPlaybackSession?: {
     trackId: string;
     positionSec: number;
@@ -192,6 +194,7 @@ export const DEFAULT_LIBRARY_SETTINGS: LibrarySettings = {
   tapCoverForLyrics: true,
   showPlayerLayoutButton: false,
   ignoreAudioFocus: true,
+  otherAppAudioMode: 'ignore',
 };
 
 const DEFAULT_INTERNAL_DAC_ID = 'internal-ldac';
@@ -210,6 +213,7 @@ export function loadPersistedState(): PersistedState {
     savedCustomPlaylists: [],
     savedOutputProfiles: {},
     savedFolderPresets: {},
+    trackBookmarks: {},
     diagnosticLogs: [
       {
         timestamp: new Date().toISOString(),
@@ -278,6 +282,8 @@ export function loadPersistedState(): PersistedState {
         showPlayerLayoutButton: parsed.librarySettings?.showPlayerLayoutButton ?? false,
         autoSwitchFolderPreset: parsed.librarySettings?.autoSwitchFolderPreset ?? true,
         volumeLongPressSkip: parsed.librarySettings?.volumeLongPressSkip ?? false,
+        otherAppAudioMode: resolveOtherAppAudioMode(parsed.librarySettings),
+        ignoreAudioFocus: resolveOtherAppAudioMode(parsed.librarySettings) === 'ignore',
         theme: { ...DEFAULT_LIBRARY_SETTINGS.theme, ...parsed.librarySettings?.theme },
       },
       repeatMode: parsed.repeatMode || 'folder',
@@ -298,6 +304,10 @@ export function loadPersistedState(): PersistedState {
       savedFolderPresets:
         parsed.savedFolderPresets && typeof parsed.savedFolderPresets === 'object'
           ? parsed.savedFolderPresets
+          : {},
+      trackBookmarks:
+        parsed.trackBookmarks && typeof parsed.trackBookmarks === 'object'
+          ? parsed.trackBookmarks
           : {},
       lastPlaybackSession:
         parsed.lastPlaybackSession && typeof parsed.lastPlaybackSession.trackId === 'string'
@@ -387,14 +397,19 @@ export function parseLocalBackup(
           : currentState.dacProfiles,
       activeDacId: typeof payload.activeDacId === 'string' ? payload.activeDacId : currentState.activeDacId,
       librarySettings: payload.librarySettings
-        ? {
-            ...DEFAULT_LIBRARY_SETTINGS,
-            ...payload.librarySettings,
-            theme: {
-              ...DEFAULT_LIBRARY_SETTINGS.theme,
-              ...payload.librarySettings.theme,
-            },
-          }
+        ? (() => {
+            const resolvedFocusMode = resolveOtherAppAudioMode(payload.librarySettings);
+            return {
+              ...DEFAULT_LIBRARY_SETTINGS,
+              ...payload.librarySettings,
+              otherAppAudioMode: resolvedFocusMode,
+              ignoreAudioFocus: resolvedFocusMode === 'ignore',
+              theme: {
+                ...DEFAULT_LIBRARY_SETTINGS.theme,
+                ...payload.librarySettings.theme,
+              },
+            };
+          })()
         : currentState.librarySettings,
       repeatMode: payload.repeatMode || currentState.repeatMode,
       recentlyPlayedIds: Array.isArray(payload.recentlyPlayedIds)
@@ -418,6 +433,10 @@ export function parseLocalBackup(
         payload.savedFolderPresets && typeof payload.savedFolderPresets === 'object'
           ? { ...currentState.savedFolderPresets, ...payload.savedFolderPresets }
           : currentState.savedFolderPresets,
+      trackBookmarks:
+        payload.trackBookmarks && typeof payload.trackBookmarks === 'object'
+          ? { ...(currentState.trackBookmarks ?? {}), ...payload.trackBookmarks }
+          : currentState.trackBookmarks ?? {},
       lastPlaybackSession: payload.lastPlaybackSession ?? currentState.lastPlaybackSession,
       diagnosticLogs: currentState.diagnosticLogs,
     };

@@ -196,9 +196,9 @@ export function AmbientBackdrop({
   }
 
   // Default: Ambient Glow — calm, smooth atmospheric halo tinted cleanly by active album art
-  const alphaTop = isLight ? (isPlaying ? '70' : '48') : isAmoled ? (isPlaying ? '54' : '34') : isPlaying ? '6e' : '48';
-  const alphaBottom = isLight ? (isPlaying ? '58' : '38') : isAmoled ? (isPlaying ? '42' : '28') : isPlaying ? '58' : '38';
-  const alphaMid = isLight ? '34' : isAmoled ? '22' : '30';
+  const alphaTop = isLight ? (isPlaying ? '78' : '54') : isAmoled ? (isPlaying ? '68' : '4a') : isPlaying ? '7a' : '56';
+  const alphaBottom = isLight ? (isPlaying ? '60' : '42') : isAmoled ? (isPlaying ? '50' : '38') : isPlaying ? '62' : '44';
+  const alphaMid = isLight ? '3c' : isAmoled ? '2e' : '38';
 
   return (
     <div

@@ -233,17 +233,8 @@ export const HomeView = memo(function HomeView({
         >
           <div className="min-w-0 space-y-1">
             {(isObsidian || isWalkman || isWarmTube) && (
-              <div className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-widest text-slate-500 dark:text-zinc-400">
-                <span
-                  className="inline-block h-2 w-2 rounded-full"
-                  style={{
-                    backgroundColor: accentColor,
-                    boxShadow: isWarmTube ? `0 0 8px ${accentColor}` : undefined,
-                  }}
-                />
-                <span>
-                  {tracks.length} TRACKS · {hiResCount} HI-RES
-                </span>
+              <div className="font-mono text-[11px] uppercase tracking-widest text-slate-500 dark:text-zinc-400">
+                <span style={{ color: accentColor }}>{tracks.length} TRACKS</span> · {hiResCount} HI-RES
               </div>
             )}
             <h1 className="font-display text-3xl md:text-4xl font-bold tracking-tight text-slate-900 dark:text-zinc-50 truncate">
@@ -717,35 +708,56 @@ export const HomeView = memo(function HomeView({
   if (isMaterial) {
     return (
       <section className="space-y-6">
-        {/* Material Greeting Header */}
+        {/* Material Expressive Greeting Header */}
         <div className="flex items-center justify-between gap-4 pt-1">
-          <h1 className="font-display text-3xl md:text-4xl font-bold tracking-tight text-slate-900 dark:text-zinc-50">
-            {materialGreeting}
-          </h1>
+          <div className="min-w-0 space-y-0.5">
+            <h1 className="font-display text-3xl md:text-4xl font-bold tracking-tight text-slate-900 dark:text-zinc-50 truncate">
+              {materialGreeting}
+            </h1>
+            <p className="text-xs font-mono text-slate-500 dark:text-zinc-400">
+              <span className="tabular-nums">{tracks.length}</span> tracks ·{' '}
+              <span className="tabular-nums" style={{ color: accentColor }}>
+                {hiResCount} hi-res
+              </span>
+            </p>
+          </div>
           <div className="flex items-center gap-1.5 shrink-0">
+            {onOpenEqualizer && (
+              <button
+                type="button"
+                onClick={onOpenEqualizer}
+                aria-label="Open equalizer"
+                className="flex h-10 w-10 items-center justify-center rounded-full border border-[var(--mat-border)] bg-[var(--mat-card)] text-slate-700 dark:text-zinc-200 hover:bg-[var(--mat-card-alt)] transition-colors"
+              >
+                <AudioLines className="h-[18px] w-[18px]" aria-hidden="true" />
+              </button>
+            )}
             <button
               type="button"
               onClick={onOpenSearch}
               aria-label="Open search"
-              className="flex h-10 w-10 items-center justify-center rounded-full text-slate-700 dark:text-zinc-200 hover:bg-slate-200/70 dark:hover:bg-white/[0.08]"
+              className="flex h-10 w-10 items-center justify-center rounded-full border border-[var(--mat-border)] bg-[var(--mat-card)] text-slate-700 dark:text-zinc-200 hover:bg-[var(--mat-card-alt)] transition-colors"
             >
-              <Search className="h-[19px] w-[19px]" aria-hidden="true" />
+              <Search className="h-[18px] w-[18px]" aria-hidden="true" />
             </button>
             <button
               type="button"
               onClick={onOpenSettings}
               aria-label="Open settings"
-              className="flex h-10 w-10 items-center justify-center rounded-full hover:bg-slate-200/70 dark:hover:bg-white/[0.08]"
+              className="flex h-10 w-10 items-center justify-center rounded-full border border-[var(--mat-border)] bg-[var(--mat-card)] hover:bg-[var(--mat-card-alt)] transition-colors"
               style={{ color: accentColor }}
             >
-              <Settings2 className="h-[19px] w-[19px]" aria-hidden="true" />
+              <Settings2 className="h-[18px] w-[18px]" aria-hidden="true" />
             </button>
           </div>
         </div>
 
         {/* First-Launch Storage Permission & Auto-Scan Strip */}
         {(!storagePermissionGranted || localTrackCount === 0) && (
-          <div className="vesper-glass flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 rounded-3xl px-4 py-3">
+          <div
+            className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 rounded-[24px] border border-[var(--mat-border)] px-4 py-3.5"
+            style={{ backgroundColor: 'var(--mat-card)' }}
+          >
             <div className="min-w-0">
               <div className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
                 {savedFolderLabel ? `Connected: ${savedFolderLabel}` : 'Scan Device Music'}
@@ -759,7 +771,7 @@ export const HomeView = memo(function HomeView({
                 type="button"
                 disabled={isScanning}
                 onClick={onPickAudioFiles}
-                className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-full border border-slate-200 dark:border-white/[0.12] px-3.5 text-xs font-semibold text-slate-800 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.08] disabled:opacity-60"
+                className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-full border border-[var(--mat-border-strong)] bg-[var(--mat-card-alt)] px-4 text-xs font-semibold text-slate-800 dark:text-zinc-100 hover:opacity-90 disabled:opacity-60"
               >
                 <span>Select Files</span>
               </button>
@@ -767,8 +779,8 @@ export const HomeView = memo(function HomeView({
                 type="button"
                 disabled={isScanning}
                 onClick={onGrantAndAutoScan}
-                style={{ backgroundColor: accentColor, color: accentInkColor }}
-                className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold hover:opacity-90 disabled:opacity-60"
+                style={{ backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }}
+                className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-full border border-[var(--mat-border)] px-4 text-xs font-semibold hover:opacity-90 disabled:opacity-60"
               >
                 {isScanning ? (
                   <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -781,14 +793,21 @@ export const HomeView = memo(function HomeView({
           </div>
         )}
 
-        {/* Continue listening tonal container card */}
+        {/* Continue listening expressive M3 container card */}
         {settings.showContinueListening && currentTrack && (
           <div className="space-y-2.5">
-            <div className="text-base font-semibold text-slate-900 dark:text-zinc-100">
-              Continue listening
+            <div className="flex items-center justify-between">
+              <div className="text-base font-semibold text-slate-900 dark:text-zinc-100">
+                Continue listening
+              </div>
+              <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-zinc-400">
+                {currentTrack.codec} ·{' '}
+                {currentTrack.codec === 'DSD' ? '1-bit' : `${currentTrack.bitDepth}-bit`} /{' '}
+                {formatSampleRate(currentTrack.sampleRateHz)}
+              </span>
             </div>
             <div
-              className="rounded-[24px] p-4 flex items-center gap-4 border border-[var(--mat-border)]"
+              className="rounded-[28px] p-4 sm:p-5 flex items-center gap-4 border border-[var(--mat-border-strong)]"
               style={{
                 backgroundColor: 'var(--mat-container)',
                 color: 'var(--mat-on-container)',
@@ -819,15 +838,21 @@ export const HomeView = memo(function HomeView({
                     {currentTrack.title}
                   </h2>
                   <p className="text-xs sm:text-sm opacity-80 truncate">
-                    {currentTrack.artist}
+                    {currentTrack.artist} · {currentTrack.album}
                   </p>
                 </div>
 
-                <div className="h-1 w-full overflow-hidden rounded-full bg-current/15">
-                  <div
-                    className="h-full rounded-full transition-all duration-300"
-                    style={{ width: `${progressPct}%`, backgroundColor: accentColor }}
-                  />
+                <div className="space-y-1">
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-current/15">
+                    <div
+                      className="h-full rounded-full transition-all duration-300"
+                      style={{ width: `${progressPct}%`, backgroundColor: accentColor }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between font-mono text-[10px] tabular-nums opacity-75">
+                    <span>{formatDuration(currentTimeSec)}</span>
+                    <span>{formatDuration(currentTrack.durationSec)}</span>
+                  </div>
                 </div>
               </button>
 
@@ -836,7 +861,9 @@ export const HomeView = memo(function HomeView({
                 onClick={onTogglePlay}
                 aria-label={isPlaying ? 'Pause' : 'Resume'}
                 style={{ backgroundColor: accentColor, color: accentInkColor }}
-                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full transition-transform hover:opacity-95 active:scale-95"
+                className={`flex h-13 w-13 shrink-0 items-center justify-center transition-all duration-300 hover:opacity-95 active:scale-95 ${
+                  isPlaying ? 'rounded-full' : 'rounded-[18px]'
+                }`}
               >
                 {isPlaying ? (
                   <Pause className="h-5 w-5 fill-current" aria-hidden="true" />
@@ -848,7 +875,7 @@ export const HomeView = memo(function HomeView({
           </div>
         )}
 
-        {/* Shortcuts 2x2 Material Grid */}
+        {/* Shortcuts 2x2 Material Tonal Tiles */}
         <div className="space-y-2.5">
           <div className="text-base font-semibold text-slate-900 dark:text-zinc-100">
             Shortcuts
@@ -868,65 +895,88 @@ export const HomeView = memo(function HomeView({
                 backgroundColor: 'var(--mat-container)',
                 color: 'var(--mat-on-container)',
               }}
-              className="flex min-h-[112px] flex-col justify-between rounded-[24px] border border-[var(--mat-border-strong)] p-4 text-left transition-transform hover:-translate-y-0.5 active:scale-[0.98]"
+              className="flex min-h-[118px] flex-col justify-between rounded-[24px] border border-[var(--mat-border-strong)] p-4 text-left transition-transform hover:-translate-y-0.5 active:scale-[0.98]"
             >
               <span
-                className="flex h-10 w-10 items-center justify-center rounded-full"
+                className="flex h-10 w-10 items-center justify-center rounded-2xl"
                 style={{ backgroundColor: accentColor, color: accentInkColor }}
               >
                 <Shuffle className="h-4 w-4" aria-hidden="true" />
               </span>
-              <span className="font-display text-sm sm:text-base font-semibold">
-                Shuffle library
-              </span>
+              <div>
+                <div className="font-display text-sm sm:text-base font-semibold leading-tight">
+                  Shuffle library
+                </div>
+                <div className="text-[11px] opacity-75 mt-0.5 font-mono tabular-nums">
+                  {tracks.length} tracks ready
+                </div>
+              </div>
             </button>
 
             <button
               type="button"
               onClick={() => (onOpenEqualizer ? onOpenEqualizer() : onOpenNowPlaying())}
-              className="vesper-glass flex min-h-[112px] flex-col justify-between rounded-[24px] p-4 text-left transition-transform hover:-translate-y-0.5 active:scale-[0.98]"
+              style={{ backgroundColor: 'var(--mat-card)' }}
+              className="flex min-h-[118px] flex-col justify-between rounded-[24px] border border-[var(--mat-border)] p-4 text-left hover:bg-[var(--mat-card-alt)] transition-all hover:-translate-y-0.5 active:scale-[0.98]"
             >
               <span
-                className="flex h-10 w-10 items-center justify-center rounded-full border border-[var(--mat-border)]"
+                className="flex h-10 w-10 items-center justify-center rounded-2xl border border-[var(--mat-border)]"
                 style={{ backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }}
               >
                 <AudioLines className="h-4 w-4" aria-hidden="true" />
               </span>
-              <span className="font-display text-sm sm:text-base font-medium text-slate-900 dark:text-zinc-100">
-                Equalizer
-              </span>
+              <div>
+                <div className="font-display text-sm sm:text-base font-semibold text-slate-900 dark:text-zinc-100 leading-tight">
+                  Equalizer &amp; MSEB
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5">
+                  AutoEQ &amp; 12-band PEQ
+                </div>
+              </div>
             </button>
 
             <button
               type="button"
               onClick={() => (onOpenStats ? onOpenStats() : onOpenSettings())}
-              className="vesper-glass flex min-h-[112px] flex-col justify-between rounded-[24px] p-4 text-left transition-transform hover:-translate-y-0.5 active:scale-[0.98]"
+              style={{ backgroundColor: 'var(--mat-card)' }}
+              className="flex min-h-[118px] flex-col justify-between rounded-[24px] border border-[var(--mat-border)] p-4 text-left hover:bg-[var(--mat-card-alt)] transition-all hover:-translate-y-0.5 active:scale-[0.98]"
             >
               <span
-                className="flex h-10 w-10 items-center justify-center rounded-full border border-[var(--mat-border)]"
+                className="flex h-10 w-10 items-center justify-center rounded-2xl border border-[var(--mat-border)]"
                 style={{ backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }}
               >
                 <TrendingUp className="h-4 w-4" aria-hidden="true" />
               </span>
-              <span className="font-display text-sm sm:text-base font-medium text-slate-900 dark:text-zinc-100">
-                Listening statistics
-              </span>
+              <div>
+                <div className="font-display text-sm sm:text-base font-semibold text-slate-900 dark:text-zinc-100 leading-tight">
+                  Listening stats
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5">
+                  Top artists &amp; hours
+                </div>
+              </div>
             </button>
 
             <button
               type="button"
               onClick={() => (onOpenDac ? onOpenDac() : onOpenLibrarySection('folders'))}
-              className="vesper-glass flex min-h-[112px] flex-col justify-between rounded-[24px] p-4 text-left transition-transform hover:-translate-y-0.5 active:scale-[0.98]"
+              style={{ backgroundColor: 'var(--mat-card)' }}
+              className="flex min-h-[118px] flex-col justify-between rounded-[24px] border border-[var(--mat-border)] p-4 text-left hover:bg-[var(--mat-card-alt)] transition-all hover:-translate-y-0.5 active:scale-[0.98]"
             >
               <span
-                className="flex h-10 w-10 items-center justify-center rounded-full border border-[var(--mat-border)]"
+                className="flex h-10 w-10 items-center justify-center rounded-2xl border border-[var(--mat-border)]"
                 style={{ backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }}
               >
                 <Usb className="h-4 w-4" aria-hidden="true" />
               </span>
-              <span className="font-display text-sm sm:text-base font-medium text-slate-900 dark:text-zinc-100">
-                USB DAC
-              </span>
+              <div>
+                <div className="font-display text-sm sm:text-base font-semibold text-slate-900 dark:text-zinc-100 leading-tight">
+                  USB DAC Direct
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5">
+                  Bit-perfect audio route
+                </div>
+              </div>
             </button>
           </div>
         </div>
@@ -946,7 +996,8 @@ export const HomeView = memo(function HomeView({
                     key={mix.id}
                     type="button"
                     onClick={() => lead && onPlayTrack(lead, mix.tracks)}
-                    className="vesper-glass group flex flex-col justify-between gap-2.5 rounded-[22px] p-3 text-left transition-transform hover:-translate-y-0.5 active:scale-[0.98]"
+                    style={{ backgroundColor: 'var(--mat-card)' }}
+                    className="group flex flex-col justify-between gap-2.5 rounded-[24px] border border-[var(--mat-border)] p-3.5 text-left hover:bg-[var(--mat-card-alt)] transition-all hover:-translate-y-0.5 active:scale-[0.98]"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <AlbumCover
@@ -954,11 +1005,11 @@ export const HomeView = memo(function HomeView({
                         title={lead?.album ?? mix.title}
                         dominantColor={mix.accentTint}
                         size="sm"
-                        className="h-11 w-11 rounded-xl shrink-0"
+                        className="h-11 w-11 rounded-2xl shrink-0"
                       />
                       <span
-                        className="flex h-8 w-8 items-center justify-center rounded-full shrink-0"
-                        style={{ backgroundColor: accentColor, color: accentInkColor }}
+                        className="flex h-9 w-9 items-center justify-center rounded-2xl shrink-0"
+                        style={{ backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }}
                       >
                         <Play className="h-3.5 w-3.5 fill-current ml-0.5" aria-hidden="true" />
                       </span>
@@ -974,6 +1025,57 @@ export const HomeView = memo(function HomeView({
                   </button>
                 );
               })}
+            </div>
+          </div>
+        )}
+
+        {/* Recently Played Material Tonal Shelf */}
+        {settings.showRecentlyPlayed && recentPlayedItems.length > 0 && (
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <div className="text-base font-semibold text-slate-900 dark:text-zinc-100">
+                Recently played
+              </div>
+              <button
+                type="button"
+                onClick={() => onOpenLibrarySection('folders')}
+                className="text-xs font-medium hover:underline"
+                style={{ color: accentColor }}
+              >
+                Browse folders
+              </button>
+            </div>
+            <div
+              className="rounded-[24px] border border-[var(--mat-border)] divide-y divide-[var(--mat-border)] overflow-hidden"
+              style={{ backgroundColor: 'var(--mat-card)' }}
+            >
+              {recentPlayedItems.slice(0, 4).map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => onPlayTrack(t, tracks)}
+                  className="flex w-full min-h-[56px] items-center gap-3 px-3.5 py-2.5 text-left hover:bg-[var(--mat-card-alt)] transition-colors"
+                >
+                  <AlbumCover
+                    artUrl={t.artUrl}
+                    title={t.album}
+                    dominantColor={t.dominantColor}
+                    size="sm"
+                    className="h-10 w-10 shrink-0 rounded-xl"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm font-semibold text-slate-900 dark:text-zinc-100">
+                      {t.title}
+                    </div>
+                    <div className="truncate text-xs text-slate-500 dark:text-zinc-400">
+                      {t.artist} · {t.codec}
+                    </div>
+                  </div>
+                  <span className="font-mono text-xs tabular-nums text-slate-500 dark:text-zinc-400 shrink-0">
+                    {formatDuration(t.durationSec)}
+                  </span>
+                </button>
+              ))}
             </div>
           </div>
         )}
@@ -998,14 +1100,15 @@ export const HomeView = memo(function HomeView({
                   type="button"
                   onClick={() => onPlayAlbum(alb.tracks)}
                   aria-label={`Play ${alb.album} by ${alb.artist}`}
-                  className="vesper-glass group w-[132px] sm:w-[144px] md:w-auto shrink-0 rounded-2xl p-2 text-left transition-transform hover:-translate-y-0.5"
+                  style={{ backgroundColor: 'var(--mat-card)' }}
+                  className="group w-[132px] sm:w-[144px] md:w-auto shrink-0 rounded-[22px] border border-[var(--mat-border)] p-2.5 text-left hover:bg-[var(--mat-card-alt)] transition-all hover:-translate-y-0.5"
                 >
                   <AlbumCover
                     artUrl={alb.artUrl}
                     title={alb.album}
                     dominantColor={alb.dominantColor}
                     size="md"
-                    className="aspect-square w-full rounded-xl"
+                    className="aspect-square w-full rounded-2xl"
                   />
                   <div className="mt-2 truncate font-display text-xs font-semibold text-slate-900 dark:text-zinc-100">
                     {alb.album}
@@ -1043,7 +1146,7 @@ export const HomeView = memo(function HomeView({
                   type="button"
                   onClick={() => onPlayTrack(t, tracks)}
                   aria-label={`Quick play ${t.title} by ${t.artist}`}
-                  className="group relative aspect-square overflow-hidden rounded-2xl border border-[var(--mat-border)] text-left transition-transform hover:-translate-y-0.5 focus-visible:outline-2"
+                  className="group relative aspect-square overflow-hidden rounded-[20px] border border-[var(--mat-border)] text-left transition-transform hover:-translate-y-0.5 focus-visible:outline-2"
                 >
                   <AlbumCover
                     artUrl={t.artUrl}

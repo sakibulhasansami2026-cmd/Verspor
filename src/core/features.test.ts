@@ -39,6 +39,13 @@ import {
 } from './libraryEngine';
 import { computeReplayGainFromSamples } from './replayGainScanner';
 import { encodeTrimmedWav } from './audioCutter';
+import { sanitizeRemoteConfig } from './appUpdates';
+import {
+  getAppStyleDescriptor,
+  isOtherAppStyle,
+  OTHER_APP_STYLES,
+  resolveRootSurfacePalette,
+} from './themeStyles';
 
 test('AutoEQ catalog includes flagship IEM/Over-Ear/TWS profiles and filters accurately', () => {
   assert.ok(AUTO_EQ_PROFILES.length >= 16);
@@ -479,6 +486,49 @@ test('computeAbxBinomialPValue yields statistically small p-value for high score
   assert.ok(perfect8 < 0.005);
   const chance5of10 = computeAbxBinomialPValue(5, 10);
   assert.ok(chance5of10 > 0.5);
+});
+
+test('OTHER_APP_STYLES defines all 5 distinct interface themes with valid descriptors and surfaces', () => {
+  const expectedIds = [
+    'warm-tube',
+    'obsidian-studio',
+    'nordic-paper',
+    'midnight-matcha',
+    'walkman-retro',
+  ] as const;
+
+  assert.equal(OTHER_APP_STYLES.length, 5);
+  for (const id of expectedIds) {
+    assert.equal(isOtherAppStyle(id), true);
+    const desc = getAppStyleDescriptor(id);
+    assert.equal(desc.id, id);
+    assert.equal(desc.group, 'others');
+    assert.match(desc.defaultAccent, /^#[0-9a-fA-F]{6}$/);
+
+    for (const mode of ['light', 'dark', 'amoled'] as const) {
+      const palette = resolveRootSurfacePalette(id, mode);
+      assert.ok(palette);
+      assert.ok(palette.bg.length > 0);
+      assert.ok(palette.card.length > 0);
+      assert.ok(palette.cardAlt.length > 0);
+    }
+  }
+
+  assert.equal(isOtherAppStyle('mornye'), false);
+  assert.equal(isOtherAppStyle('material'), false);
+  assert.equal(resolveRootSurfacePalette('mornye', 'dark'), null);
+  assert.equal(getAppStyleDescriptor(undefined).id, 'mornye');
+});
+
+test('sanitizeRemoteConfig preserves valid Others AppStyle values and rejects unknown styles', () => {
+  const valid = sanitizeRemoteConfig({ defaultAppStyle: 'obsidian-studio' });
+  assert.equal(valid.defaultAppStyle, 'obsidian-studio');
+
+  const walkman = sanitizeRemoteConfig({ defaultAppStyle: 'walkman-retro' });
+  assert.equal(walkman.defaultAppStyle, 'walkman-retro');
+
+  const invalid = sanitizeRemoteConfig({ defaultAppStyle: 'unknown-style' as never });
+  assert.equal(invalid.defaultAppStyle, 'mornye');
 });
 
 

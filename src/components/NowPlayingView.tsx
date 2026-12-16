@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -31,6 +31,7 @@ import {
   shouldScrollMarqueeTitle,
 } from '../core/libraryEngine';
 import { PLAYER_LAYOUT_OPTIONS } from '../core/seedLibrary';
+import { getAppStyleDescriptor } from '../core/themeStyles';
 import type {
   DacDeviceProfile,
   DspSettings,
@@ -38,6 +39,7 @@ import type {
   PlayerLayout,
   RepeatMode,
   Track,
+  TrackBookmark,
   VisualizerMode,
 } from '../core/types';
 import { vesperAudio } from '../playback/audioEngine';
@@ -46,6 +48,7 @@ import { LyricsSyncEditorModal } from './LyricsSyncEditorModal';
 import { PlayerInfoSheet, type InfoModalTab } from './PlayerInfoSheet';
 import { ShareCardModal } from './ShareCardModal';
 import { SpectrumCanvas } from './SpectrumCanvas';
+import { UsbHqBadge } from './UsbHqBadge';
 import { WaveformSeekbar } from './WaveformSeekbar';
 
 interface NowPlayingViewProps {
@@ -102,6 +105,10 @@ interface NowPlayingViewProps {
   onSetVolumeStep?: (step: number) => void;
   onCutRingtone?: (track: Track) => void;
   onOpenAbxTest?: () => void;
+  trackBookmarks?: Record<string, TrackBookmark[]>;
+  onAddBookmark?: (trackId: string, timeSec: number, label?: string) => void;
+  onDeleteBookmark?: (trackId: string, bookmarkId: string) => void;
+  onSaveQueueAsPlaylist?: (name: string) => void;
   usbDacConnected?: boolean;
   onBack: () => void;
 }
@@ -133,7 +140,7 @@ function scrollContainerToElement(
   });
 }
 
-export function NowPlayingView({
+export const NowPlayingView = memo(function NowPlayingView({
   track,
   queue,
   recentTracks,
@@ -182,6 +189,10 @@ export function NowPlayingView({
   onSetVolumeStep,
   onCutRingtone,
   onOpenAbxTest,
+  trackBookmarks,
+  onAddBookmark,
+  onDeleteBookmark,
+  onSaveQueueAsPlaylist,
   usbDacConnected = false,
   onBack,
 }: NowPlayingViewProps) {
@@ -202,7 +213,10 @@ export function NowPlayingView({
     durationSec: 9,
   });
 
-  const isMaterial = librarySettings.theme.appStyle === 'material';
+  const appStyle = librarySettings.theme.appStyle;
+  const styleDescriptor = getAppStyleDescriptor(appStyle);
+  const isMaterial = appStyle === 'material';
+  const isBoxyTheme = appStyle === 'obsidian-studio' || appStyle === 'walkman-retro';
   const palettePrimary = artPalette?.primary || track?.dominantColor || accentColor;
   const paletteSecondary = artPalette?.secondary || accentColor;
 
@@ -712,7 +726,15 @@ export function NowPlayingView({
       ? 'text-white/70 hover:bg-white/15'
       : 'text-slate-500 dark:text-zinc-400 hover:bg-slate-900/5 dark:hover:bg-white/[0.08]';
 
-    const playButtonShape = isMaterial ? 'rounded-2xl' : 'rounded-full';
+    const playButtonShape = isBoxyTheme
+      ? 'rounded-xl'
+      : isMaterial
+      ? isPlaying
+        ? 'rounded-full'
+        : 'rounded-[22px]'
+      : appStyle === 'nordic-paper'
+      ? 'rounded-2xl'
+      : 'rounded-full';
     const playButtonStyle = isMaterial
       ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
       : { backgroundColor: accentColor, color: accentInkColor };
@@ -1026,6 +1048,12 @@ export function NowPlayingView({
     PLAYER_LAYOUT_OPTIONS.find((o) => o.id === playerLayout) ?? PLAYER_LAYOUT_OPTIONS[0];
   const isPosterDarkHeader = playerLayout === 'full-bleed-poster';
 
+  const headerPillBtnClass = isPosterDarkHeader
+    ? 'bg-black/40 border border-white/20 text-white backdrop-blur-md'
+    : isMaterial
+    ? 'bg-[var(--mat-card-alt)] border border-[var(--mat-border)] text-slate-900 dark:text-zinc-100'
+    : 'vesper-glass-subtle text-slate-800 dark:text-zinc-100';
+
   const topHeaderBar = (
     <header className="relative z-30 flex items-center justify-between gap-3 px-4 sm:px-6 pt-3 sm:pt-4">
       <button
@@ -1033,16 +1061,21 @@ export function NowPlayingView({
         onClick={onBack}
         aria-label="Back"
         data-testid="player-back-button"
-        className={`flex h-11 w-11 items-center justify-center rounded-full transition-opacity hover:opacity-85 ${
-          isPosterDarkHeader
-            ? 'bg-black/40 border border-white/20 text-white backdrop-blur-md'
-            : 'vesper-glass-subtle text-slate-800 dark:text-zinc-100'
-        }`}
+        className={`flex h-11 w-11 items-center justify-center rounded-full transition-opacity hover:opacity-85 ${headerPillBtnClass}`}
       >
         <ArrowLeft className="h-5 w-5" aria-hidden="true" />
       </button>
 
       <div className="flex items-center gap-2">
+        <UsbHqBadge
+          dac={dac}
+          dsp={dsp}
+          track={track}
+          usbDacConnected={usbDacConnected}
+          accentColor={accentColor}
+          onClick={onOpenDacPanel}
+        />
+
         {showHeaderLayoutButton && onChangePlayerLayout && (
           <button
             type="button"
@@ -1050,11 +1083,7 @@ export function NowPlayingView({
             aria-label={`Switch player interface (${activeLayoutOption.name})`}
             aria-expanded={layoutPickerOpen}
             title={`Player Interface: ${activeLayoutOption.name}`}
-            className={`flex h-11 items-center gap-2 rounded-full px-3.5 text-xs font-semibold transition-opacity hover:opacity-85 ${
-              isPosterDarkHeader
-                ? 'bg-black/40 border border-white/20 text-white backdrop-blur-md'
-                : 'vesper-glass-subtle text-slate-800 dark:text-zinc-100'
-            }`}
+            className={`flex h-11 items-center gap-2 rounded-full px-3.5 text-xs font-semibold transition-opacity hover:opacity-85 ${headerPillBtnClass}`}
           >
             <LayoutGrid className="h-4 w-4 shrink-0" style={{ color: accentColor }} aria-hidden="true" />
             <span className="hidden sm:inline">{activeLayoutOption.name}</span>
@@ -1066,11 +1095,7 @@ export function NowPlayingView({
           onClick={() => setShareCardOpen(true)}
           aria-label="Create lyric and track poster share card"
           title="Share Poster Card"
-          className={`flex h-11 w-11 items-center justify-center rounded-full transition-opacity hover:opacity-85 ${
-            isPosterDarkHeader
-              ? 'bg-black/40 border border-white/20 text-white backdrop-blur-md'
-              : 'vesper-glass-subtle text-slate-800 dark:text-zinc-100'
-          }`}
+          className={`flex h-11 w-11 items-center justify-center rounded-full transition-opacity hover:opacity-85 ${headerPillBtnClass}`}
         >
           <Share2 className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
         </button>
@@ -1084,11 +1109,7 @@ export function NowPlayingView({
           aria-label="Audio and track controls"
           data-testid="np-info-controls-button"
           title="Controls, Lyrics, Queue, Recent & Track Info"
-          className={`flex h-11 w-11 items-center justify-center rounded-full transition-opacity hover:opacity-85 ${
-            isPosterDarkHeader
-              ? 'bg-black/40 border border-white/20 text-white backdrop-blur-md'
-              : 'vesper-glass-subtle text-slate-800 dark:text-zinc-100'
-          }`}
+          className={`flex h-11 w-11 items-center justify-center rounded-full transition-opacity hover:opacity-85 ${headerPillBtnClass}`}
         >
           <Info className="h-5 w-5" style={{ color: accentColor }} aria-hidden="true" />
         </button>
@@ -1101,7 +1122,7 @@ export function NowPlayingView({
       <div className="vesper-glass vesper-glass-modal rounded-2xl p-2.5 shadow-xl text-slate-900 dark:text-zinc-100">
         <div className="flex items-center justify-between px-1.5 pb-2">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
-            Select Player Interface ({isMaterial ? 'Material' : 'Verspor Glass'})
+            Select Player Interface ({styleDescriptor.label})
           </span>
           <button
             type="button"
@@ -1739,7 +1760,7 @@ export function NowPlayingView({
           }
         }
       }}
-      className="relative flex min-h-[100dvh] w-full flex-col overflow-hidden"
+      className="relative flex min-h-[100dvh] w-full flex-col overflow-x-clip"
     >
       {renderLayoutBody()}
 
@@ -1797,6 +1818,10 @@ export function NowPlayingView({
         onRateTrack={onRateTrack}
         onToggleLockQueue={onToggleLockQueue}
         onSetVolumeStep={onSetVolumeStep}
+        bookmarks={trackBookmarks?.[track.id] ?? []}
+        onAddBookmark={onAddBookmark}
+        onDeleteBookmark={onDeleteBookmark}
+        onSaveQueueAsPlaylist={onSaveQueueAsPlaylist}
       />
 
       <LyricsSyncEditorModal
@@ -1821,4 +1846,4 @@ export function NowPlayingView({
       />
     </section>
   );
-}
+});

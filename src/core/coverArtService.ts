@@ -1,3 +1,5 @@
+import { fetchHttpsTextCompat } from './androidBridge';
+
 const ARTWORK_CACHE_KEY = 'vesper_artwork_cache_v1';
 const CACHE_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 
@@ -60,27 +62,13 @@ export function readCachedArtworkUrl(kind: 'artist' | 'album', key: string): str
   return entry.url;
 }
 
-async function fetchJsonWithTimeout<T>(url: string, timeoutMs = 4200): Promise<T | null> {
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
-  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timer =
-    controller && typeof window !== 'undefined'
-      ? window.setTimeout(() => controller.abort(), timeoutMs)
-      : null;
-
+async function fetchJsonWithTimeout<T>(url: string, timeoutMs = 6000): Promise<T | null> {
   try {
-    const res = await fetch(url, {
-      signal: controller?.signal,
-      headers: { Accept: 'application/json' },
-    });
-    if (!res.ok) return null;
-    return (await res.json()) as T;
+    const res = await fetchHttpsTextCompat(url, timeoutMs);
+    if (!res.ok || !res.text) return null;
+    return JSON.parse(res.text) as T;
   } catch {
     return null;
-  } finally {
-    if (timer !== null && typeof window !== 'undefined') {
-      window.clearTimeout(timer);
-    }
   }
 }
 

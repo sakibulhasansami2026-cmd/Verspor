@@ -77,6 +77,7 @@ export function DeveloperCreditModal({
   if (!open) return null;
 
   const isMaterial = appStyle === 'material';
+  const useGlassOrb = appStyle === 'mornye' || appStyle === 'midnight-matcha';
   const websiteHref = buildSocialHref('website', remoteConfig.devWebsiteUrl);
   const instagramHref = buildSocialHref('instagram', remoteConfig.devInstagram);
   const facebookHref = buildSocialHref('facebook', remoteConfig.devFacebook);
@@ -103,7 +104,7 @@ export function DeveloperCreditModal({
       aria-modal="true"
       aria-labelledby="dev-credit-title"
       data-testid="developer-credit-modal"
-      data-card-theme={isMaterial ? 'material' : 'glass'}
+      data-card-theme={isMaterial ? 'material' : appStyle}
       onClick={onClose}
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 dark:bg-black/65 px-4 py-6 backdrop-blur-md"
     >
@@ -115,8 +116,8 @@ export function DeveloperCreditModal({
             : 'vesper-glass vesper-glass-modal text-slate-900 dark:text-zinc-100 shadow-2xl'
         }`}
       >
-        {/* Ambient Crystal Glow on Vesper Glass */}
-        {!isMaterial && (
+        {/* Ambient Crystal Glow on Glass Themes */}
+        {useGlassOrb && (
           <div
             aria-hidden="true"
             className="pointer-events-none absolute -top-16 -right-12 h-48 w-48 rounded-full opacity-30 blur-3xl"

@@ -70,7 +70,7 @@ export const TopBar = memo(function TopBar({
     ? 'border-b-2 border-[var(--theme-border)] bg-[var(--theme-surface)]'
     : isMatcha
     ? 'border-[var(--theme-border)] bg-[var(--theme-surface)] backdrop-blur-xl'
-    : 'border-slate-200/70 dark:border-white/[0.08] bg-white/75 dark:bg-black/70 backdrop-blur-2xl backdrop-saturate-150';
+    : 'vesper-glass vesper-glass-topbar';
 
   const playingBtnRounded = isObsidian || isWalkman ? 'rounded-lg' : isNordic ? 'rounded-xl' : 'rounded-full';
 
