@@ -80,6 +80,8 @@ class VesperPcmDspEngine(
     val pitchSemitones: Float = 0.0f,
     val reverbPreset: String = "off",
     val reverbWetPct: Double = 0.0,
+    val analogWarmthMode: String = "off",
+    val vocalRemoverEnabled: Boolean = false,
     val ignoreAudioFocus: Boolean = true,
     val otherAppAudioMode: String = "ignore"
   )
@@ -272,6 +274,8 @@ class VesperPcmDspEngine(
   private var delayIdx = 0
   private var cfLpfL = 0.0
   private var cfLpfR = 0.0
+  private var vocalLowL = 0.0
+  private var vocalLowR = 0.0
 
   // Resampler fractional phase accumulator when outputTrackSampleRate != decodedSampleRateHz
   private var resamplePhase = 0.0
@@ -1218,6 +1222,10 @@ class VesperPcmDspEngine(
     val digGain = cfg.digitalGainLinear.coerceIn(0.0, 1.0) * sleepFadeFactor.coerceIn(0.0, 1.0) * smoothedDuckFactor * extraBoostLin
     val reverbActive = !cfg.pureMode && !useSystemEq && cfg.reverbPreset != "off" && cfg.reverbWetPct > 0.5
     val reverbWet = (cfg.reverbWetPct.coerceIn(0.0, 60.0) / 100.0)
+    val tubeActive = !cfg.pureMode && !useSystemEq && cfg.analogWarmthMode == "tube"
+    val tapeActive = !cfg.pureMode && !useSystemEq && cfg.analogWarmthMode == "tape"
+    val vocalAlpha = (2.0 * PI * 165.0) / (2.0 * PI * 165.0 + sourceSampleRate)
+    val karaokeActive = !cfg.pureMode && !cfg.monoMode && cfg.vocalRemoverEnabled
     if (reverbActive) {
       reverbTank.configure(sourceSampleRate, cfg.reverbPreset)
     }
@@ -1242,6 +1250,14 @@ class VesperPcmDspEngine(
             l = bq.processLeft(l)
             r = bq.processRight(r)
           }
+
+          if (tubeActive) {
+            l = tanh((l + 0.045 * l * l) * 1.55) / tanh(1.55)
+            r = tanh((r + 0.045 * r * r) * 1.55) / tanh(1.55)
+          } else if (tapeActive) {
+            l = tanh(l * 1.32) / tanh(1.32)
+            r = tanh(r * 1.32) / tanh(1.32)
+          }
         }
 
         if (cfg.monoMode) {
@@ -1249,6 +1265,16 @@ class VesperPcmDspEngine(
           l = mono
           r = mono
         } else {
+          if (karaokeActive) {
+            vocalLowL += vocalAlpha * (l - vocalLowL)
+            vocalLowR += vocalAlpha * (r - vocalLowR)
+            val lowMono = 0.55 * (vocalLowL + vocalLowR)
+            val hiL = l - vocalLowL
+            val hiR = r - vocalLowR
+            l = lowMono + (hiL - hiR * 0.92) * 1.05
+            r = lowMono + (hiR - hiL * 0.92) * 1.05
+          }
+
           if (cfg.channelSwap) {
             val tmp = l
             l = r
@@ -1534,6 +1560,14 @@ class VesperPcmDspEngine(
       list.add(BiquadFilter().apply { configure(BiquadSpec("highshelf", 12000.0, 0.71, 2.2), sampleRate.toDouble()) })
     }
 
+    if (cfg.analogWarmthMode == "tube") {
+      list.add(BiquadFilter().apply { configure(BiquadSpec("lowshelf", 140.0, 0.71, 2.1), sampleRate.toDouble()) })
+      list.add(BiquadFilter().apply { configure(BiquadSpec("highshelf", 11500.0, 0.71, -1.2), sampleRate.toDouble()) })
+    } else if (cfg.analogWarmthMode == "tape") {
+      list.add(BiquadFilter().apply { configure(BiquadSpec("lowshelf", 140.0, 0.71, 1.5), sampleRate.toDouble()) })
+      list.add(BiquadFilter().apply { configure(BiquadSpec("highshelf", 11500.0, 0.71, -2.6), sampleRate.toDouble()) })
+    }
+
     val built = list.toTypedArray()
     activeFilters = built
 
@@ -1566,6 +1600,8 @@ class VesperPcmDspEngine(
     delayIdx = 0
     cfLpfL = 0.0
     cfLpfR = 0.0
+    vocalLowL = 0.0
+    vocalLowR = 0.0
   }
 
   companion object {
@@ -1644,6 +1680,8 @@ class VesperPcmDspEngine(
         pitchSemitones = obj.optDouble("pitchSemitones", 0.0).toFloat().coerceIn(-12f, 12f),
         reverbPreset = obj.optString("reverbPreset", "off"),
         reverbWetPct = obj.optDouble("reverbWetPct", 0.0).coerceIn(0.0, 60.0),
+        analogWarmthMode = obj.optString("analogWarmthMode", "off"),
+        vocalRemoverEnabled = obj.optBoolean("vocalRemoverEnabled", false),
         ignoreAudioFocus = obj.optBoolean("ignoreAudioFocus", true),
         otherAppAudioMode = obj.optString(
           "otherAppAudioMode",

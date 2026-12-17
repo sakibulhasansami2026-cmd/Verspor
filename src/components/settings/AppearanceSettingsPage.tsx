@@ -375,10 +375,13 @@ export function AppearanceSettingsPage({
               style={{ backgroundColor: activePalette.quad[0] }}
             />
 
-            {/* Inner dark Material You mini-player mockup */}
+            {/* Inner Material You mini-player mockup adapting to Light & Dark/AMOLED */}
             <div
-              className="relative z-10 mx-auto max-w-sm rounded-3xl p-4 sm:p-5 shadow-2xl flex items-center gap-4"
-              style={{ backgroundColor: '#141715' }}
+              className="relative z-10 mx-auto max-w-sm rounded-3xl p-4 sm:p-5 shadow-2xl flex items-center gap-4 border border-black/10 dark:border-white/10"
+              style={{
+                backgroundColor:
+                  previewMode === 'light' ? activePalette.lightCard : '#141715',
+              }}
             >
               <div
                 className="flex h-20 w-20 shrink-0 items-center justify-center rounded-2xl"
@@ -389,13 +392,21 @@ export function AppearanceSettingsPage({
 
               <div className="min-w-0 flex-1 space-y-3">
                 <div className="space-y-2">
-                  <div className="h-2.5 w-full rounded-full bg-white/85" />
+                  <div
+                    className={`h-2.5 w-full rounded-full ${
+                      previewMode === 'light' ? 'bg-slate-800/80' : 'bg-white/85'
+                    }`}
+                  />
                   <div
                     className="h-2 w-2/3 rounded-full"
                     style={{ backgroundColor: accentColor }}
                   />
                 </div>
-                <div className="flex items-center gap-4 text-white/90">
+                <div
+                  className={`flex items-center gap-4 ${
+                    previewMode === 'light' ? 'text-slate-800' : 'text-white/90'
+                  }`}
+                >
                   <SkipBack className="h-4 w-4 fill-current" aria-hidden="true" />
                   <span
                     className="flex h-8 w-8 items-center justify-center rounded-full"
@@ -596,10 +607,10 @@ export function AppearanceSettingsPage({
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
-                        Glass transparency
+                        Glass Surface Mode &amp; Clarity
                       </div>
                       <p className="text-xs text-slate-500 dark:text-zinc-400">
-                        Adjust panel transparency from frosted (0%) to pure see-through crystal (100%) in both blur and no-blur modes.
+                        Switch cleanly between hazy Frosted Glass and zero-blur Pure Transparent crystal glass.
                       </p>
                     </div>
                     <span
@@ -608,6 +619,34 @@ export function AppearanceSettingsPage({
                     >
                       {theme.glassClarityPct}%
                     </span>
+                  </div>
+
+                  {/* Two-Mode Glass Toggle Buttons */}
+                  <div className="grid grid-cols-2 gap-1.5 rounded-2xl bg-slate-900/[0.05] dark:bg-white/[0.06] p-1">
+                    <button
+                      type="button"
+                      onClick={() => onUpdateTheme({ alwaysUseBlur: true })}
+                      style={theme.alwaysUseBlur ? { backgroundColor: accentColor, color: '#ffffff' } : undefined}
+                      className={`min-h-[42px] rounded-xl px-3 text-xs font-semibold transition-colors ${
+                        theme.alwaysUseBlur
+                          ? 'shadow-sm'
+                          : 'text-slate-600 dark:text-zinc-300 hover:bg-white/40 dark:hover:bg-white/[0.06]'
+                      }`}
+                    >
+                      Frosted Glass (Blur)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onUpdateTheme({ alwaysUseBlur: false })}
+                      style={!theme.alwaysUseBlur ? { backgroundColor: accentColor, color: '#ffffff' } : undefined}
+                      className={`min-h-[42px] rounded-xl px-3 text-xs font-semibold transition-colors ${
+                        !theme.alwaysUseBlur
+                          ? 'shadow-sm'
+                          : 'text-slate-600 dark:text-zinc-300 hover:bg-white/40 dark:hover:bg-white/[0.06]'
+                      }`}
+                    >
+                      Pure Transparent (Clear)
+                    </button>
                   </div>
 
                   <div
@@ -638,23 +677,27 @@ export function AppearanceSettingsPage({
                             }`
                           : '1px solid transparent',
                         backdropFilter: theme.alwaysUseBlur
-                          ? `blur(${glassPreviewTokens.blurPx}px) saturate(145%)`
+                          ? `blur(${glassPreviewTokens.blurPx}px) saturate(165%)`
                           : 'none',
                         WebkitBackdropFilter: theme.alwaysUseBlur
-                          ? `blur(${glassPreviewTokens.blurPx}px) saturate(145%)`
+                          ? `blur(${glassPreviewTokens.blurPx}px) saturate(165%)`
                           : 'none',
                       }}
                     >
                       <span
                         className={`text-sm font-semibold ${
-                          previewMode === 'light' && theme.glassClarityPct > 55 ? 'text-white drop-shadow-sm' : ''
+                          previewMode === 'light' && (!theme.alwaysUseBlur || theme.glassClarityPct > 65)
+                            ? 'text-white drop-shadow-sm'
+                            : ''
                         }`}
                       >
-                        {styleDescriptor.label}
+                        {theme.alwaysUseBlur ? `${styleDescriptor.label} · Frosted` : `${styleDescriptor.label} · Clear`}
                       </span>
                       <span
                         className={`font-mono text-xs tabular-nums ${
-                          previewMode === 'light' && theme.glassClarityPct > 55 ? 'text-white drop-shadow-sm' : ''
+                          previewMode === 'light' && (!theme.alwaysUseBlur || theme.glassClarityPct > 65)
+                            ? 'text-white drop-shadow-sm'
+                            : ''
                         }`}
                       >
                         {theme.glassClarityPct}%
@@ -678,8 +721,8 @@ export function AppearanceSettingsPage({
                       className="vesper-slider w-full"
                     />
                     <div className="flex justify-between text-[11px] text-slate-500 dark:text-zinc-400">
-                      <span>Frosted (0%)</span>
-                      <span>Pure Clear (100%)</span>
+                      <span>{theme.alwaysUseBlur ? 'Dense Frost (0%)' : 'Light Tint (0%)'}</span>
+                      <span>{theme.alwaysUseBlur ? 'Airy Frost (100%)' : '100% Crystal Clear'}</span>
                     </div>
                   </div>
 
@@ -689,7 +732,7 @@ export function AppearanceSettingsPage({
                         Pure Transparent / Clear Glass (No Blur)
                       </div>
                       <div className="text-xs text-slate-500 dark:text-zinc-400">
-                        Turn off frosted blur and dial transparency above from subtle tint to 100% crystal clear.
+                        Switches off frosted blur for pure crystal transparency.
                       </div>
                     </div>
                     <GreenSwitch
@@ -808,49 +851,50 @@ export function AppearanceSettingsPage({
         )}
       </div>
 
-      {/* Backdrop & Custom Wallpaper (glass styles only) */}
-      {supportsGlass && (
-        <div className="space-y-2.5">
-          <div className="px-1 text-sm font-medium text-slate-700 dark:text-zinc-300">
-            Backdrop &amp; Wallpaper
+      {/* Backdrop & Custom Wallpaper (available across all themes) */}
+      <div className="space-y-2.5">
+        <div className="px-1 text-sm font-medium text-slate-700 dark:text-zinc-300">
+          Backdrop &amp; Wallpaper
+        </div>
+        <div className="vesper-glass rounded-3xl p-5 space-y-4">
+          <div className="grid grid-cols-3 gap-1.5">
+            {(
+              [
+                { id: 'ambient', label: 'Ambient Glow' },
+                { id: 'mesh-wave', label: 'Live Mesh' },
+                { id: 'wallpaper', label: 'Wallpaper' },
+              ] as { id: BackgroundStyle; label: string }[]
+            ).map((bg) => {
+              const active = (theme.backgroundStyle ?? 'ambient') === bg.id;
+              return (
+                <button
+                  key={bg.id}
+                  type="button"
+                  onClick={() => onUpdateTheme({ backgroundStyle: bg.id })}
+                  style={
+                    active
+                      ? { backgroundColor: `${accentColor}26`, borderColor: accentColor, color: accentColor }
+                      : undefined
+                  }
+                  className={`min-h-[42px] rounded-2xl border px-2 text-xs font-semibold transition-colors ${
+                    active
+                      ? ''
+                      : 'border-slate-200 dark:border-white/[0.1] text-slate-600 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-white/[0.06]'
+                  }`}
+                >
+                  {bg.label}
+                </button>
+              );
+            })}
           </div>
-          <div className="vesper-glass rounded-3xl p-5 space-y-4">
-            <div className="grid grid-cols-3 gap-1.5">
-              {(
-                [
-                  { id: 'ambient', label: 'Ambient Glow' },
-                  { id: 'mesh-wave', label: 'Live Mesh' },
-                  { id: 'wallpaper', label: 'Wallpaper' },
-                ] as { id: BackgroundStyle; label: string }[]
-              ).map((bg) => {
-                const active = (theme.backgroundStyle ?? 'ambient') === bg.id;
-                return (
-                  <button
-                    key={bg.id}
-                    type="button"
-                    onClick={() => onUpdateTheme({ backgroundStyle: bg.id })}
-                    style={
-                      active ? { backgroundColor: `${accentColor}26`, borderColor: accentColor, color: accentColor } : undefined
-                    }
-                    className={`min-h-[42px] rounded-2xl border px-2 text-xs font-semibold transition-colors ${
-                      active
-                        ? ''
-                        : 'border-slate-200 dark:border-white/[0.1] text-slate-600 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-white/[0.06]'
-                    }`}
-                  >
-                    {bg.label}
-                  </button>
-                );
-              })}
-            </div>
 
-            <p className="text-xs text-slate-500 dark:text-zinc-400">
-              {(theme.backgroundStyle ?? 'ambient') === 'mesh-wave'
-                ? 'Live Mesh: 4-orb liquid color waves extracted from the active album cover that drift and pulse live to the music while playing.'
-                : (theme.backgroundStyle ?? 'ambient') === 'wallpaper'
-                ? 'Wallpaper: Displays your custom background image behind frosted crystal glass surfaces.'
-                : 'Ambient Glow: Steady atmospheric halo tinted smoothly to match the current song’s album artwork.'}
-            </p>
+          <p className="text-xs text-slate-500 dark:text-zinc-400">
+            {(theme.backgroundStyle ?? 'ambient') === 'mesh-wave'
+              ? 'Live Mesh: 4-orb liquid waves extracted from the active album cover—glides smoothly across all themes and pulses to every beat.'
+              : (theme.backgroundStyle ?? 'ambient') === 'wallpaper'
+              ? 'Wallpaper: Displays your custom background image behind frosted crystal glass surfaces.'
+              : 'Ambient Glow: Luminous atmospheric halo tinted cleanly to match the active song’s album artwork in Light & Dark modes.'}
+          </p>
 
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200/70 dark:border-white/[0.06] pt-3.5">
               <div className="min-w-0">
@@ -915,9 +959,8 @@ export function AppearanceSettingsPage({
                 />
               </div>
             )}
-          </div>
         </div>
-      )}
+      </div>
 
       {/* Fonts, Motion & Blur */}
       <div className="vesper-glass rounded-3xl p-5 divide-y divide-slate-200/70 dark:divide-white/[0.06]">

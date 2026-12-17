@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Disc3,
   Download,
+  EyeOff,
   FileAudio,
   FlaskConical,
   Folder,
@@ -24,6 +25,7 @@ import {
   Pencil,
   Play,
   Plus,
+  Radio,
   RefreshCw,
   Scissors,
   Search,
@@ -49,6 +51,7 @@ import {
   getSmartPlaylistTracks,
   parseCueSheet,
   parseM3uPaths,
+  pickBestDuplicateKeeper,
   searchTracks,
   type SmartPlaylistId,
 } from '../core/libraryEngine';
@@ -98,6 +101,8 @@ interface LibraryViewProps {
   onOpenBatchEnrich?: () => void;
   onOpenAbxTest?: () => void;
   onCutRingtone?: (track: Track) => void;
+  onStartRadio?: (track: Track) => void;
+  onHideTracks?: (trackIds: string[]) => void;
 }
 
 const HUB_MENU_ITEMS: { id: Exclude<LibraryTab, 'hub'>; label: string; icon: typeof ListMusic }[] = [
@@ -185,6 +190,8 @@ export const LibraryView = memo(function LibraryView({
   onOpenBatchEnrich,
   onOpenAbxTest,
   onCutRingtone,
+  onStartRadio,
+  onHideTracks,
 }: LibraryViewProps) {
   const isMaterial = appStyle === 'material';
   const effectiveTab: LibraryTab = isMaterial && activeTab === 'hub' ? 'songs' : activeTab;
@@ -205,6 +212,7 @@ export const LibraryView = memo(function LibraryView({
   const [newPlaylistSelectedTrackIds, setNewPlaylistSelectedTrackIds] = useState<string[]>([]);
   const [playlistSearchQuery, setPlaylistSearchQuery] = useState('');
   const [trackToAddToPlaylist, setTrackToAddToPlaylist] = useState<Track | null>(null);
+  const [duplicateCleanerOpen, setDuplicateCleanerOpen] = useState(false);
 
   const filteredSongs = useMemo(
     () => searchTracks(tracks, isMaterial ? inlineQuery : '', codecFilter, sortBy),
@@ -271,6 +279,16 @@ export const LibraryView = memo(function LibraryView({
 
   const genreGroups = useMemo(() => buildGenreGroups(tracks), [tracks]);
   const duplicates = useMemo(() => findDuplicateTracks(tracks), [tracks]);
+  const redundantDuplicateIds = useMemo(() => {
+    const ids: string[] = [];
+    for (const group of duplicates) {
+      const { redundant } = pickBestDuplicateKeeper(group);
+      for (const item of redundant) {
+        ids.push(item.id);
+      }
+    }
+    return ids;
+  }, [duplicates]);
 
   const activePlaylistTracks = useMemo(() => {
     const smart = SMART_PLAYLIST_DEFS.find((p) => p.id === selectedPlaylistId);
@@ -997,6 +1015,17 @@ export const LibraryView = memo(function LibraryView({
                   <span>{SORT_LABELS[sortBy]}</span>
                 </button>
 
+                {duplicates.length > 0 && onHideTracks && (
+                  <button
+                    type="button"
+                    onClick={() => setDuplicateCleanerOpen(true)}
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-amber-500/35 bg-amber-500/10 px-3 text-xs font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-500/20"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Duplicates ({duplicates.length})</span>
+                  </button>
+                )}
+
                 <select
                   aria-label="Filter audio format"
                   value={codecFilter}
@@ -1114,6 +1143,8 @@ export const LibraryView = memo(function LibraryView({
                 onEditTags={onEditTags}
                 onAddToPlaylist={(t) => setTrackToAddToPlaylist(t)}
                 onCutRingtone={onCutRingtone}
+                onStartRadio={onStartRadio}
+                onHideTrack={onHideTracks ? (t) => onHideTracks([t.id]) : undefined}
                 emptyMessage="No tracks match your current filter."
               />
             )}
@@ -1121,18 +1152,31 @@ export const LibraryView = memo(function LibraryView({
         ) : (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <select
-                aria-label="Filter audio format"
-                value={codecFilter}
-                onChange={(e) => setCodecFilter(e.target.value as CodecFilter)}
-                className="min-h-[44px] rounded-full border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-zinc-900 px-3.5 text-xs font-medium text-slate-900 dark:text-zinc-100"
-              >
-                {CODEC_FILTERS.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    Format: {f.label}
-                  </option>
-                ))}
-              </select>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  aria-label="Filter audio format"
+                  value={codecFilter}
+                  onChange={(e) => setCodecFilter(e.target.value as CodecFilter)}
+                  className="min-h-[44px] rounded-full border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-zinc-900 px-3.5 text-xs font-medium text-slate-900 dark:text-zinc-100"
+                >
+                  {CODEC_FILTERS.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      Format: {f.label}
+                    </option>
+                  ))}
+                </select>
+
+                {duplicates.length > 0 && onHideTracks && (
+                  <button
+                    type="button"
+                    onClick={() => setDuplicateCleanerOpen(true)}
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-amber-500/35 bg-amber-500/10 px-3.5 text-xs font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-500/20"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Clean {duplicates.length} Duplicates</span>
+                  </button>
+                )}
+              </div>
 
               <select
                 aria-label="Sort songs"
@@ -1157,6 +1201,8 @@ export const LibraryView = memo(function LibraryView({
               onEditTags={onEditTags}
               onAddToPlaylist={(t) => setTrackToAddToPlaylist(t)}
               onCutRingtone={onCutRingtone}
+              onStartRadio={onStartRadio}
+              onHideTrack={onHideTracks ? (t) => onHideTracks([t.id]) : undefined}
               emptyMessage="No tracks match your current filter."
             />
           </div>
@@ -1352,6 +1398,8 @@ export const LibraryView = memo(function LibraryView({
               onEditTags={onEditTags}
               onAddToPlaylist={(t) => setTrackToAddToPlaylist(t)}
               onCutRingtone={onCutRingtone}
+              onStartRadio={onStartRadio}
+              onHideTrack={onHideTracks ? (t) => onHideTracks([t.id]) : undefined}
               emptyMessage=""
             />
           ) : (
@@ -1410,6 +1458,8 @@ export const LibraryView = memo(function LibraryView({
               onEditTags={onEditTags}
               onAddToPlaylist={(t) => setTrackToAddToPlaylist(t)}
               onCutRingtone={onCutRingtone}
+              onStartRadio={onStartRadio}
+              onHideTrack={onHideTracks ? (t) => onHideTracks([t.id]) : undefined}
               emptyMessage="Select a genre to browse its tracks."
             />
           </div>
@@ -1498,6 +1548,8 @@ export const LibraryView = memo(function LibraryView({
               onEditTags={onEditTags}
               onAddToPlaylist={(t) => setTrackToAddToPlaylist(t)}
               onCutRingtone={onCutRingtone}
+              onStartRadio={onStartRadio}
+              onHideTrack={onHideTracks ? (t) => onHideTracks([t.id]) : undefined}
               emptyMessage="No tracks in this album."
             />
           </div>
@@ -1638,6 +1690,8 @@ export const LibraryView = memo(function LibraryView({
               onEditTags={onEditTags}
               onAddToPlaylist={(t) => setTrackToAddToPlaylist(t)}
               onCutRingtone={onCutRingtone}
+              onStartRadio={onStartRadio}
+              onHideTrack={onHideTracks ? (t) => onHideTracks([t.id]) : undefined}
               emptyMessage="No tracks found for this artist."
             />
           </div>
@@ -1779,9 +1833,21 @@ export const LibraryView = memo(function LibraryView({
             </div>
 
             {duplicates.length > 0 && (
-              <div className="vesper-glass rounded-2xl p-4 space-y-2">
-                <div className="text-xs font-medium text-slate-700 dark:text-zinc-300">
-                  Duplicate Finder ({duplicates.length} group)
+              <div className="vesper-glass rounded-2xl p-4 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-medium text-slate-700 dark:text-zinc-300">
+                    Duplicate Finder ({duplicates.length} groups)
+                  </div>
+                  {onHideTracks && (
+                    <button
+                      type="button"
+                      onClick={() => setDuplicateCleanerOpen(true)}
+                      style={{ color: accentColor }}
+                      className="text-xs font-semibold hover:underline"
+                    >
+                      Clean All
+                    </button>
+                  )}
                 </div>
                 {duplicates.map((group) => (
                   <div key={group.key} className="space-y-1 border-t border-slate-200/70 dark:border-white/[0.06] pt-2">
@@ -1851,6 +1917,8 @@ export const LibraryView = memo(function LibraryView({
               onEditTags={onEditTags}
               onAddToPlaylist={(t) => setTrackToAddToPlaylist(t)}
               onCutRingtone={onCutRingtone}
+              onStartRadio={onStartRadio}
+              onHideTrack={onHideTracks ? (t) => onHideTracks([t.id]) : undefined}
               emptyMessage="No tracks in this playlist yet."
             />
           </div>
@@ -2074,6 +2142,99 @@ export const LibraryView = memo(function LibraryView({
           </div>
         </div>
       )}
+
+      {/* SMART DUPLICATE CLEANER MODAL */}
+      {duplicateCleanerOpen && onHideTracks && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Duplicate Track Cleaner"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200"
+        >
+          <div className="vesper-glass vesper-glass-modal w-full max-w-xl max-h-[85vh] flex flex-col rounded-3xl p-5 shadow-2xl border border-white/20 dark:border-white/10">
+            <div className="flex items-center justify-between gap-3 pb-3 border-b border-slate-200/80 dark:border-white/[0.08]">
+              <div>
+                <h3 className="font-display text-lg font-bold text-slate-900 dark:text-zinc-100">
+                  Duplicate Cleaner ({duplicates.length} groups)
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-zinc-400">
+                  Keeps the highest bit-depth and sample-rate master in each group and hides redundant copies.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDuplicateCleanerOpen(false)}
+                aria-label="Close duplicate cleaner"
+                className="flex h-9 w-9 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 dark:hover:bg-white/[0.08]"
+              >
+                <X className="h-5 w-5" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="py-3 space-y-3 overflow-y-auto flex-1 min-h-0">
+              {duplicates.map((group) => {
+                const { keep } = pickBestDuplicateKeeper(group);
+                return (
+                  <div
+                    key={group.key}
+                    className="rounded-2xl border border-slate-200/80 dark:border-white/[0.08] bg-slate-50/70 dark:bg-black/25 p-3 space-y-1.5"
+                  >
+                    {group.tracks.map((dt) => {
+                      const isKeeper = keep.id === dt.id;
+                      return (
+                        <div key={dt.id} className="flex items-center justify-between gap-2 text-xs">
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate font-medium text-slate-900 dark:text-zinc-100">
+                              {dt.title} — {dt.fileName}
+                            </div>
+                            <div className="font-mono text-[11px] text-slate-500 dark:text-zinc-400">
+                              {formatTrackSpec(dt)} · {dt.folderPath}
+                            </div>
+                          </div>
+                          <span
+                            className={`shrink-0 rounded-lg px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                              isKeeper
+                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                            }`}
+                          >
+                            {isKeeper ? 'KEEP MASTER' : 'HIDE COPY'}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="pt-3 border-t border-slate-200/80 dark:border-white/[0.08] flex flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDuplicateCleanerOpen(false)}
+                className="min-h-[40px] rounded-xl px-4 text-xs font-semibold text-slate-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-white/[0.06]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={redundantDuplicateIds.length === 0}
+                onClick={() => {
+                  onHideTracks(redundantDuplicateIds);
+                  setStatusMessage(
+                    `Hid ${redundantDuplicateIds.length} lower-resolution duplicate files. Restore anytime in Settings → Storage.`
+                  );
+                  setDuplicateCleanerOpen(false);
+                }}
+                style={{ backgroundColor: accentColor, color: accentInkColor }}
+                className="min-h-[40px] rounded-xl px-5 text-xs font-semibold shadow hover:opacity-90 disabled:opacity-50"
+              >
+                Hide {redundantDuplicateIds.length} Lower-Quality Copies
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 });
@@ -2088,6 +2249,8 @@ interface TrackListTableProps {
   onEditTags: (track: Track) => void;
   onAddToPlaylist?: (track: Track) => void;
   onCutRingtone?: (track: Track) => void;
+  onStartRadio?: (track: Track) => void;
+  onHideTrack?: (track: Track) => void;
   emptyMessage: string;
 }
 
@@ -2101,6 +2264,8 @@ function TrackListTable({
   onEditTags,
   onAddToPlaylist,
   onCutRingtone,
+  onStartRadio,
+  onHideTrack,
   emptyMessage,
 }: TrackListTableProps) {
   if (tracks.length === 0) {
@@ -2163,7 +2328,7 @@ function TrackListTable({
               </div>
             </button>
 
-            <div className="flex items-center gap-3 sm:gap-4 ml-auto">
+            <div className="flex items-center gap-2 sm:gap-3 ml-auto">
               <div className="hidden md:block text-right font-mono text-xs tabular-nums text-slate-500 dark:text-zinc-400 whitespace-nowrap">
                 {formatTrackSpec(track)}
                 {typeof track.drScore === 'number' && track.drScore > 0 ? ` · DR${track.drScore}` : ''}
@@ -2171,7 +2336,18 @@ function TrackListTable({
               <div className="font-mono text-xs tabular-nums text-slate-500 dark:text-zinc-400 w-10 text-right shrink-0">
                 {formatDuration(track.durationSec)}
               </div>
-              <div className="flex items-center gap-1 shrink-0">
+              <div className="flex items-center gap-0.5 shrink-0">
+                {onStartRadio && (
+                  <button
+                    type="button"
+                    onClick={() => onStartRadio(track)}
+                    aria-label={`Start radio mix from ${track.title}`}
+                    title="Start Similar Song Radio"
+                    className="flex h-10 w-10 items-center justify-center rounded-lg text-slate-500 dark:text-zinc-400 hover:bg-slate-100 dark:hover:bg-white/[0.08] hover:text-slate-900 dark:hover:text-zinc-100 transition-colors"
+                  >
+                    <Radio className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                )}
                 {onAddToPlaylist && (
                   <button
                     type="button"
@@ -2212,6 +2388,17 @@ function TrackListTable({
                 >
                   <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
+                {onHideTrack && (
+                  <button
+                    type="button"
+                    onClick={() => onHideTrack(track)}
+                    aria-label={`Hide ${track.title} from library`}
+                    title="Hide Track from Library"
+                    className="flex h-10 w-10 items-center justify-center rounded-lg text-slate-500 dark:text-zinc-400 hover:bg-rose-500/15 hover:text-rose-500 dark:hover:text-rose-300 transition-colors"
+                  >
+                    <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                )}
               </div>
             </div>
           </div>

@@ -6,6 +6,7 @@ import {
   buildGenreGroups,
   buildNativeDspPayload,
   buildNestedFolderTree,
+  buildSimilarSongRadio,
   clampDacVolumeDb,
   clampSeekSec,
   computeAutoPreampDb,
@@ -16,6 +17,7 @@ import {
   dbToLinearGain,
   exportToM3u,
   filterActiveLibrary,
+  filterOutHiddenTracks,
   findDuplicateTracks,
   formatOutputRoute,
   formatTrackSpec,
@@ -31,6 +33,7 @@ import {
   parseCueSheet,
   parseLrc,
   parseM3uPaths,
+  pickBestDuplicateKeeper,
   resolveEffectiveDsp,
   resolveEffectiveThemeMode,
   resolveLyricsAnimationStyle,
@@ -49,7 +52,7 @@ import { inferDacCapabilities, isLikelyExternalUsbAudioLabel } from './usbDetect
 import { mergeScannedTracks } from './localScanner';
 import { resolveAbsoluteArtworkUrl } from '../playback/mediaSession';
 import { pickBestLrclibCandidate, sanitizeTrackMetadataForLyrics } from './lyricsOnline';
-import type { DspSettings } from './types';
+import type { DspSettings, Track } from './types';
 
 const baseDsp: DspSettings = {
   pureMode: false,
@@ -459,8 +462,8 @@ test('computeGlassSurfaceTokens scales transparency monotonically from frosted 0
 
   assert.ok(frostedAmoled.surfaceAlpha > balancedAmoled.surfaceAlpha);
   assert.ok(balancedAmoled.surfaceAlpha > clearAmoled.surfaceAlpha);
-  assert.equal(clearAmoled.surfaceAlpha, 0);
-  assert.ok(clearAmoled.blurPx >= 14 && clearAmoled.outlineAlpha >= 0.16);
+  assert.equal(clearAmoled.surfaceAlpha, 0.22);
+  assert.ok(clearAmoled.blurPx >= 14 && clearAmoled.subtleBlurPx >= 10 && clearAmoled.outlineAlpha >= 0.16);
 
   const clearLight = computeGlassSurfaceTokens({
     clarityPct: 100,
@@ -475,7 +478,7 @@ test('computeGlassSurfaceTokens scales transparency monotonically from frosted 0
     glassOutlines: false,
   });
   assert.ok(frostedLight.surfaceAlpha > clearLight.surfaceAlpha);
-  assert.equal(clearLight.surfaceAlpha, 0);
+  assert.equal(clearLight.surfaceAlpha, 0.24);
   assert.equal(frostedLight.outlineAlpha, 0);
 
   const noBlurTinted = computeGlassSurfaceTokens({
@@ -491,9 +494,11 @@ test('computeGlassSurfaceTokens scales transparency monotonically from frosted 0
     glassOutlines: true,
   });
   assert.equal(noBlurTinted.blurPx, 0);
+  assert.equal(noBlurTinted.subtleBlurPx, 0);
   assert.ok(noBlurTinted.surfaceAlpha > 0);
   assert.ok(noBlurTinted.outlineAlpha > 0);
   assert.equal(noBlurClear.blurPx, 0);
+  assert.equal(noBlurClear.subtleBlurPx, 0);
   assert.equal(noBlurClear.surfaceAlpha, 0);
   assert.equal(noBlurClear.topRgba, 'rgba(12, 15, 22, 0.000)');
   assert.equal(noBlurClear.subtleRgba, 'rgba(12, 15, 22, 0.000)');
@@ -774,4 +779,100 @@ test('parseLocalBackup preserves per-track timestamp bookmarks', () => {
     assert.equal(restoredBookmarks?.[0].label, 'Solo start');
   }
 });
+
+test('filterOutHiddenTracks, pickBestDuplicateKeeper, and buildSimilarSongRadio behave deterministically', () => {
+  const lowMp3: Track = {
+    ...SEED_TRACKS[0],
+    id: 'dup-mp3',
+    codec: 'MP3',
+    bitDepth: 16,
+    sampleRateHz: 44100,
+    bitrateKbps: 320,
+  };
+  const hiResFlac: Track = {
+    ...SEED_TRACKS[0],
+    id: 'dup-flac',
+    codec: 'FLAC',
+    bitDepth: 24,
+    sampleRateHz: 96000,
+    bitrateKbps: 3100,
+  };
+
+  assert.equal(pickBestDuplicateKeeper({ key: 'dup', tracks: [lowMp3, hiResFlac] }).keep.id, 'dup-flac');
+
+  const visible = filterOutHiddenTracks([lowMp3, hiResFlac], ['dup-mp3']);
+  assert.deepEqual(
+    visible.map((t) => t.id),
+    ['dup-flac']
+  );
+
+  const seed = SEED_TRACKS[0];
+  const radio = buildSimilarSongRadio(seed, SEED_TRACKS, 6);
+  assert.equal(radio[0].id, seed.id);
+  assert.ok(radio.length <= 6 && radio.length >= 1);
+});
+
+test('resolveEffectiveDsp and buildNativeDspPayload forward analogWarmthMode and vocalRemoverEnabled unless pureMode is active', () => {
+  const track = SEED_TRACKS[0];
+  const dac = SEED_DAC_DEVICES[0];
+  const studioDsp: DspSettings = {
+    ...baseDsp,
+    pureMode: false,
+    analogWarmthMode: 'tube',
+    vocalRemoverEnabled: true,
+  };
+
+  const eff = resolveEffectiveDsp(track, studioDsp, dac);
+  assert.equal(eff.effectiveAnalogWarmthMode, 'tube');
+  assert.equal(eff.vocalRemoverEnabled, true);
+
+  const payload = buildNativeDspPayload({
+    track,
+    dsp: studioDsp,
+    dac,
+    useHardwareVolume: false,
+  });
+  assert.equal(payload.analogWarmthMode, 'tube');
+  assert.equal(payload.vocalRemoverEnabled, true);
+
+  const pureEff = resolveEffectiveDsp(track, { ...studioDsp, pureMode: true }, dac);
+  assert.equal(pureEff.effectiveAnalogWarmthMode, 'off');
+  assert.equal(pureEff.vocalRemoverEnabled, false);
+});
+
+test('parseLocalBackup preserves hiddenTrackIds blacklist cleanly', () => {
+  const currentState: PersistedState = {
+    dsp: DEFAULT_DSP_SETTINGS,
+    eqPresets: DEFAULT_EQ_PRESETS,
+    dacProfiles: SEED_DAC_DEVICES,
+    activeDacId: SEED_DAC_DEVICES[0].id,
+    librarySettings: DEFAULT_LIBRARY_SETTINGS,
+    repeatMode: 'folder',
+    recentlyPlayedIds: [],
+    playHistoryEntries: [],
+    trackOverrides: {},
+    trackBookmarks: {},
+    hiddenTrackIds: [],
+    savedCustomPlaylists: [],
+    savedOutputProfiles: {},
+    savedFolderPresets: {},
+    diagnosticLogs: [],
+  };
+
+  const backupJson = JSON.stringify({
+    format: 'verspor-local-backup',
+    version: 1,
+    payload: {
+      dsp: DEFAULT_DSP_SETTINGS,
+      hiddenTrackIds: ['dup-1', 'dup-2'],
+    },
+  });
+
+  const restored = parseLocalBackup(backupJson, currentState);
+  assert.equal(restored.ok, true);
+  if (restored.ok) {
+    assert.deepEqual(restored.state.hiddenTrackIds, ['dup-1', 'dup-2']);
+  }
+});
+
 

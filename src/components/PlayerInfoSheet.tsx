@@ -18,14 +18,17 @@ import {
   Mic2,
   Minus,
   Plus,
+  Radio,
   RefreshCw,
   RotateCcw,
   Scissors,
   Share2,
+  Shield,
   Sliders,
   Star,
   Trash2,
   Unlock,
+  Waves,
   X,
 } from 'lucide-react';
 import {
@@ -48,6 +51,7 @@ import {
 } from '../core/spectrogramAnalyzer';
 import { formatTrackToLrcDocument, getLrcDownloadFilename } from '../core/tagCleaner';
 import type {
+  AmbientSoundMode,
   DacDeviceProfile,
   DspSettings,
   LibrarySettings,
@@ -147,6 +151,12 @@ interface PlayerInfoSheetProps {
   onAddBookmark?: (trackId: string, timeSec: number, label?: string) => void;
   onDeleteBookmark?: (trackId: string, bookmarkId: string) => void;
   onSaveQueueAsPlaylist?: (name: string) => void;
+  onStartRadio?: (track: Track) => void;
+  onToggleVocalRemover?: () => void;
+  onOpenPocketGuard?: () => void;
+  onUpdateAmbientSound?: (
+    patch: Pick<Partial<LibrarySettings>, 'ambientSoundMode' | 'ambientSoundVolumePct'>
+  ) => void;
 }
 
 export function PlayerInfoSheet({
@@ -201,6 +211,10 @@ export function PlayerInfoSheet({
   onAddBookmark,
   onDeleteBookmark,
   onSaveQueueAsPlaylist,
+  onStartRadio,
+  onToggleVocalRemover,
+  onOpenPocketGuard,
+  onUpdateAmbientSound,
 }: PlayerInfoSheetProps) {
   const [activeTab, setActiveTab] = useState<InfoModalTab>(initialTab);
   const [spectralAnalysis, setSpectralAnalysis] = useState<SpectrogramAnalysis | null>(null);
@@ -792,6 +806,137 @@ export function PlayerInfoSheet({
                 </div>
               </div>
 
+              {/* Quick Listening Modes: Radio, Karaoke & Pocket Lock */}
+              {(onStartRadio || onToggleVocalRemover || onOpenPocketGuard) && (
+                <div className="vesper-glass-subtle rounded-2xl p-3.5 space-y-2.5">
+                  <div className="text-xs font-semibold text-slate-800 dark:text-zinc-100">
+                    Smart Modes
+                  </div>
+                  <div className="grid grid-cols-1 xs:grid-cols-3 gap-2">
+                    {onStartRadio && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onStartRadio(track);
+                          onClose();
+                        }}
+                        className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-slate-200/80 dark:border-white/[0.1] bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] px-3 text-xs font-semibold text-slate-800 dark:text-zinc-100"
+                      >
+                        <Radio className="h-3.5 w-3.5 shrink-0" style={{ color: accentColor }} aria-hidden="true" />
+                        <span>Similar Radio</span>
+                      </button>
+                    )}
+
+                    {onToggleVocalRemover && (
+                      <button
+                        type="button"
+                        onClick={onToggleVocalRemover}
+                        aria-pressed={Boolean(dsp.vocalRemoverEnabled)}
+                        style={
+                          dsp.vocalRemoverEnabled
+                            ? isMaterial
+                              ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
+                              : { backgroundColor: accentColor, color: accentInkColor }
+                            : undefined
+                        }
+                        className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition-colors ${
+                          dsp.vocalRemoverEnabled
+                            ? ''
+                            : 'border border-slate-200/80 dark:border-white/[0.1] bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] text-slate-800 dark:text-zinc-100'
+                        }`}
+                      >
+                        <Mic2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>{dsp.vocalRemoverEnabled ? 'Karaoke On' : 'Karaoke Mode'}</span>
+                      </button>
+                    )}
+
+                    {onOpenPocketGuard && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onOpenPocketGuard();
+                        }}
+                        className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-slate-200/80 dark:border-white/[0.1] bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] px-3 text-xs font-semibold text-slate-800 dark:text-zinc-100"
+                      >
+                        <Shield className="h-3.5 w-3.5 shrink-0" style={{ color: accentColor }} aria-hidden="true" />
+                        <span>Pocket Lock</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Offline Ambient Soundscape Layer */}
+              {onUpdateAmbientSound && (
+                <div className="vesper-glass-subtle rounded-2xl p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-800 dark:text-zinc-100">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Waves className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
+                      <span>Ambient Soundscape</span>
+                    </span>
+                    <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-zinc-400">
+                      {librarySettings.ambientSoundMode && librarySettings.ambientSoundMode !== 'off'
+                        ? `${librarySettings.ambientSoundMode} · ${librarySettings.ambientSoundVolumePct ?? 28}%`
+                        : 'Off'}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        { id: 'off', label: 'Off' },
+                        { id: 'rain', label: 'Rain' },
+                        { id: 'vinyl', label: 'Vinyl' },
+                        { id: 'cafe', label: 'Cafe' },
+                        { id: 'brown-noise', label: 'Deep' },
+                      ] as { id: AmbientSoundMode; label: string }[]
+                    ).map((opt) => {
+                      const active = (librarySettings.ambientSoundMode ?? 'off') === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => onUpdateAmbientSound({ ambientSoundMode: opt.id })}
+                          style={
+                            active
+                              ? isMaterial
+                                ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
+                                : { backgroundColor: accentColor, color: accentInkColor }
+                              : undefined
+                          }
+                          className={`min-h-[34px] rounded-xl px-2.5 text-xs font-semibold ${
+                            active
+                              ? ''
+                              : 'bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] text-slate-700 dark:text-zinc-300 border border-slate-200/80 dark:border-white/[0.08]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {librarySettings.ambientSoundMode && librarySettings.ambientSoundMode !== 'off' && (
+                    <div className="flex items-center gap-3 pt-1">
+                      <span className="text-[11px] text-slate-500 dark:text-zinc-400 shrink-0">Mix</span>
+                      <input
+                        type="range"
+                        aria-label="Ambient soundscape volume"
+                        min={5}
+                        max={80}
+                        value={librarySettings.ambientSoundVolumePct ?? 28}
+                        onChange={(e) =>
+                          onUpdateAmbientSound({ ambientSoundVolumePct: Number(e.target.value) })
+                        }
+                        className="vesper-slider flex-1 min-w-0"
+                      />
+                      <span className="font-mono text-xs tabular-nums text-slate-700 dark:text-zinc-300 w-10 text-right">
+                        {librarySettings.ambientSoundVolumePct ?? 28}%
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* 9b. Per-Track Timestamp Bookmarks */}
               {onAddBookmark && (
                 <div className="vesper-glass-subtle rounded-2xl px-4 py-3 space-y-2.5">
@@ -994,6 +1139,29 @@ export function PlayerInfoSheet({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
+                  {onToggleVocalRemover && (
+                    <button
+                      type="button"
+                      onClick={onToggleVocalRemover}
+                      aria-pressed={Boolean(dsp.vocalRemoverEnabled)}
+                      title="Toggle Real-Time Karaoke Vocal Reducer"
+                      style={
+                        dsp.vocalRemoverEnabled
+                          ? isMaterial
+                            ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
+                            : { backgroundColor: accentColor, color: accentInkColor }
+                          : undefined
+                      }
+                      className={`inline-flex min-h-[36px] items-center gap-1 rounded-xl px-2.5 text-xs font-semibold transition-colors ${
+                        dsp.vocalRemoverEnabled
+                          ? ''
+                          : 'vesper-glass-subtle text-slate-700 dark:text-zinc-200 hover:bg-white/80 dark:hover:bg-white/[0.12]'
+                      }`}
+                    >
+                      <Mic2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Karaoke</span>
+                    </button>
+                  )}
                   {onOpenSyncLyrics && (
                     <button
                       type="button"

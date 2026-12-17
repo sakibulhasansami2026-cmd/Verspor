@@ -100,6 +100,8 @@ interface SettingsViewProps {
   backupStatusMessage?: string | null;
   currentTrack?: Track | null;
   isPlaying?: boolean;
+  hiddenTrackCount?: number;
+  onUnhideAllTracks?: () => void;
 }
 
 export const SettingsView = memo(function SettingsView({
@@ -143,6 +145,8 @@ export const SettingsView = memo(function SettingsView({
   backupStatusMessage = null,
   currentTrack = null,
   isPlaying = false,
+  hiddenTrackCount = 0,
+  onUnhideAllTracks,
 }: SettingsViewProps) {
   const [internalSubPage, setInternalSubPage] = useState<SettingsSubPage>('hub');
   const subPage = activeSubPage ?? internalSubPage;
@@ -236,7 +240,9 @@ export const SettingsView = memo(function SettingsView({
         id: 'storage',
         group: 3,
         title: 'Local Library & Folders',
-        subtitle: `${localTrackCount} offline tracks · ${settings.excludedFolders.length} hidden folders`,
+        subtitle: `${localTrackCount} offline tracks · ${settings.excludedFolders.length} hidden folders${
+          hiddenTrackCount > 0 ? ` · ${hiddenTrackCount} hidden tracks` : ''
+        }`,
         icon: HardDrive,
         onClick: () => setSubPage('storage'),
       },
@@ -549,6 +555,34 @@ export const SettingsView = memo(function SettingsView({
                 {settings.autoFetchOnlineLyrics ? 'Active' : 'Off'}
               </button>
             </div>
+
+            {onUnhideAllTracks && (
+              <div className="flex items-center justify-between py-3.5 gap-3">
+                <div className="min-w-0">
+                  <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                    Hidden &amp; Cleaned Tracks ({hiddenTrackCount})
+                  </div>
+                  <div className="text-xs text-slate-500 dark:text-zinc-400">
+                    {hiddenTrackCount > 0
+                      ? 'Restore songs hidden manually or via the Duplicate Cleaner back to your library'
+                      : 'No individual songs are currently hidden from your library'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={hiddenTrackCount === 0}
+                  onClick={onUnhideAllTracks}
+                  style={
+                    hiddenTrackCount > 0
+                      ? { backgroundColor: accentColor, color: accentInkColor }
+                      : undefined
+                  }
+                  className="min-h-[38px] min-w-[88px] shrink-0 rounded-full px-3.5 text-xs font-semibold bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-zinc-300 disabled:opacity-45"
+                >
+                  Restore All
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Whitelist vs Hidden Folders */}

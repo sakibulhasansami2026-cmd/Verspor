@@ -1,5 +1,5 @@
 import { memo, useMemo, useState } from 'react';
-import { ArrowLeft, BookmarkPlus, Check, FlaskConical, Headphones, Music2, Plus, RotateCcw, Save, Search, ShieldCheck, Sliders, Sparkles, Trash2, Upload, Volume2 } from 'lucide-react';
+import { ArrowLeft, BookmarkPlus, Check, CloudRain, FlaskConical, Headphones, Mic2, Music2, Plus, RotateCcw, Save, Search, ShieldCheck, Sliders, Sparkles, Trash2, Upload, Volume2 } from 'lucide-react';
 import { getSystemAudioEffectsInfo, openSystemAudioEffectsPanel } from '../core/androidBridge';
 import {
   AUTO_EQ_PROFILES,
@@ -12,6 +12,8 @@ import {
 import { computeAutoPreampDb, computeCumulativeHeadroomDb } from '../core/libraryEngine';
 import { EQ_FREQUENCIES } from '../core/types';
 import type {
+  AmbientSoundMode,
+  AnalogWarmthMode,
   DspSettings,
   EqPreset,
   MsebSettings,
@@ -32,6 +34,12 @@ interface EqualizerViewProps {
   onSaveFolderPreset?: (folderPath: string) => void;
   onClearFolderPreset?: (folderPath: string) => void;
   onOpenAbxTest?: () => void;
+  ambientSoundMode?: AmbientSoundMode;
+  ambientSoundVolumePct?: number;
+  onChangeAmbientSound?: (patch: {
+    ambientSoundMode?: AmbientSoundMode;
+    ambientSoundVolumePct?: number;
+  }) => void;
   accentColor: string;
   accentInkColor: string;
   onChangeDsp: (patch: Partial<DspSettings>) => void;
@@ -56,6 +64,9 @@ export const EqualizerView = memo(function EqualizerView({
   onSaveFolderPreset,
   onClearFolderPreset,
   onOpenAbxTest,
+  ambientSoundMode = 'off',
+  ambientSoundVolumePct = 28,
+  onChangeAmbientSound,
   accentColor,
   accentInkColor,
   onChangeDsp,
@@ -1345,7 +1356,7 @@ export const EqualizerView = memo(function EqualizerView({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() =>
@@ -1368,7 +1379,31 @@ export const EqualizerView = memo(function EqualizerView({
                   : 'border border-slate-200 dark:border-white/[0.1] bg-slate-100 dark:bg-white/[0.06] text-slate-800 dark:text-zinc-200'
               }`}
             >
-              Slowed + Reverb Preset
+              Slowed + Reverb
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onChangeDsp({
+                  pureMode: false,
+                  playbackSpeed: 1.2,
+                  pitchSemitones: 3,
+                  reverbPreset: 'off',
+                  reverbWetPct: 0,
+                })
+              }
+              style={
+                dsp.playbackSpeed >= 1.15 && (dsp.pitchSemitones ?? 0) >= 2.5
+                  ? { backgroundColor: accentColor, color: accentInkColor }
+                  : undefined
+              }
+              className={`min-h-[38px] rounded-xl px-3.5 text-xs font-semibold transition-colors ${
+                dsp.playbackSpeed >= 1.15 && (dsp.pitchSemitones ?? 0) >= 2.5
+                  ? ''
+                  : 'border border-slate-200 dark:border-white/[0.1] bg-slate-100 dark:bg-white/[0.06] text-slate-800 dark:text-zinc-200'
+              }`}
+            >
+              Nightcore
             </button>
             <button
               type="button"
@@ -1378,6 +1413,8 @@ export const EqualizerView = memo(function EqualizerView({
                   pitchSemitones: 0,
                   reverbPreset: 'off',
                   reverbWetPct: 0,
+                  analogWarmthMode: 'off',
+                  vocalRemoverEnabled: false,
                 })
               }
               className="min-h-[38px] rounded-xl border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-white/[0.04] px-3 text-xs font-medium text-slate-600 dark:text-zinc-300"
@@ -1507,7 +1544,160 @@ export const EqualizerView = memo(function EqualizerView({
             </div>
           </div>
         </div>
+
+        {/* Analog Tube/Tape Warmth + Karaoke Vocal Remover */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
+          <div className="rounded-2xl border border-slate-200/80 dark:border-white/[0.08] bg-slate-50/75 dark:bg-black/25 p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold text-slate-800 dark:text-zinc-100">
+                Analog Saturation Warmth
+              </span>
+              <span className="font-mono text-[11px] uppercase" style={{ color: accentColor }}>
+                {dsp.analogWarmthMode ?? 'off'}
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  { id: 'off', label: 'Clean' },
+                  { id: 'tube', label: 'Warm Tube' },
+                  { id: 'tape', label: 'Analog Tape' },
+                ] as { id: AnalogWarmthMode; label: string }[]
+              ).map((m) => {
+                const active = (dsp.analogWarmthMode ?? 'off') === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() =>
+                      onChangeDsp({
+                        pureMode: m.id === 'off' ? dsp.pureMode : false,
+                        analogWarmthMode: m.id,
+                      })
+                    }
+                    style={active ? { backgroundColor: accentColor, color: accentInkColor } : undefined}
+                    className={`min-h-[38px] rounded-lg px-2 text-xs font-semibold transition-colors ${
+                      active
+                        ? ''
+                        : 'bg-white dark:bg-white/[0.06] text-slate-700 dark:text-zinc-300 border border-slate-200/70 dark:border-white/[0.08]'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200/80 dark:border-white/[0.08] bg-slate-50/75 dark:bg-black/25 p-3.5 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-zinc-100">
+                <Mic2 className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
+                <span>Karaoke Vocal Reducer</span>
+              </div>
+              <p className="text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5">
+                Attenuates center-panned lead vocals while preserving stereo bass
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={Boolean(dsp.vocalRemoverEnabled)}
+              aria-label="Toggle Karaoke Vocal Reducer"
+              onClick={() =>
+                onChangeDsp({
+                  pureMode: dsp.vocalRemoverEnabled ? dsp.pureMode : false,
+                  vocalRemoverEnabled: !dsp.vocalRemoverEnabled,
+                })
+              }
+              style={
+                dsp.vocalRemoverEnabled
+                  ? { backgroundColor: accentColor, color: accentInkColor }
+                  : undefined
+              }
+              className={`min-h-[40px] shrink-0 rounded-xl px-4 text-xs font-semibold transition-colors ${
+                dsp.vocalRemoverEnabled
+                  ? ''
+                  : 'bg-white dark:bg-white/[0.06] text-slate-700 dark:text-zinc-300 border border-slate-200/80 dark:border-white/[0.08]'
+              }`}
+            >
+              {dsp.vocalRemoverEnabled ? 'Active' : 'Off'}
+            </button>
+          </div>
+        </div>
       </div>
+
+      {/* Offline Ambient Soundscape Mixer */}
+      {onChangeAmbientSound && (
+        <div className="rounded-3xl border border-slate-200 dark:border-white/[0.08] bg-white/85 dark:bg-white/[0.04] p-5 backdrop-blur-md space-y-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <CloudRain className="h-4 w-4 shrink-0" style={{ color: accentColor }} aria-hidden="true" />
+              <div>
+                <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-zinc-100">
+                  Ambient Focus Soundscape
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+                  Offline stereo rain, vinyl crackle, cafe murmur, or deep brown noise layered smoothly under playback
+                </p>
+              </div>
+            </div>
+            <span className="font-mono text-xs font-semibold tabular-nums" style={{ color: accentColor }}>
+              {ambientSoundMode === 'off' ? 'Off' : `${ambientSoundVolumePct}%`}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+            {(
+              [
+                { id: 'off', label: 'Off' },
+                { id: 'rain', label: 'Soft Rain' },
+                { id: 'vinyl', label: 'Vinyl Crackle' },
+                { id: 'cafe', label: 'Night Cafe' },
+                { id: 'brown-noise', label: 'Deep Noise' },
+              ] as { id: AmbientSoundMode; label: string }[]
+            ).map((opt) => {
+              const active = ambientSoundMode === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onChangeAmbientSound({ ambientSoundMode: opt.id })}
+                  style={active ? { backgroundColor: accentColor, color: accentInkColor } : undefined}
+                  className={`min-h-[40px] rounded-xl px-3 text-xs font-semibold transition-colors ${
+                    active
+                      ? ''
+                      : 'border border-slate-200/80 dark:border-white/[0.08] bg-slate-50/75 dark:bg-black/25 text-slate-700 dark:text-zinc-300'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {ambientSoundMode !== 'off' && (
+            <div className="flex items-center gap-3 pt-1">
+              <label htmlFor="ambient-mixer-vol" className="text-[11px] text-slate-500 dark:text-zinc-400 shrink-0">
+                Layer Level
+              </label>
+              <input
+                id="ambient-mixer-vol"
+                type="range"
+                min={5}
+                max={80}
+                step={2}
+                value={ambientSoundVolumePct}
+                onChange={(e) => onChangeAmbientSound({ ambientSoundVolumePct: Number(e.target.value) })}
+                className="vesper-slider flex-1 min-w-0"
+              />
+              <span className="font-mono text-xs tabular-nums text-slate-700 dark:text-zinc-200 w-10 text-right">
+                {ambientSoundVolumePct}%
+              </span>
+            </div>
+          )}
+        </div>
+      )}
     </section>
   );
 });

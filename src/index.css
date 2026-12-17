@@ -7,12 +7,13 @@
     --font-sans: 'DM Sans', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
     --vesper-accent: #3b82f6;
-    --vesper-glass-blur: 14px;
-    --vesper-glass-top: rgba(255, 255, 255, 0.24);
-    --vesper-glass-mid: rgba(255, 255, 255, 0.18);
-    --vesper-glass-bottom: rgba(255, 255, 255, 0.22);
-    --vesper-glass-subtle-bg: rgba(255, 255, 255, 0.20);
-    --vesper-glass-outline-alpha: 0.14;
+    --vesper-glass-blur: 18px;
+    --vesper-glass-blur-subtle: 15px;
+    --vesper-glass-top: rgba(255, 255, 255, 0.56);
+    --vesper-glass-mid: rgba(255, 255, 255, 0.48);
+    --vesper-glass-bottom: rgba(255, 255, 255, 0.54);
+    --vesper-glass-subtle-bg: rgba(255, 255, 255, 0.50);
+    --vesper-glass-outline-alpha: 0.16;
     --vesper-anim-factor: 1;
     --vesper-ui-scale: 100%;
     --mat-bg: #111417;
@@ -25,10 +26,10 @@
   }
 
   .dark {
-    --vesper-glass-top: rgba(15, 18, 25, 0.08);
-    --vesper-glass-mid: rgba(15, 18, 25, 0.07);
-    --vesper-glass-bottom: rgba(15, 18, 25, 0.08);
-    --vesper-glass-subtle-bg: rgba(15, 18, 25, 0.09);
+    --vesper-glass-top: rgba(34, 40, 56, 0.56);
+    --vesper-glass-mid: rgba(30, 36, 52, 0.50);
+    --vesper-glass-bottom: rgba(26, 32, 46, 0.54);
+    --vesper-glass-subtle-bg: rgba(34, 40, 56, 0.48);
   }
 
   html {
@@ -48,6 +49,12 @@
 
   body {
     overflow-x: clip;
+    background-color: var(--theme-bg, #090A0F);
+    color: #0f172a;
+  }
+
+  .dark body {
+    color: #f4f4f5;
   }
 
   input, textarea, select, [contenteditable="true"], .vesper-selectable {
@@ -87,13 +94,13 @@
     var(--vesper-glass-mid) 52%,
     var(--vesper-glass-bottom) 100%
   );
-  backdrop-filter: blur(var(--vesper-glass-blur, 14px)) saturate(145%);
-  -webkit-backdrop-filter: blur(var(--vesper-glass-blur, 14px)) saturate(145%);
-  border: 1px solid rgba(15, 23, 42, var(--vesper-glass-outline-alpha, 0.14));
+  backdrop-filter: blur(var(--vesper-glass-blur, 18px)) saturate(165%);
+  -webkit-backdrop-filter: blur(var(--vesper-glass-blur, 18px)) saturate(165%);
+  border: 1px solid rgba(15, 23, 42, var(--vesper-glass-outline-alpha, 0.16));
   box-shadow:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.48),
-    inset 0 -1px 0 0 rgba(255, 255, 255, 0.12),
-    0 12px 30px -20px rgba(15, 23, 42, 0.14);
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.58),
+    inset 0 -1px 0 0 rgba(255, 255, 255, 0.16),
+    0 12px 30px -20px rgba(15, 23, 42, 0.16);
 }
 
 .dark .vesper-glass {
@@ -103,21 +110,13 @@
     var(--vesper-glass-mid) 52%,
     var(--vesper-glass-bottom) 100%
   );
-  backdrop-filter: blur(var(--vesper-glass-blur, 14px)) saturate(150%);
-  -webkit-backdrop-filter: blur(var(--vesper-glass-blur, 14px)) saturate(150%);
-  border: 1px solid rgba(255, 255, 255, var(--vesper-glass-outline-alpha, 0.18));
+  backdrop-filter: blur(var(--vesper-glass-blur, 18px)) saturate(165%);
+  -webkit-backdrop-filter: blur(var(--vesper-glass-blur, 18px)) saturate(165%);
+  border: 1px solid rgba(255, 255, 255, var(--vesper-glass-outline-alpha, 0.20));
   box-shadow:
-    inset 0 1px 0 0 rgba(255, 255, 255, calc(var(--vesper-glass-outline-alpha, 0.18) * 1.15)),
-    inset 0 -1px 0 0 rgba(255, 255, 255, 0.04),
-    0 14px 36px -22px rgba(0, 0, 0, 0.52);
-}
-
-@media (max-width: 767px) {
-  .vesper-glass,
-  .vesper-glass-subtle {
-    backdrop-filter: blur(min(var(--vesper-glass-blur, 14px), 18px)) saturate(145%);
-    -webkit-backdrop-filter: blur(min(var(--vesper-glass-blur, 14px), 18px)) saturate(145%);
-  }
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.22),
+    inset 0 -1px 0 0 rgba(255, 255, 255, 0.06),
+    0 16px 38px -20px rgba(0, 0, 0, 0.58);
 }
 
 .vesper-glass-topbar {
@@ -261,17 +260,17 @@
 }
 
 .vesper-glass-subtle {
-  background: var(--vesper-glass-subtle-bg, rgba(255, 255, 255, 0.24));
-  backdrop-filter: blur(calc(var(--vesper-glass-blur, 14px) * 0.85)) saturate(140%);
-  -webkit-backdrop-filter: blur(calc(var(--vesper-glass-blur, 14px) * 0.85)) saturate(140%);
-  border: 1px solid rgba(15, 23, 42, var(--vesper-glass-outline-alpha, 0.09));
+  background: var(--vesper-glass-subtle-bg, rgba(255, 255, 255, 0.50));
+  backdrop-filter: blur(var(--vesper-glass-blur-subtle, 15px)) saturate(155%);
+  -webkit-backdrop-filter: blur(var(--vesper-glass-blur-subtle, 15px)) saturate(155%);
+  border: 1px solid rgba(15, 23, 42, var(--vesper-glass-outline-alpha, 0.12));
 }
 
 .dark .vesper-glass-subtle {
-  background: var(--vesper-glass-subtle-bg, rgba(15, 18, 25, 0.09));
-  backdrop-filter: blur(calc(var(--vesper-glass-blur, 14px) * 0.85)) saturate(140%);
-  -webkit-backdrop-filter: blur(calc(var(--vesper-glass-blur, 14px) * 0.85)) saturate(140%);
-  border: 1px solid rgba(255, 255, 255, var(--vesper-glass-outline-alpha, 0.14));
+  background: var(--vesper-glass-subtle-bg, rgba(34, 40, 56, 0.48));
+  backdrop-filter: blur(var(--vesper-glass-blur-subtle, 15px)) saturate(155%);
+  -webkit-backdrop-filter: blur(var(--vesper-glass-blur-subtle, 15px)) saturate(155%);
+  border: 1px solid rgba(255, 255, 255, var(--vesper-glass-outline-alpha, 0.16));
 }
 
 [data-app-style="material"] .vesper-glass-subtle,
@@ -285,8 +284,8 @@
 
 [data-no-blur="true"]:not([data-app-style="material"]) .vesper-glass {
   box-shadow:
-    inset 0 1px 0 0 rgba(255, 255, 255, calc(var(--vesper-glass-outline-alpha, 0.14) * 0.9)),
-    inset 0 -1px 0 0 rgba(255, 255, 255, 0.04);
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.24),
+    inset 0 -1px 0 0 rgba(255, 255, 255, 0.08);
 }
 
 [data-no-blur="true"]:not([data-app-style="material"]) .vesper-glass,
@@ -389,115 +388,11 @@
   animation: vesper-splash-pop 680ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
-/* Live Ambient Mesh Wave multi-orb music-reactive background animations */
-@keyframes vesper-mesh-orb-a {
-  0% {
-    transform: translate3d(-20%, -14%, 0) translate3d(var(--vesper-mesh-kick-x, 0px), var(--vesper-mesh-kick-y, 0px), 0) scale(var(--vesper-mesh-beat-scale, 1)) rotate(0deg);
-  }
-  33% {
-    transform: translate3d(34%, 18%, 0) translate3d(var(--vesper-mesh-kick-x, 0px), var(--vesper-mesh-kick-y, 0px), 0) scale(calc(var(--vesper-mesh-beat-scale, 1) * 1.15)) rotate(45deg);
-  }
-  66% {
-    transform: translate3d(10%, 42%, 0) translate3d(var(--vesper-mesh-kick-x, 0px), var(--vesper-mesh-kick-y, 0px), 0) scale(calc(var(--vesper-mesh-beat-scale, 1) * 0.92)) rotate(110deg);
-  }
-  100% {
-    transform: translate3d(-20%, -14%, 0) translate3d(var(--vesper-mesh-kick-x, 0px), var(--vesper-mesh-kick-y, 0px), 0) scale(var(--vesper-mesh-beat-scale, 1)) rotate(0deg);
-  }
-}
-
-@keyframes vesper-mesh-orb-b {
-  0% {
-    transform: translate3d(20%, 16%, 0) translate3d(calc(var(--vesper-mesh-kick-x, 0px) * -1), var(--vesper-mesh-kick-y, 0px), 0) scale(calc(var(--vesper-mesh-beat-scale, 1) * 1.05)) rotate(0deg);
-  }
-  40% {
-    transform: translate3d(-32%, -24%, 0) translate3d(calc(var(--vesper-mesh-kick-x, 0px) * -1), var(--vesper-mesh-kick-y, 0px), 0) scale(calc(var(--vesper-mesh-beat-scale, 1) * 1.18)) rotate(-60deg);
-  }
-  75% {
-    transform: translate3d(-12%, 28%, 0) translate3d(calc(var(--vesper-mesh-kick-x, 0px) * -1), var(--vesper-mesh-kick-y, 0px), 0) scale(calc(var(--vesper-mesh-beat-scale, 1) * 0.95)) rotate(-120deg);
-  }
-  100% {
-    transform: translate3d(20%, 16%, 0) translate3d(calc(var(--vesper-mesh-kick-x, 0px) * -1), var(--vesper-mesh-kick-y, 0px), 0) scale(calc(var(--vesper-mesh-beat-scale, 1) * 1.05)) rotate(0deg);
-  }
-}
-
-@keyframes vesper-mesh-orb-c {
-  0% {
-    transform: translate3d(-24%, 24%, 0) translate3d(var(--vesper-mesh-kick-x, 0px), calc(var(--vesper-mesh-kick-y, 0px) * -1), 0) scale(var(--vesper-mesh-beat-scale, 1));
-  }
-  50% {
-    transform: translate3d(28%, -28%, 0) translate3d(var(--vesper-mesh-kick-x, 0px), calc(var(--vesper-mesh-kick-y, 0px) * -1), 0) scale(calc(var(--vesper-mesh-beat-scale, 1) * 1.28));
-  }
-  100% {
-    transform: translate3d(-24%, 24%, 0) translate3d(var(--vesper-mesh-kick-x, 0px), calc(var(--vesper-mesh-kick-y, 0px) * -1), 0) scale(var(--vesper-mesh-beat-scale, 1));
-  }
-}
-
-@keyframes vesper-mesh-orb-d {
-  0% {
-    transform: translate3d(24%, -22%, 0) translate3d(calc(var(--vesper-mesh-kick-x, 0px) * -0.7), var(--vesper-mesh-kick-y, 0px), 0) scale(var(--vesper-mesh-beat-scale, 1));
-  }
-  50% {
-    transform: translate3d(-28%, 20%, 0) translate3d(calc(var(--vesper-mesh-kick-x, 0px) * -0.7), var(--vesper-mesh-kick-y, 0px), 0) scale(calc(var(--vesper-mesh-beat-scale, 1) * 1.18));
-  }
-  100% {
-    transform: translate3d(24%, -22%, 0) translate3d(calc(var(--vesper-mesh-kick-x, 0px) * -0.7), var(--vesper-mesh-kick-y, 0px), 0) scale(var(--vesper-mesh-beat-scale, 1));
-  }
-}
-
-.vesper-mesh-orb {
-  position: absolute;
-  border-radius: 9999px;
-  filter: blur(46px);
+/* Live Ambient Mesh Wave GPU canvas layer */
+.vesper-canvas-mesh {
   will-change: transform;
   transform: translateZ(0);
-}
-
-.vesper-mesh-orb-a {
-  top: -12%;
-  left: -10%;
-  width: 58vw;
-  height: 58vw;
-  max-width: 540px;
-  max-height: 540px;
-  min-width: 260px;
-  min-height: 260px;
-  animation: vesper-mesh-orb-a 6.8s ease-in-out infinite;
-}
-
-.vesper-mesh-orb-b {
-  right: -12%;
-  bottom: -14%;
-  width: 56vw;
-  height: 56vw;
-  max-width: 520px;
-  max-height: 520px;
-  min-width: 250px;
-  min-height: 250px;
-  animation: vesper-mesh-orb-b 8.4s ease-in-out infinite;
-}
-
-.vesper-mesh-orb-c {
-  left: 20%;
-  top: 24%;
-  width: 48vw;
-  height: 48vw;
-  max-width: 440px;
-  max-height: 440px;
-  min-width: 220px;
-  min-height: 220px;
-  animation: vesper-mesh-orb-c 5.6s ease-in-out infinite;
-}
-
-.vesper-mesh-orb-d {
-  right: 10%;
-  top: -8%;
-  width: 44vw;
-  height: 44vw;
-  max-width: 400px;
-  max-height: 400px;
-  min-width: 200px;
-  min-height: 200px;
-  animation: vesper-mesh-orb-d 9.6s ease-in-out infinite;
+  image-rendering: auto;
 }
 
 @keyframes vesper-spin-slow {

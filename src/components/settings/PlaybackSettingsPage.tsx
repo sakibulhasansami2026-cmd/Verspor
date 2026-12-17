@@ -7,6 +7,7 @@ import {
   resolveOtherAppAudioMode,
 } from '../../core/libraryEngine';
 import type {
+  AmbientSoundMode,
   CoverArtStyle,
   DacDeviceProfile,
   DspSettings,
@@ -1021,6 +1022,92 @@ export function PlaybackSettingsPage({
               }
             />
           </div>
+
+          <div className="flex items-center justify-between gap-3 pt-4">
+            <div className="min-w-0">
+              <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                Shake phone to skip track
+              </div>
+              <div className="text-xs text-slate-500 dark:text-zinc-400">
+                Firmly shake your phone to jump to the next track without touching the screen
+              </div>
+            </div>
+            <GreenSwitch
+              checked={Boolean(settings.shakeToSkipEnabled)}
+              label="Shake phone to skip next track"
+              onToggle={() =>
+                onUpdateSettings({ shakeToSkipEnabled: !settings.shakeToSkipEnabled })
+              }
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Offline Ambient Focus Soundscape */}
+      <div className="space-y-2">
+        <div className="px-1 text-sm font-medium text-slate-700 dark:text-zinc-300">
+          Ambient Focus Soundscape
+        </div>
+        <div className="vesper-glass rounded-3xl p-5 space-y-4">
+          <div>
+            <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+              Procedural Background Texture (100% Offline)
+            </div>
+            <div className="text-xs text-slate-500 dark:text-zinc-400">
+              Mix gentle Rain, Vinyl Crackle, Cafe Atmosphere, or Deep Brown Noise beneath music
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+            {(
+              [
+                { id: 'off', label: 'Off' },
+                { id: 'rain', label: 'Rain' },
+                { id: 'vinyl', label: 'Vinyl' },
+                { id: 'cafe', label: 'Cafe' },
+                { id: 'brown-noise', label: 'Deep Noise' },
+              ] as { id: AmbientSoundMode; label: string }[]
+            ).map((opt) => {
+              const active = (settings.ambientSoundMode ?? 'off') === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onUpdateSettings({ ambientSoundMode: opt.id })}
+                  style={
+                    active
+                      ? { backgroundColor: accentColor, color: '#ffffff' }
+                      : undefined
+                  }
+                  className={`min-h-[40px] rounded-2xl px-3 text-xs font-semibold transition-colors ${
+                    active
+                      ? 'shadow-sm'
+                      : 'border border-slate-200 dark:border-white/[0.1] bg-slate-100/80 dark:bg-white/[0.06] text-slate-700 dark:text-zinc-200'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {settings.ambientSoundMode && settings.ambientSoundMode !== 'off' && (
+            <div className="flex items-center gap-3 pt-1">
+              <span className="text-xs text-slate-500 dark:text-zinc-400 shrink-0">Ambience Mix</span>
+              <input
+                type="range"
+                aria-label="Ambient soundscape level"
+                min={5}
+                max={80}
+                value={settings.ambientSoundVolumePct ?? 28}
+                onChange={(e) => onUpdateSettings({ ambientSoundVolumePct: Number(e.target.value) })}
+                className="vesper-slider flex-1 min-w-0"
+              />
+              <span className="font-mono text-xs tabular-nums text-slate-700 dark:text-zinc-200 w-10 text-right">
+                {settings.ambientSoundVolumePct ?? 28}%
+              </span>
+            </div>
+          )}
         </div>
       </div>
 

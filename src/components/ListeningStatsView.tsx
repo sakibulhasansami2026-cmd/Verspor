@@ -1,7 +1,9 @@
-import { ArrowLeft, Disc3, Headphones, Mic2, Play, Sparkles } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowLeft, Disc3, Headphones, Mic2, Play, Share2, Sparkles } from 'lucide-react';
 import { computeListeningStats, formatDuration } from '../core/libraryEngine';
 import type { Track } from '../core/types';
 import { AlbumCover } from './AlbumCover';
+import { MusicRecapModal } from './MusicRecapModal';
 
 interface ListeningStatsViewProps {
   tracks: Track[];
@@ -18,6 +20,7 @@ export function ListeningStatsView({
   onPlayTrack,
   onBack,
 }: ListeningStatsViewProps) {
+  const [recapOpen, setRecapOpen] = useState(false);
   const stats = computeListeningStats(tracks);
   const topTracks = [...tracks]
     .sort((a, b) => b.playCount - a.playCount || b.sampleRateHz - a.sampleRateHz)
@@ -25,7 +28,7 @@ export function ListeningStatsView({
 
   return (
     <section className="space-y-6 min-w-0">
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <button
           type="button"
           onClick={onBack}
@@ -36,17 +39,30 @@ export function ListeningStatsView({
           <span>Back</span>
         </button>
 
-        {topTracks.length > 0 && (
-          <button
-            type="button"
-            onClick={() => onPlayTrack(topTracks[0], topTracks)}
-            style={{ backgroundColor: accentColor, color: accentInkColor }}
-            className="inline-flex min-h-[40px] items-center gap-2 rounded-full px-4 text-xs font-semibold hover:opacity-90"
-          >
-            <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-            <span>Play Top Mix</span>
-          </button>
-        )}
+        <div className="flex items-center gap-2">
+          {tracks.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setRecapOpen(true)}
+              className="vesper-glass-subtle inline-flex min-h-[40px] items-center gap-2 rounded-full px-4 text-xs font-semibold text-slate-800 dark:text-zinc-100 hover:opacity-90"
+            >
+              <Share2 className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
+              <span>2026 Recap Card</span>
+            </button>
+          )}
+
+          {topTracks.length > 0 && (
+            <button
+              type="button"
+              onClick={() => onPlayTrack(topTracks[0], topTracks)}
+              style={{ backgroundColor: accentColor, color: accentInkColor }}
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-full px-4 text-xs font-semibold hover:opacity-90"
+            >
+              <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+              <span>Play Top Mix</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Hero Rewind Card */}
@@ -189,6 +205,13 @@ export function ListeningStatsView({
           ))}
         </div>
       </div>
+
+      <MusicRecapModal
+        open={recapOpen}
+        tracks={tracks}
+        accentColor={accentColor}
+        onClose={() => setRecapOpen(false)}
+      />
     </section>
   );
 }

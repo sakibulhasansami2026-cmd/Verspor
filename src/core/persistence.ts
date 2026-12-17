@@ -65,6 +65,7 @@ export interface PersistedState {
   savedOutputProfiles: Record<string, OutputAudioProfile>;
   savedFolderPresets: Record<string, FolderAudioPreset>;
   trackBookmarks?: Record<string, TrackBookmark[]>;
+  hiddenTrackIds?: string[];
   lastPlaybackSession?: {
     trackId: string;
     positionSec: number;
@@ -111,6 +112,8 @@ export const DEFAULT_DSP_SETTINGS: DspSettings = {
   pitchSemitones: 0,
   reverbPreset: 'off',
   reverbWetPct: 0,
+  analogWarmthMode: 'off',
+  vocalRemoverEnabled: false,
   activeAutoEqProfileId: null,
 };
 
@@ -132,7 +135,7 @@ export const DEFAULT_LIBRARY_SETTINGS: LibrarySettings = {
     accentColor: '#3b82f6',
     dynamicFromArt: false,
     glassIntensityPct: 72,
-    glassClarityPct: 82,
+    glassClarityPct: 48,
     glassOutlines: true,
     alwaysUseBlur: true,
     useSystemFont: false,
@@ -195,6 +198,9 @@ export const DEFAULT_LIBRARY_SETTINGS: LibrarySettings = {
   showPlayerLayoutButton: false,
   ignoreAudioFocus: true,
   otherAppAudioMode: 'ignore',
+  ambientSoundMode: 'off',
+  ambientSoundVolumePct: 28,
+  shakeToSkipEnabled: false,
 };
 
 const DEFAULT_INTERNAL_DAC_ID = 'internal-ldac';
@@ -214,6 +220,7 @@ export function loadPersistedState(): PersistedState {
     savedOutputProfiles: {},
     savedFolderPresets: {},
     trackBookmarks: {},
+    hiddenTrackIds: [],
     diagnosticLogs: [
       {
         timestamp: new Date().toISOString(),
@@ -309,6 +316,9 @@ export function loadPersistedState(): PersistedState {
         parsed.trackBookmarks && typeof parsed.trackBookmarks === 'object'
           ? parsed.trackBookmarks
           : {},
+      hiddenTrackIds: Array.isArray(parsed.hiddenTrackIds)
+        ? parsed.hiddenTrackIds.filter((id): id is string => typeof id === 'string')
+        : [],
       lastPlaybackSession:
         parsed.lastPlaybackSession && typeof parsed.lastPlaybackSession.trackId === 'string'
           ? {
@@ -437,6 +447,14 @@ export function parseLocalBackup(
         payload.trackBookmarks && typeof payload.trackBookmarks === 'object'
           ? { ...(currentState.trackBookmarks ?? {}), ...payload.trackBookmarks }
           : currentState.trackBookmarks ?? {},
+      hiddenTrackIds: Array.isArray(payload.hiddenTrackIds)
+        ? Array.from(
+            new Set([
+              ...(currentState.hiddenTrackIds ?? []),
+              ...payload.hiddenTrackIds.filter((id): id is string => typeof id === 'string'),
+            ])
+          )
+        : currentState.hiddenTrackIds ?? [],
       lastPlaybackSession: payload.lastPlaybackSession ?? currentState.lastPlaybackSession,
       diagnosticLogs: currentState.diagnosticLogs,
     };

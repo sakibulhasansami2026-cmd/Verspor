@@ -9,6 +9,7 @@ import {
 } from '../core/libraryEngine';
 import { EQ_FREQUENCIES } from '../core/types';
 import type {
+  AnalogWarmthMode,
   DacDeviceProfile,
   DspSettings,
   OtherAppAudioMode,
@@ -62,14 +63,30 @@ class VesperAudioEngine {
   private bassFilter: BiquadFilterNode | null = null;
   private loudnessLowFilter: BiquadFilterNode | null = null;
   private loudnessHighFilter: BiquadFilterNode | null = null;
+  private analogShaperNode: WaveShaperNode | null = null;
+  private analogWarmLowFilter: BiquadFilterNode | null = null;
+  private analogWarmHighFilter: BiquadFilterNode | null = null;
+  private activeAnalogCurveKey: AnalogWarmthMode | null = null;
 
-  // Mid-Side Stereo Virtualizer matrix
+  // Mid-Side Stereo Virtualizer + Karaoke vocal-cancel matrix
   private virtSplitter: ChannelSplitterNode | null = null;
   private virtMerger: ChannelMergerNode | null = null;
   private virtLL: GainNode | null = null;
   private virtRR: GainNode | null = null;
   private virtLR: GainNode | null = null;
   private virtRL: GainNode | null = null;
+  private vocalCancelSplitter: ChannelSplitterNode | null = null;
+  private vocalCancelMerger: ChannelMergerNode | null = null;
+  private vocalDryL: GainNode | null = null;
+  private vocalDryR: GainNode | null = null;
+  private vocalSideL: GainNode | null = null;
+  private vocalSideR: GainNode | null = null;
+  private vocalSideInvL: GainNode | null = null;
+  private vocalSideInvR: GainNode | null = null;
+  private vocalMidHpfL: BiquadFilterNode | null = null;
+  private vocalMidHpfR: BiquadFilterNode | null = null;
+  private vocalBassLpf: BiquadFilterNode | null = null;
+  private vocalBassGain: GainNode | null = null;
 
   // Channel Matrix & Crossfeed nodes
   private splitter: ChannelSplitterNode | null = null;
@@ -446,6 +463,22 @@ class VesperAudioEngine {
       this.loudnessHighFilter.Q.value = 0.71;
       this.loudnessHighFilter.gain.value = 0;
 
+      this.analogShaperNode = this.ctx.createWaveShaper();
+      this.analogShaperNode.oversample = '2x';
+      this.ensureAnalogCurve('off');
+
+      this.analogWarmLowFilter = this.ctx.createBiquadFilter();
+      this.analogWarmLowFilter.type = 'lowshelf';
+      this.analogWarmLowFilter.frequency.value = 140;
+      this.analogWarmLowFilter.Q.value = 0.71;
+      this.analogWarmLowFilter.gain.value = 0;
+
+      this.analogWarmHighFilter = this.ctx.createBiquadFilter();
+      this.analogWarmHighFilter.type = 'highshelf';
+      this.analogWarmHighFilter.frequency.value = 11500;
+      this.analogWarmHighFilter.Q.value = 0.71;
+      this.analogWarmHighFilter.gain.value = 0;
+
       this.virtSplitter = this.ctx.createChannelSplitter(2);
       this.virtMerger = this.ctx.createChannelMerger(2);
       this.virtLL = this.ctx.createGain();
@@ -456,6 +489,33 @@ class VesperAudioEngine {
       this.virtRR.gain.value = 1;
       this.virtLR.gain.value = 0;
       this.virtRL.gain.value = 0;
+
+      // Karaoke Vocal Remover stage: preserves sub-bass (<160 Hz) while canceling panned-center vocals above 160 Hz
+      this.vocalCancelSplitter = this.ctx.createChannelSplitter(2);
+      this.vocalCancelMerger = this.ctx.createChannelMerger(2);
+      this.vocalDryL = this.ctx.createGain();
+      this.vocalDryR = this.ctx.createGain();
+      this.vocalSideL = this.ctx.createGain();
+      this.vocalSideR = this.ctx.createGain();
+      this.vocalSideInvL = this.ctx.createGain();
+      this.vocalSideInvR = this.ctx.createGain();
+      this.vocalMidHpfL = this.ctx.createBiquadFilter();
+      this.vocalMidHpfL.type = 'highpass';
+      this.vocalMidHpfL.frequency.value = 165;
+      this.vocalMidHpfR = this.ctx.createBiquadFilter();
+      this.vocalMidHpfR.type = 'highpass';
+      this.vocalMidHpfR.frequency.value = 165;
+      this.vocalBassLpf = this.ctx.createBiquadFilter();
+      this.vocalBassLpf.type = 'lowpass';
+      this.vocalBassLpf.frequency.value = 165;
+      this.vocalBassGain = this.ctx.createGain();
+      this.vocalDryL.gain.value = 1;
+      this.vocalDryR.gain.value = 1;
+      this.vocalSideL.gain.value = 0;
+      this.vocalSideR.gain.value = 0;
+      this.vocalSideInvL.gain.value = 0;
+      this.vocalSideInvR.gain.value = 0;
+      this.vocalBassGain.gain.value = 0;
 
       // Channel Matrix for Crossfeed / Swap / Mono
       this.splitter = this.ctx.createChannelSplitter(2);
@@ -512,11 +572,14 @@ class VesperAudioEngine {
         this.bassFilter,
         this.loudnessLowFilter,
         this.loudnessHighFilter,
+        this.analogShaperNode,
+        this.analogWarmLowFilter,
+        this.analogWarmHighFilter,
       ];
       for (let i = 0; i < chainNodes.length - 1; i++) {
         chainNodes[i].connect(chainNodes[i + 1]);
       }
-      this.loudnessHighFilter.connect(this.virtSplitter);
+      this.analogWarmHighFilter.connect(this.virtSplitter);
       this.virtSplitter.connect(this.virtLL, 0);
       this.virtLL.connect(this.virtMerger, 0, 0);
       this.virtSplitter.connect(this.virtRL, 1);
@@ -525,7 +588,32 @@ class VesperAudioEngine {
       this.virtRR.connect(this.virtMerger, 0, 1);
       this.virtSplitter.connect(this.virtLR, 0);
       this.virtLR.connect(this.virtMerger, 0, 1);
-      this.virtMerger.connect(this.splitter);
+
+      // Route through Karaoke Vocal Cancel Matrix -> Crossfeed Splitter
+      this.virtMerger.connect(this.vocalCancelSplitter);
+      this.vocalCancelSplitter.connect(this.vocalDryL, 0);
+      this.vocalDryL.connect(this.vocalCancelMerger, 0, 0);
+      this.vocalCancelSplitter.connect(this.vocalDryR, 1);
+      this.vocalDryR.connect(this.vocalCancelMerger, 0, 1);
+
+      this.vocalCancelSplitter.connect(this.vocalMidHpfL, 0);
+      this.vocalCancelSplitter.connect(this.vocalMidHpfR, 1);
+      this.vocalMidHpfL.connect(this.vocalSideL);
+      this.vocalSideL.connect(this.vocalCancelMerger, 0, 0);
+      this.vocalMidHpfR.connect(this.vocalSideInvL);
+      this.vocalSideInvL.connect(this.vocalCancelMerger, 0, 0);
+
+      this.vocalMidHpfR.connect(this.vocalSideR);
+      this.vocalSideR.connect(this.vocalCancelMerger, 0, 1);
+      this.vocalMidHpfL.connect(this.vocalSideInvR);
+      this.vocalSideInvR.connect(this.vocalCancelMerger, 0, 1);
+
+      this.virtMerger.connect(this.vocalBassLpf);
+      this.vocalBassLpf.connect(this.vocalBassGain);
+      this.vocalBassGain.connect(this.vocalCancelMerger, 0, 0);
+      this.vocalBassGain.connect(this.vocalCancelMerger, 0, 1);
+
+      this.vocalCancelMerger.connect(this.splitter);
 
       this.splitter.connect(this.llGain, 0);
       this.llGain.connect(this.merger, 0, 0);
@@ -560,6 +648,39 @@ class VesperAudioEngine {
     } catch {
       return null;
     }
+  }
+
+  private ensureAnalogCurve(mode: AnalogWarmthMode): void {
+    if (!this.analogShaperNode) return;
+    if (this.activeAnalogCurveKey === mode && this.analogShaperNode.curve) return;
+    this.activeAnalogCurveKey = mode;
+
+    const samples = 2048;
+    const curve = new Float32Array(samples);
+    if (mode === 'off') {
+      for (let i = 0; i < samples; i++) {
+        curve[i] = (i * 2) / (samples - 1) - 1;
+      }
+    } else if (mode === 'tube') {
+      // Subtle triode even+odd saturation
+      const drive = 1.65;
+      const norm = Math.tanh(drive);
+      for (let i = 0; i < samples; i++) {
+        const x = (i * 2) / (samples - 1) - 1;
+        const shaped = Math.tanh((x + 0.045 * x * x) * drive) / norm;
+        curve[i] = Math.max(-1, Math.min(1, shaped * 0.96));
+      }
+    } else {
+      // Warm magnetic tape soft-knee compression
+      const drive = 1.38;
+      const norm = Math.tanh(drive);
+      for (let i = 0; i < samples; i++) {
+        const x = (i * 2) / (samples - 1) - 1;
+        const shaped = Math.tanh(x * drive) / norm;
+        curve[i] = Math.max(-1, Math.min(1, shaped * 0.98));
+      }
+    }
+    this.analogShaperNode.curve = curve;
   }
 
   private ensureReverbImpulse(ctx: AudioContext, preset: ReverbPreset): void {
@@ -880,6 +1001,49 @@ class VesperAudioEngine {
     if (this.loudnessLowFilter && this.loudnessHighFilter) {
       this.loudnessLowFilter.gain.setTargetAtTime(effective.loudnessEnabled ? 3.2 : 0, now, 0.03);
       this.loudnessHighFilter.gain.setTargetAtTime(effective.loudnessEnabled ? 2.2 : 0, now, 0.03);
+    }
+
+    // Analog Tube / Tape Saturation + Warmth shelf shaping
+    this.ensureAnalogCurve(effective.effectiveAnalogWarmthMode);
+    if (this.analogWarmLowFilter && this.analogWarmHighFilter) {
+      if (effective.effectiveAnalogWarmthMode === 'tube') {
+        this.analogWarmLowFilter.gain.setTargetAtTime(2.1, now, 0.03);
+        this.analogWarmHighFilter.gain.setTargetAtTime(-1.2, now, 0.03);
+      } else if (effective.effectiveAnalogWarmthMode === 'tape') {
+        this.analogWarmLowFilter.gain.setTargetAtTime(1.5, now, 0.03);
+        this.analogWarmHighFilter.gain.setTargetAtTime(-2.6, now, 0.03);
+      } else {
+        this.analogWarmLowFilter.gain.setTargetAtTime(0, now, 0.03);
+        this.analogWarmHighFilter.gain.setTargetAtTime(0, now, 0.03);
+      }
+    }
+
+    if (
+      this.vocalDryL &&
+      this.vocalDryR &&
+      this.vocalSideL &&
+      this.vocalSideR &&
+      this.vocalSideInvL &&
+      this.vocalSideInvR &&
+      this.vocalBassGain
+    ) {
+      if (effective.vocalRemoverEnabled && !effective.monoMode) {
+        this.vocalDryL.gain.setTargetAtTime(0, now, 0.025);
+        this.vocalDryR.gain.setTargetAtTime(0, now, 0.025);
+        this.vocalSideL.gain.setTargetAtTime(1.05, now, 0.025);
+        this.vocalSideInvL.gain.setTargetAtTime(-0.92, now, 0.025);
+        this.vocalSideR.gain.setTargetAtTime(1.05, now, 0.025);
+        this.vocalSideInvR.gain.setTargetAtTime(-0.92, now, 0.025);
+        this.vocalBassGain.gain.setTargetAtTime(0.55, now, 0.025);
+      } else {
+        this.vocalDryL.gain.setTargetAtTime(1, now, 0.025);
+        this.vocalDryR.gain.setTargetAtTime(1, now, 0.025);
+        this.vocalSideL.gain.setTargetAtTime(0, now, 0.025);
+        this.vocalSideInvL.gain.setTargetAtTime(0, now, 0.025);
+        this.vocalSideR.gain.setTargetAtTime(0, now, 0.025);
+        this.vocalSideInvR.gain.setTargetAtTime(0, now, 0.025);
+        this.vocalBassGain.gain.setTargetAtTime(0, now, 0.025);
+      }
     }
     if (this.virtLL && this.virtRR && this.virtLR && this.virtRL) {
       const width =
@@ -1435,6 +1599,36 @@ class VesperAudioEngine {
     };
 
     return { left: calcRms(bufL), right: calcRms(bufR) };
+  }
+
+  /**
+   * Returns stereo beat energy (0..1) for visual lighting layers.
+   * Uses real PCM/WebAudio RMS when active and synthesizes a smooth speed-locked harmonic pulse
+   * whenever Pure Direct bypass or native MediaPlayer fallback is running without PCM taps.
+   */
+  public getReactiveBeatLevels(nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now()): {
+    left: number;
+    right: number;
+    isPureFallback: boolean;
+  } {
+    if (!this.isPlaying) {
+      return { left: 0, right: 0, isPureFallback: false };
+    }
+    const { left, right } = this.getStereoLevels();
+    if (left > 0.015 || right > 0.015) {
+      return { left, right, isPureFallback: false };
+    }
+    const tSec = Math.max(0, this.getLiveTimeSec() ?? nowMs / 1000);
+    const rate = Math.max(0.5, Math.min(2.0, this.playbackSpeed || 1));
+    const beatPhase = tSec * 2.15 * rate * Math.PI * 2;
+    const kickEnv = Math.pow(Math.max(0, Math.sin(beatPhase)), 3);
+    const groove = 0.24 + 0.16 * Math.sin(tSec * 1.4 * rate + 0.5) + kickEnv * 0.44;
+    const pan = 0.12 * Math.sin(tSec * 0.85 * rate);
+    return {
+      left: Math.min(0.95, Math.max(0.12, groove + pan)),
+      right: Math.min(0.95, Math.max(0.12, groove - pan)),
+      isPureFallback: true,
+    };
   }
 
   private stopBothElements(): void {

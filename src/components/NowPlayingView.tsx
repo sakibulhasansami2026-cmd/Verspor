@@ -7,6 +7,7 @@ import {
   Globe,
   Info,
   LayoutGrid,
+  Lock,
   Maximize2,
   Mic2,
   Pause,
@@ -33,6 +34,7 @@ import {
 import { PLAYER_LAYOUT_OPTIONS } from '../core/seedLibrary';
 import { getAppStyleDescriptor } from '../core/themeStyles';
 import type {
+  AmbientSoundMode,
   DacDeviceProfile,
   DspSettings,
   LibrarySettings,
@@ -109,6 +111,12 @@ interface NowPlayingViewProps {
   onAddBookmark?: (trackId: string, timeSec: number, label?: string) => void;
   onDeleteBookmark?: (trackId: string, bookmarkId: string) => void;
   onSaveQueueAsPlaylist?: (name: string) => void;
+  onStartRadio?: (track: Track) => void;
+  onToggleVocalRemover?: () => void;
+  onOpenPocketGuard?: () => void;
+  onUpdateAmbientSound?: (
+    patch: { ambientSoundMode?: AmbientSoundMode; ambientSoundVolumePct?: number }
+  ) => void;
   usbDacConnected?: boolean;
   onBack: () => void;
 }
@@ -193,6 +201,10 @@ export const NowPlayingView = memo(function NowPlayingView({
   onAddBookmark,
   onDeleteBookmark,
   onSaveQueueAsPlaylist,
+  onStartRadio,
+  onToggleVocalRemover,
+  onOpenPocketGuard,
+  onUpdateAmbientSound,
   usbDacConnected = false,
   onBack,
 }: NowPlayingViewProps) {
@@ -1090,6 +1102,18 @@ export const NowPlayingView = memo(function NowPlayingView({
           </button>
         )}
 
+        {onOpenPocketGuard && (
+          <button
+            type="button"
+            onClick={onOpenPocketGuard}
+            aria-label="Lock screen in pocket touch guard"
+            title="Pocket Touch Guard"
+            className={`flex h-11 w-11 items-center justify-center rounded-full transition-opacity hover:opacity-85 ${headerPillBtnClass}`}
+          >
+            <Lock className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
+          </button>
+        )}
+
         <button
           type="button"
           onClick={() => setShareCardOpen(true)}
@@ -1680,14 +1704,15 @@ export const NowPlayingView = memo(function NowPlayingView({
             {layoutQuickDock}
 
             <div className="mx-auto flex w-full max-w-xl flex-1 flex-col items-center justify-center px-5 sm:px-8 py-4 gap-6 sm:gap-7">
-              {/* Floating Center Art with Dynamic Aura Glow */}
+              {/* Floating Center Art with Dynamic Radial Aura Glow (WebView hardware-safe, zero blur-3xl clip) */}
               <div className="relative flex items-center justify-center">
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute -inset-6 rounded-full blur-3xl transition-opacity duration-700"
+                  className="pointer-events-none absolute -inset-14 rounded-full transition-[opacity,transform] duration-700"
                   style={{
-                    opacity: isPlaying ? (isMaterial ? 0.28 : 0.65) : 0.25,
-                    background: `radial-gradient(circle, ${palettePrimary} 0%, ${paletteSecondary} 60%, transparent 80%)`,
+                    opacity: isPlaying ? (isMaterial ? 0.56 : 0.86) : isMaterial ? 0.34 : 0.52,
+                    transform: isPlaying ? 'scale(1.05) translateZ(0)' : 'scale(0.96) translateZ(0)',
+                    background: `radial-gradient(circle, ${palettePrimary}cc 0%, ${paletteSecondary}75 38%, ${palettePrimary}24 62%, transparent 74%)`,
                   }}
                 />
                 {renderInteractiveCoverButton(
@@ -1822,6 +1847,10 @@ export const NowPlayingView = memo(function NowPlayingView({
         onAddBookmark={onAddBookmark}
         onDeleteBookmark={onDeleteBookmark}
         onSaveQueueAsPlaylist={onSaveQueueAsPlaylist}
+        onStartRadio={onStartRadio}
+        onToggleVocalRemover={onToggleVocalRemover}
+        onOpenPocketGuard={onOpenPocketGuard}
+        onUpdateAmbientSound={onUpdateAmbientSound}
       />
 
       <LyricsSyncEditorModal

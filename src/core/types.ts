@@ -154,6 +154,7 @@ export type ReplayGainMode = 'off' | 'track' | 'album';
 export type EqEngineMode = 'graphic' | 'parametric';
 export type ResamplerQuality = 'standard' | 'sox-high' | 'ultra-64bit';
 export type ReverbPreset = 'off' | 'studio' | 'concert-hall' | 'cathedral' | 'slowed-reverb';
+export type AnalogWarmthMode = 'off' | 'tube' | 'tape';
 
 export interface DspSettings {
   pureMode: boolean; // true = bit-perfect bypasses all DSP
@@ -180,6 +181,8 @@ export interface DspSettings {
   pitchSemitones: number; // -12..+12
   reverbPreset: ReverbPreset;
   reverbWetPct: number; // 0..60
+  analogWarmthMode?: AnalogWarmthMode;
+  vocalRemoverEnabled?: boolean;
   equalizerEngine?: 'studio' | 'system';
   activeAutoEqProfileId?: string | null;
 }
@@ -232,6 +235,7 @@ export type LyricsAnimationStyle =
 export type HeadphoneAutoPlayMode = 'off' | 'reconnect' | 'always';
 export type OtherAppAudioMode = 'pause' | 'duck' | 'ignore';
 export type AppLanguage = 'system' | 'en' | 'bn';
+export type AmbientSoundMode = 'off' | 'rain' | 'vinyl' | 'cafe' | 'brown-noise';
 
 export type BackgroundStyle = 'ambient' | 'mesh-wave' | 'wallpaper';
 
@@ -327,6 +331,9 @@ export interface LibrarySettings {
   showPlayerLayoutButton: boolean;
   ignoreAudioFocus: boolean;
   otherAppAudioMode?: OtherAppAudioMode;
+  ambientSoundMode?: AmbientSoundMode;
+  ambientSoundVolumePct?: number; // 0..80
+  shakeToSkipEnabled?: boolean;
 }
 
 export interface FolderNode {

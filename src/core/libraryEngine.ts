@@ -1,4 +1,5 @@
 import type {
+  AnalogWarmthMode,
   AudioCodec,
   BpmBandFilter,
   CodecFilter,
@@ -555,6 +556,8 @@ export interface EffectiveDspChain {
   effectivePitchSemitones: number;
   effectiveReverbPreset: ReverbPreset;
   effectiveReverbWetPct: number;
+  effectiveAnalogWarmthMode: AnalogWarmthMode;
+  vocalRemoverEnabled: boolean;
   loudnessEnabled: boolean;
   limiterEnabled: boolean;
   msebFilters: MsebBiquadBand[];
@@ -584,6 +587,8 @@ export function resolveEffectiveDsp(
       effectivePitchSemitones: 0,
       effectiveReverbPreset: 'off',
       effectiveReverbWetPct: 0,
+      effectiveAnalogWarmthMode: 'off',
+      vocalRemoverEnabled: false,
       loudnessEnabled: false,
       limiterEnabled: true,
       msebFilters: [],
@@ -608,6 +613,8 @@ export function resolveEffectiveDsp(
   const rawWet = Number.isFinite(dsp.reverbWetPct) ? dsp.reverbWetPct : 0;
   const effectiveReverbWetPct =
     rawReverbPreset === 'off' ? 0 : Math.max(0, Math.min(60, Math.round(rawWet)));
+  const effectiveAnalogWarmthMode: AnalogWarmthMode =
+    dsp.analogWarmthMode === 'tube' || dsp.analogWarmthMode === 'tape' ? dsp.analogWarmthMode : 'off';
 
   return {
     eqActive: dsp.eqEnabled,
@@ -623,6 +630,8 @@ export function resolveEffectiveDsp(
     effectivePitchSemitones,
     effectiveReverbPreset: rawReverbPreset,
     effectiveReverbWetPct,
+    effectiveAnalogWarmthMode,
+    vocalRemoverEnabled: Boolean(dsp.vocalRemoverEnabled),
     loudnessEnabled: dsp.loudnessEnabled,
     limiterEnabled: dsp.limiterEnabled,
     msebFilters: computeMsebFilters(dsp.mseb),
@@ -638,6 +647,8 @@ export interface NativeDspPayload {
   pitchSemitones: number;
   reverbPreset: ReverbPreset;
   reverbWetPct: number;
+  analogWarmthMode: AnalogWarmthMode;
+  vocalRemoverEnabled: boolean;
   preampDb: number;
   autoPreamp: boolean;
   replayGainDb: number;
@@ -711,6 +722,8 @@ export function buildNativeDspPayload(params: {
     pitchSemitones: effective.effectivePitchSemitones,
     reverbPreset: effective.effectiveReverbPreset,
     reverbWetPct: effective.effectiveReverbWetPct,
+    analogWarmthMode: effective.effectiveAnalogWarmthMode,
+    vocalRemoverEnabled: effective.vocalRemoverEnabled,
     preampDb: effective.effectivePreampDb,
     autoPreamp: dsp.autoPreamp,
     replayGainDb: effective.effectiveReplayGainDb,
@@ -1205,6 +1218,7 @@ export interface GlassSurfaceTokens {
   subtleRgba: string;
   surfaceAlpha: number;
   blurPx: number;
+  subtleBlurPx: number;
   outlineAlpha: number;
 }
 
@@ -1214,18 +1228,21 @@ export function computeGlassSurfaceTokens(params: {
   alwaysUseBlur: boolean;
   glassOutlines: boolean;
 }): GlassSurfaceTokens {
-  const clamped = Math.max(0, Math.min(100, Number.isFinite(params.clarityPct) ? params.clarityPct : 82));
+  const clamped = Math.max(0, Math.min(100, Number.isFinite(params.clarityPct) ? params.clarityPct : 48));
   const clarity = clamped / 100;
   const tint = 1 - clarity;
-  const blurPx = params.alwaysUseBlur ? Math.round(10 + clarity * 10) : 0;
+  const blurPx = params.alwaysUseBlur ? Math.round(14 + (1 - clarity * 0.4) * 10) : 0;
+  const subtleBlurPx = params.alwaysUseBlur ? Math.max(10, Math.round(blurPx * 0.85)) : 0;
 
   if (params.mode === 'light') {
-    const surfaceAlpha = Math.round(0.88 * Math.pow(tint, 1.35) * 1000) / 1000;
-    const midAlpha = Math.round(surfaceAlpha * 0.86 * 1000) / 1000;
-    const botAlpha = Math.round(surfaceAlpha * 0.94 * 1000) / 1000;
-    const subtleAlpha = Math.round((surfaceAlpha * 0.78 + tint * 0.03) * 1000) / 1000;
+    const surfaceAlpha = params.alwaysUseBlur
+      ? Math.round((0.24 + 0.66 * Math.pow(tint, 1.1)) * 1000) / 1000
+      : Math.round(0.46 * Math.pow(tint, 1.35) * 1000) / 1000;
+    const midAlpha = Math.round(surfaceAlpha * (params.alwaysUseBlur ? 0.90 : 0.84) * 1000) / 1000;
+    const botAlpha = Math.round(surfaceAlpha * 0.95 * 1000) / 1000;
+    const subtleAlpha = Math.round((surfaceAlpha * 0.82 + (params.alwaysUseBlur ? 0.04 : 0)) * 1000) / 1000;
     const outlineAlpha = params.glassOutlines
-      ? Math.round((0.12 + clarity * 0.09) * 1000) / 1000
+      ? Math.round(((params.alwaysUseBlur ? 0.14 : 0.18) + clarity * 0.10) * 1000) / 1000
       : 0;
 
     return {
@@ -1235,21 +1252,26 @@ export function computeGlassSurfaceTokens(params: {
       subtleRgba: `rgba(255, 255, 255, ${subtleAlpha.toFixed(3)})`,
       surfaceAlpha,
       blurPx,
+      subtleBlurPx,
       outlineAlpha,
     };
   }
 
-  // Dark & AMOLED: smoothly interpolate elevated frosted slate (46,54,76 @ 0.86) -> pure clear crystal (12,15,22 @ 0.000)
-  // so dragging the transparency slider stays clearly visible in both Blur and No-Blur modes.
-  const r = Math.round(12 + 34 * tint);
-  const g = Math.round(15 + 39 * tint);
-  const b = Math.round(22 + 54 * tint);
-  const surfaceAlpha = Math.round(0.86 * Math.pow(tint, 1.35) * 1000) / 1000;
-  const midAlpha = Math.round(surfaceAlpha * 0.88 * 1000) / 1000;
+  // Dark & AMOLED:
+  // Frosted Glass mode maintains a genuine frosted haze (0.88 down to 0.22) + strong backdrop blur
+  // so Android WebView APK NEVER collapses into flat see-through transparency.
+  // Pure Transparent mode drops blur to 0 and scales smoothly down to 0.000 crystal clear.
+  const r = params.alwaysUseBlur ? Math.round(24 + 30 * tint) : Math.round(12 + 24 * tint);
+  const g = params.alwaysUseBlur ? Math.round(29 + 35 * tint) : Math.round(15 + 29 * tint);
+  const b = params.alwaysUseBlur ? Math.round(42 + 44 * tint) : Math.round(22 + 40 * tint);
+  const surfaceAlpha = params.alwaysUseBlur
+    ? Math.round((0.22 + 0.66 * Math.pow(tint, 1.1)) * 1000) / 1000
+    : Math.round(0.42 * Math.pow(tint, 1.35) * 1000) / 1000;
+  const midAlpha = Math.round(surfaceAlpha * (params.alwaysUseBlur ? 0.90 : 0.86) * 1000) / 1000;
   const botAlpha = Math.round(surfaceAlpha * 0.96 * 1000) / 1000;
-  const subtleAlpha = Math.round((surfaceAlpha * 0.78 + tint * 0.02) * 1000) / 1000;
+  const subtleAlpha = Math.round((surfaceAlpha * 0.82 + (params.alwaysUseBlur ? 0.04 : 0)) * 1000) / 1000;
   const outlineAlpha = params.glassOutlines
-    ? Math.round((0.15 + clarity * 0.11) * 1000) / 1000
+    ? Math.round(((params.alwaysUseBlur ? 0.16 : 0.20) + clarity * 0.12) * 1000) / 1000
     : 0;
 
   return {
@@ -1259,6 +1281,7 @@ export function computeGlassSurfaceTokens(params: {
     subtleRgba: `rgba(${r}, ${g}, ${b}, ${subtleAlpha.toFixed(3)})`,
     surfaceAlpha,
     blurPx,
+    subtleBlurPx,
     outlineAlpha,
   };
 }
@@ -1485,6 +1508,12 @@ export function buildSignalChainStages(params: {
       dspActiveMods.push(
         `Pitch ${effective.effectivePitchSemitones > 0 ? '+' : ''}${effective.effectivePitchSemitones}st`
       );
+    }
+    if (effective.effectiveAnalogWarmthMode !== 'off') {
+      dspActiveMods.push(effective.effectiveAnalogWarmthMode === 'tube' ? 'Tube' : 'Tape');
+    }
+    if (effective.vocalRemoverEnabled) {
+      dspActiveMods.push('Karaoke');
     }
     if (effective.effectiveReverbPreset !== 'off' && effective.effectiveReverbWetPct > 0) {
       dspActiveMods.push(`Reverb ${effective.effectiveReverbWetPct}%`);
@@ -1717,3 +1746,100 @@ export function computeAbxBinomialPValue(correct: number, trials: number): numbe
   }
   return Math.min(1, Math.max(0, Math.round(probSum * 10000) / 10000));
 }
+
+export function filterOutHiddenTracks(tracks: Track[], hiddenTrackIds: string[]): Track[] {
+  if (!hiddenTrackIds || hiddenTrackIds.length === 0) return tracks;
+  const hiddenSet = new Set(hiddenTrackIds);
+  return tracks.filter((t) => !hiddenSet.has(t.id));
+}
+
+export function pickBestDuplicateKeeper(group: DuplicateGroup): {
+  keep: Track;
+  redundant: Track[];
+} {
+  const codecPriority = (codec: Track['codec']): number => {
+    switch (codec) {
+      case 'DSD':
+        return 7;
+      case 'FLAC':
+        return 6;
+      case 'ALAC':
+        return 5;
+      case 'WAV':
+        return 4;
+      case 'OPUS':
+        return 3;
+      case 'AAC':
+        return 2;
+      default:
+        return 1;
+    }
+  };
+  const ranked = [...group.tracks].sort((a, b) => {
+    const rateDiff = b.sampleRateHz - a.sampleRateHz;
+    if (rateDiff !== 0) return rateDiff;
+    const bitDiff = (b.bitDepth === 1 ? 32 : b.bitDepth) - (a.bitDepth === 1 ? 32 : a.bitDepth);
+    if (bitDiff !== 0) return bitDiff;
+    const codecDiff = codecPriority(b.codec) - codecPriority(a.codec);
+    if (codecDiff !== 0) return codecDiff;
+    const bitrateDiff = b.bitrateKbps - a.bitrateKbps;
+    if (bitrateDiff !== 0) return bitrateDiff;
+    return b.fileSizeBytes - a.fileSizeBytes;
+  });
+  return {
+    keep: ranked[0],
+    redundant: ranked.slice(1),
+  };
+}
+
+export function buildSimilarSongRadio(
+  seedTrack: Track,
+  tracks: Track[],
+  limit = 25
+): Track[] {
+  const seedGenre = (seedTrack.genre || '').trim().toLowerCase();
+  const seedArtist = (seedTrack.artist || '').trim().toLowerCase();
+  const seedMood = (seedTrack.mood || '').trim().toLowerCase();
+  const seedBpm = resolveTrackBpm(seedTrack);
+  const seedHiRes = isHiResTrack(seedTrack);
+
+  const scored = tracks
+    .filter((t) => t.id !== seedTrack.id)
+    .map((candidate) => {
+      let score = 0;
+      const candArtist = (candidate.artist || '').trim().toLowerCase();
+      const candGenre = (candidate.genre || '').trim().toLowerCase();
+      const candMood = (candidate.mood || '').trim().toLowerCase();
+      if (seedArtist && candArtist === seedArtist) score += 32;
+      if (seedGenre && candGenre === seedGenre) {
+        score += 38;
+      } else if (
+        seedGenre &&
+        candGenre &&
+        (candGenre.includes(seedGenre) || seedGenre.includes(candGenre))
+      ) {
+        score += 22;
+      }
+      if (seedMood && candMood && candMood === seedMood) score += 16;
+
+      const candBpm = resolveTrackBpm(candidate);
+      if (seedBpm !== null && candBpm !== null) {
+        const diff = Math.abs(seedBpm - candBpm);
+        if (diff <= 8) score += 26;
+        else if (diff <= 18) score += 16;
+        else if (diff <= 30) score += 6;
+      }
+
+      if (Math.abs((seedTrack.year || 0) - (candidate.year || 0)) <= 4) {
+        score += 8;
+      }
+      if (seedHiRes && isHiResTrack(candidate)) score += 6;
+      if ((candidate.rating ?? 0) >= 4) score += 8;
+      score += Math.min(10, candidate.playCount);
+      return { candidate, score };
+    })
+    .sort((a, b) => b.score - a.score || b.candidate.playCount - a.candidate.playCount);
+
+  return [seedTrack, ...scored.slice(0, Math.max(0, limit - 1)).map((s) => s.candidate)];
+}
+

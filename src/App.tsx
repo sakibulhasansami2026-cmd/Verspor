@@ -14,6 +14,7 @@ import { LibraryView } from './components/LibraryView';
 import { LyricsSyncEditorModal } from './components/LyricsSyncEditorModal';
 import { MiniPlayer } from './components/MiniPlayer';
 import { NowPlayingView } from './components/NowPlayingView';
+import { PocketGuardOverlay } from './components/PocketGuardOverlay';
 import { RingtoneCutterModal } from './components/RingtoneCutterModal';
 import { SearchView } from './components/SearchView';
 import { SettingsView, type SettingsSubPage } from './components/SettingsView';
@@ -75,12 +76,14 @@ import {
 import {
   addTrackNextInQueue,
   buildNestedFolderTree,
+  buildSimilarSongRadio,
   clampProfileVolumeToSafeLimit,
   clampVolumeStep,
   computeGlassSurfaceTokens,
   createFolderAudioPreset,
   createOutputAudioProfile,
   filterActiveLibrary,
+  filterOutHiddenTracks,
   getActiveLyricIndex,
   getContrastTextColor,
   getOutputProfileKey,
@@ -133,6 +136,7 @@ import {
   type DetectedUsbDac,
   type UsbPermissionAttemptResult,
 } from './core/usbDetector';
+import { ambientNoiseEngine } from './playback/ambientNoiseEngine';
 import { vesperAudio } from './playback/audioEngine';
 import {
   registerMediaSessionHandlers,
@@ -242,6 +246,7 @@ export default function App() {
   const [sleepRemainingSec, setSleepRemainingSec] = useState<number | null>(null);
   const sleepDeadlineRef = useRef<number | null>(null);
   const [volumeOverlayVisible, setVolumeOverlayVisible] = useState(false);
+  const [pocketGuardOpen, setPocketGuardOpen] = useState(false);
   const [splashVisible, setSplashVisible] = useState(() => !detectIsAdminRoute());
 
   const volumeTimerRef = useRef<number | null>(null);
@@ -402,12 +407,20 @@ export default function App() {
 
   const activeTracks = useMemo(
     () =>
-      filterActiveLibrary(
-        allRawTracks,
-        persisted.librarySettings.excludedFolders,
-        persisted.librarySettings.includedFolders
-      ),
-    [allRawTracks, persisted.librarySettings.excludedFolders, persisted.librarySettings.includedFolders]
+        filterOutHiddenTracks(
+          filterActiveLibrary(
+            allRawTracks,
+            persisted.librarySettings.excludedFolders,
+            persisted.librarySettings.includedFolders
+          ),
+          persisted.hiddenTrackIds ?? []
+        ),
+    [
+      allRawTracks,
+      persisted.librarySettings.excludedFolders,
+      persisted.librarySettings.includedFolders,
+      persisted.hiddenTrackIds,
+    ]
   );
 
   const nestedFolderRoot = useMemo(() => buildNestedFolderTree(activeTracks), [activeTracks]);
@@ -568,10 +581,14 @@ export default function App() {
     root.style.setProperty('--theme-surface-alt', customSurface?.cardAlt ?? fallbackCardAlt);
     root.style.setProperty('--theme-border', customSurface?.border ?? fallbackBorder);
     root.style.setProperty('--theme-border-strong', customSurface?.borderStrong ?? fallbackBorderStrong);
+    if (document.body) {
+      document.body.style.backgroundColor = resolvedBg;
+      document.body.style.color = isLightMat ? '#0f172a' : '#f4f4f5';
+    }
     syncSystemBarsToAndroid(resolvedBg, isLightMat);
 
     const glassTokens = computeGlassSurfaceTokens({
-      clarityPct: theme.glassClarityPct ?? 82,
+      clarityPct: theme.glassClarityPct ?? 48,
       mode: effectiveThemeMode,
       alwaysUseBlur: theme.alwaysUseBlur,
       glassOutlines: theme.glassOutlines,
@@ -583,6 +600,7 @@ export default function App() {
       theme.heroAnimations ? String(100 / Math.max(50, theme.animationSpeedPct)) : '0.01'
     );
     root.style.setProperty('--vesper-glass-blur', `${glassTokens.blurPx}px`);
+    root.style.setProperty('--vesper-glass-blur-subtle', `${glassTokens.subtleBlurPx}px`);
     root.style.setProperty('--vesper-glass-top', glassTokens.topRgba);
     root.style.setProperty('--vesper-glass-mid', glassTokens.midRgba);
     root.style.setProperty('--vesper-glass-bottom', glassTokens.bottomRgba);
@@ -1604,6 +1622,10 @@ export default function App() {
       setActiveSection('playing');
     };
     win.__vesperHandleBack = () => {
+      if (pocketGuardOpen) {
+        setPocketGuardOpen(false);
+        return true;
+      }
       if (pendingLoudStep !== null) {
         setPendingLoudStep(null);
         return true;
@@ -1677,6 +1699,7 @@ export default function App() {
       delete win.__vesperHandleBack;
     };
   }, [
+    pocketGuardOpen,
     pendingLoudStep,
     abxOpen,
     ringtoneTrack,
@@ -1801,6 +1824,43 @@ export default function App() {
     persisted.librarySettings.hapticsSensitivityPct,
     persisted.librarySettings.hapticsStrengthPct,
   ]);
+
+  // Offline procedural ambient soundscape layer (Rain / Vinyl / Cafe / Deep Brown Noise)
+  useEffect(() => {
+    ambientNoiseEngine.sync(
+      persisted.librarySettings.ambientSoundMode ?? 'off',
+      persisted.librarySettings.ambientSoundVolumePct ?? 28,
+      isPlaying
+    );
+  }, [
+    persisted.librarySettings.ambientSoundMode,
+    persisted.librarySettings.ambientSoundVolumePct,
+    isPlaying,
+  ]);
+
+  // Accelerometer Shake-to-Skip listener
+  useEffect(() => {
+    if (!persisted.librarySettings.shakeToSkipEnabled || typeof window === 'undefined') {
+      return;
+    }
+    let lastShakeAt = 0;
+    const onMotion = (e: DeviceMotionEvent) => {
+      const acc = e.acceleration ?? e.accelerationIncludingGravity;
+      if (!acc) return;
+      const x = acc.x ?? 0;
+      const y = acc.y ?? 0;
+      const z = acc.z ?? 0;
+      const magnitude = Math.sqrt(x * x + y * y + z * z);
+      const threshold = e.acceleration ? 15 : 22.5;
+      const now = Date.now();
+      if (magnitude >= threshold && now - lastShakeAt > 2200) {
+        lastShakeAt = now;
+        handleNextRef.current();
+      }
+    };
+    window.addEventListener('devicemotion', onMotion);
+    return () => window.removeEventListener('devicemotion', onMotion);
+  }, [persisted.librarySettings.shakeToSkipEnabled]);
 
   const applyValidatedVolumeStep = useCallback(
     (clampedStep: number) => {
@@ -2741,6 +2801,35 @@ export default function App() {
     [currentTrack?.id, persisted.librarySettings.noDuplicatesInQueue]
   );
 
+  const handleHideTracks = useCallback(
+    (trackIds: string[]) => {
+      if (trackIds.length === 0) return;
+      const idSet = new Set(trackIds);
+      setPersisted((prev) => ({
+        ...prev,
+        hiddenTrackIds: Array.from(new Set([...(prev.hiddenTrackIds ?? []), ...trackIds])),
+      }));
+      setQueue((prev) => prev.filter((item) => !idSet.has(item.id)));
+      appendLog('SCAN', `Hid ${trackIds.length} track(s) from active library.`);
+    },
+    [appendLog]
+  );
+
+  const handleUnhideAllTracks = useCallback(() => {
+    setPersisted((prev) => ({ ...prev, hiddenTrackIds: [] }));
+    appendLog('SCAN', 'Restored all previously hidden tracks.');
+  }, [appendLog]);
+
+  const handleStartSimilarRadio = useCallback(
+    (seedTrack: Track) => {
+      const radioQueue = buildSimilarSongRadio(seedTrack, activeTracks, 30);
+      if (radioQueue.length === 0) return;
+      handlePlayTrack(radioQueue[0], radioQueue);
+      appendLog('PLAYBACK', `Started Similar Song Radio from "${seedTrack.title}" (${radioQueue.length} tracks).`);
+    },
+    [activeTracks, handlePlayTrack, appendLog]
+  );
+
   if (isAdminRoute) {
     return (
       <AdminConsoleView
@@ -2774,8 +2863,6 @@ export default function App() {
 
   const isMaterial = theme.appStyle === 'material';
   const customRootSurface = resolveRootSurfacePalette(theme.appStyle, effectiveThemeMode);
-  const useAmbientBackdrop =
-    theme.appStyle === 'mornye' || theme.appStyle === 'midnight-matcha';
   const rootSurfaceClass = customRootSurface
     ? effectiveThemeMode === 'light'
       ? 'text-slate-900'
@@ -2792,7 +2879,7 @@ export default function App() {
 
   return (
     <div
-      className={`relative min-h-screen overflow-x-clip transition-colors duration-200 ${rootSurfaceClass}`}
+      className={`relative min-h-screen transition-colors duration-200 ${rootSurfaceClass}`}
       style={
         customRootSurface
           ? { backgroundColor: customRootSurface.bg }
@@ -2817,19 +2904,18 @@ export default function App() {
         />
       )}
 
-      {/* Ultra-clear Frosted Crystal Backdrop: Ambient Glow, Music-Reactive Live Mesh, or Custom Wallpaper */}
-      {useAmbientBackdrop && (
-        <AmbientBackdrop
-          backgroundStyle={theme.backgroundStyle ?? 'ambient'}
-          effectiveThemeMode={effectiveThemeMode}
-          customWallpaperDataUrl={theme.customWallpaperDataUrl ?? null}
-          wallpaperDimPct={theme.wallpaperDimPct ?? 45}
-          accentColor={effectiveAccent}
-          palette={artPalette}
-          isPlaying={isPlaying}
-          animationSpeedPct={theme.animationSpeedPct}
-        />
-      )}
+      {/* Ambient Glow, GPU-safe Beat-Reactive Live Mesh, or Custom Wallpaper across all 7 themes */}
+      <AmbientBackdrop
+        backgroundStyle={theme.backgroundStyle ?? 'ambient'}
+        effectiveThemeMode={effectiveThemeMode}
+        customWallpaperDataUrl={theme.customWallpaperDataUrl ?? null}
+        wallpaperDimPct={theme.wallpaperDimPct ?? 45}
+        accentColor={effectiveAccent}
+        palette={artPalette}
+        isPlaying={isPlaying}
+        animationSpeedPct={theme.animationSpeedPct}
+        heroAnimations={theme.heroAnimations}
+      />
 
       {/* Hidden zero-upload local folder input (Desktop/Browser directory scan) */}
       <input
@@ -2852,7 +2938,7 @@ export default function App() {
         onChange={(e) => void handleLocalFilesSelected(e.target.files, e.currentTarget)}
       />
 
-      <div className="relative z-10 flex min-h-screen min-w-0 flex-col">
+      <div className="relative z-10 flex min-h-screen min-w-0 flex-col overflow-x-clip">
         {activeSection !== 'playing' && (
           <TopBar
             activeSection={activeSection}
@@ -3043,6 +3129,8 @@ export default function App() {
               onOpenBatchEnrich={() => setBatchEnrichOpen(true)}
               onOpenAbxTest={() => setAbxOpen(true)}
               onCutRingtone={(t) => setRingtoneTrack(t)}
+              onStartRadio={handleStartSimilarRadio}
+              onHideTracks={handleHideTracks}
             />
           )}
 
@@ -3129,6 +3217,12 @@ export default function App() {
               onAddBookmark={handleAddBookmark}
               onDeleteBookmark={handleDeleteBookmark}
               onSaveQueueAsPlaylist={handleSaveQueueAsPlaylist}
+              onStartRadio={handleStartSimilarRadio}
+              onToggleVocalRemover={() =>
+                handleUpdateDsp({ vocalRemoverEnabled: !persisted.dsp.vocalRemoverEnabled })
+              }
+              onOpenPocketGuard={() => setPocketGuardOpen(true)}
+              onUpdateAmbientSound={(patch) => handleUpdateLibrarySettings(patch)}
               usbDacConnected={Boolean(detectedUsbDacs.length > 0 || getNativeUsbHardwareStatus()?.usbConnected)}
               onBack={() => setActiveSection(lastNonPlayerSectionRef.current)}
             />
@@ -3149,6 +3243,9 @@ export default function App() {
               onSaveFolderPreset={handleSaveFolderPreset}
               onClearFolderPreset={handleClearFolderPreset}
               onOpenAbxTest={() => setAbxOpen(true)}
+              ambientSoundMode={persisted.librarySettings.ambientSoundMode ?? 'off'}
+              ambientSoundVolumePct={persisted.librarySettings.ambientSoundVolumePct ?? 28}
+              onChangeAmbientSound={(patch) => handleUpdateLibrarySettings(patch)}
               accentColor={effectiveAccent}
               accentInkColor={accentInkColor}
               onChangeDsp={handleUpdateDsp}
@@ -3238,6 +3335,8 @@ export default function App() {
               backupStatusMessage={backupStatusMessage}
               currentTrack={currentTrack}
               isPlaying={isPlaying}
+              hiddenTrackCount={(persisted.hiddenTrackIds ?? []).length}
+              onUnhideAllTracks={handleUnhideAllTracks}
             />
           )}
         </main>
@@ -3268,6 +3367,10 @@ export default function App() {
           lyricsAnimationStyle={persisted.librarySettings.lyricsAnimationStyle}
           isFetchingOnline={isFetchingOnlineLyrics}
           onlineLookupError={onlineLookupError}
+          vocalRemoverEnabled={Boolean(persisted.dsp.vocalRemoverEnabled)}
+          onToggleVocalRemover={() =>
+            handleUpdateDsp({ vocalRemoverEnabled: !persisted.dsp.vocalRemoverEnabled })
+          }
           onClose={() => setFullLyricsOpen(false)}
           onSeek={handleSeek}
           onTogglePlay={handleTogglePlay}
@@ -3524,6 +3627,15 @@ export default function App() {
             onClose={() => setBatchEnrichOpen(false)}
           />
         )}
+
+        <PocketGuardOverlay
+          open={pocketGuardOpen}
+          track={currentTrack}
+          isPlaying={isPlaying}
+          currentTimeSec={currentTimeSec}
+          accentColor={effectiveAccent}
+          onUnlock={() => setPocketGuardOpen(false)}
+        />
       </div>
     </div>
   );

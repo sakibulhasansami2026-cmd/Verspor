@@ -23,6 +23,8 @@ interface FullLyricsModalProps {
   lyricsAnimationStyle?: LyricsAnimationStyle;
   isFetchingOnline: boolean;
   onlineLookupError: string | null;
+  vocalRemoverEnabled?: boolean;
+  onToggleVocalRemover?: () => void;
   onClose: () => void;
   onSeek: (sec: number) => void;
   onTogglePlay: () => void;
@@ -41,6 +43,8 @@ export function FullLyricsModal({
   lyricsAnimationStyle = 'apple-flow',
   isFetchingOnline,
   onlineLookupError,
+  vocalRemoverEnabled = false,
+  onToggleVocalRemover,
   onClose,
   onSeek,
   onTogglePlay,
@@ -223,6 +227,23 @@ export function FullLyricsModal({
               onChange={(e) => void handleFileImport(e.target.files?.[0])}
             />
           </label>
+
+          {onToggleVocalRemover && (
+            <button
+              type="button"
+              onClick={onToggleVocalRemover}
+              aria-pressed={vocalRemoverEnabled}
+              title="Toggle Real-Time Karaoke Vocal Reducer"
+              className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3 text-xs font-medium border transition-colors ${
+                vocalRemoverEnabled
+                  ? 'bg-rose-500/80 border-rose-300/60 text-white'
+                  : 'bg-black/25 border-white/15 hover:bg-white/15'
+              }`}
+            >
+              <Mic2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Karaoke</span>
+            </button>
+          )}
 
           {onOpenSyncLyrics && (
             <button

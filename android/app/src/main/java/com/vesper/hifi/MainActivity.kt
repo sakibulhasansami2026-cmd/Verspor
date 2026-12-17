@@ -50,7 +50,9 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewAssetLoader
+import androidx.webkit.WebViewFeature
 import com.vesper.hifi.bridge.VesperAndroidBridge
 import com.vesper.hifi.media.VesperMediaService
 import com.vesper.hifi.widget.VesperArtworkWidgetProvider
@@ -246,6 +248,7 @@ class MainActivity : AppCompatActivity() {
       isVerticalScrollBarEnabled = false
       isHorizontalScrollBarEnabled = false
       isHapticFeedbackEnabled = true
+      setLayerType(View.LAYER_TYPE_HARDWARE, null)
       setBackgroundColor(Color.parseColor("#090A0F"))
     }
     setContentView(webView)
@@ -264,6 +267,13 @@ class MainActivity : AppCompatActivity() {
       textZoom = 100
       useWideViewPort = true
       loadWithOverviewMode = true
+      @Suppress("DEPRECATION")
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        forceDark = WebSettings.FORCE_DARK_OFF
+      }
+      if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+        WebSettingsCompat.setAlgorithmicDarkeningAllowed(this, false)
+      }
     }
 
     val bridge = VesperAndroidBridge(
@@ -1267,6 +1277,10 @@ class MainActivity : AppCompatActivity() {
       val parsed = Color.parseColor(bgHex.trim())
       window.statusBarColor = parsed
       window.navigationBarColor = parsed
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        window.isNavigationBarContrastEnforced = false
+      }
+      window.decorView.setBackgroundColor(parsed)
       if (::webView.isInitialized) {
         webView.setBackgroundColor(parsed)
       }
