@@ -45,6 +45,7 @@ interface HomeViewProps {
   onOpenEqualizer?: () => void;
   onOpenDac?: () => void;
   onOpenStats?: () => void;
+  usbDacConnected?: boolean;
   playHistoryEntries?: PlayHistoryEntry[];
 }
 
@@ -74,6 +75,7 @@ export const HomeView = memo(function HomeView({
   onOpenEqualizer,
   onOpenDac,
   onOpenStats,
+  usbDacConnected = false,
   playHistoryEntries = [],
 }: HomeViewProps) {
   const appStyle = settings.theme.appStyle;
@@ -311,7 +313,7 @@ export const HomeView = memo(function HomeView({
             </div>
 
             {/* Physical Chamfered Transport & Rack Keys */}
-            <div className="grid grid-cols-4 gap-2">
+            <div className={`grid ${usbDacConnected ? 'grid-cols-4' : 'grid-cols-3'} gap-2`}>
               <button
                 type="button"
                 onClick={onTogglePlay}
@@ -339,14 +341,16 @@ export const HomeView = memo(function HomeView({
                 <AudioLines className="h-3.5 w-3.5" style={{ color: accentColor }} />
                 <span>EQ</span>
               </button>
-              <button
-                type="button"
-                onClick={() => (onOpenDac ? onOpenDac() : onOpenLibrarySection('folders'))}
-                className="vesper-glass-subtle flex min-h-[44px] items-center justify-center gap-1.5 rounded-md font-mono text-xs font-semibold text-slate-800 dark:text-zinc-100 active:translate-y-0.5"
-              >
-                <Usb className="h-3.5 w-3.5" style={{ color: accentColor }} />
-                <span>DAC</span>
-              </button>
+              {usbDacConnected && (
+                <button
+                  type="button"
+                  onClick={() => (onOpenDac ? onOpenDac() : onOpenLibrarySection('folders'))}
+                  className="vesper-glass-subtle flex min-h-[44px] items-center justify-center gap-1.5 rounded-md font-mono text-xs font-semibold text-slate-800 dark:text-zinc-100 active:translate-y-0.5"
+                >
+                  <Usb className="h-3.5 w-3.5" style={{ color: accentColor }} />
+                  <span>DAC</span>
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -403,7 +407,7 @@ export const HomeView = memo(function HomeView({
                 {isPlaying ? <Pause className="h-5 w-5 fill-current" /> : <Play className="h-5 w-5 fill-current ml-0.5" />}
               </button>
             </div>
-            <div className="grid grid-cols-4 gap-2 pt-2 border-t border-[var(--theme-border)]">
+            <div className={`grid ${usbDacConnected ? 'grid-cols-4' : 'grid-cols-3'} gap-2 pt-2 border-t border-[var(--theme-border)]`}>
               <button
                 type="button"
                 onClick={() => onShuffleLibrary?.()}
@@ -420,14 +424,16 @@ export const HomeView = memo(function HomeView({
                 <AudioLines className="h-3.5 w-3.5" style={{ color: accentColor }} />
                 <span className="hidden sm:inline">PEQ</span>
               </button>
-              <button
-                type="button"
-                onClick={() => onOpenDac?.()}
-                className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-md border border-[var(--theme-border)] text-xs font-mono text-slate-700 dark:text-zinc-200 hover:border-[var(--theme-border-strong)]"
-              >
-                <Usb className="h-3.5 w-3.5" style={{ color: accentColor }} />
-                <span className="hidden sm:inline">DAC</span>
-              </button>
+              {usbDacConnected && (
+                <button
+                  type="button"
+                  onClick={() => onOpenDac?.()}
+                  className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-md border border-[var(--theme-border)] text-xs font-mono text-slate-700 dark:text-zinc-200 hover:border-[var(--theme-border-strong)]"
+                >
+                  <Usb className="h-3.5 w-3.5" style={{ color: accentColor }} />
+                  <span className="hidden sm:inline">DAC</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => (onOpenStats ? onOpenStats() : onOpenSettings())}
@@ -506,14 +512,16 @@ export const HomeView = memo(function HomeView({
                 <AudioLines className="h-3.5 w-3.5" style={{ color: accentColor }} />
                 <span>Tube EQ / MSEB</span>
               </button>
-              <button
-                type="button"
-                onClick={() => onOpenDac?.()}
-                className="vesper-glass-subtle inline-flex min-h-[36px] shrink-0 items-center gap-1.5 px-3.5 text-xs font-semibold text-slate-800 dark:text-amber-100"
-              >
-                <Usb className="h-3.5 w-3.5" style={{ color: accentColor }} />
-                <span>USB DAC</span>
-              </button>
+              {usbDacConnected && (
+                <button
+                  type="button"
+                  onClick={() => onOpenDac?.()}
+                  className="vesper-glass-subtle inline-flex min-h-[36px] shrink-0 items-center gap-1.5 px-3.5 text-xs font-semibold text-slate-800 dark:text-amber-100"
+                >
+                  <Usb className="h-3.5 w-3.5" style={{ color: accentColor }} />
+                  <span>USB DAC</span>
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -957,27 +965,51 @@ export const HomeView = memo(function HomeView({
               </div>
             </button>
 
-            <button
-              type="button"
-              onClick={() => (onOpenDac ? onOpenDac() : onOpenLibrarySection('folders'))}
-              style={{ backgroundColor: 'var(--mat-card)' }}
-              className="flex min-h-[118px] flex-col justify-between rounded-[24px] border border-[var(--mat-border)] p-4 text-left hover:bg-[var(--mat-card-alt)] transition-all hover:-translate-y-0.5 active:scale-[0.98]"
-            >
-              <span
-                className="flex h-10 w-10 items-center justify-center rounded-2xl border border-[var(--mat-border)]"
-                style={{ backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }}
+            {usbDacConnected ? (
+              <button
+                type="button"
+                onClick={() => (onOpenDac ? onOpenDac() : onOpenLibrarySection('folders'))}
+                style={{ backgroundColor: 'var(--mat-card)' }}
+                className="flex min-h-[118px] flex-col justify-between rounded-[24px] border border-[var(--mat-border)] p-4 text-left hover:bg-[var(--mat-card-alt)] transition-all hover:-translate-y-0.5 active:scale-[0.98]"
               >
-                <Usb className="h-4 w-4" aria-hidden="true" />
-              </span>
-              <div>
-                <div className="font-display text-sm sm:text-base font-semibold text-slate-900 dark:text-zinc-100 leading-tight">
-                  USB DAC Direct
+                <span
+                  className="flex h-10 w-10 items-center justify-center rounded-2xl border border-[var(--mat-border)]"
+                  style={{ backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }}
+                >
+                  <Usb className="h-4 w-4" aria-hidden="true" />
+                </span>
+                <div>
+                  <div className="font-display text-sm sm:text-base font-semibold text-slate-900 dark:text-zinc-100 leading-tight">
+                    USB DAC Direct
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5">
+                    Bit-perfect audio route
+                  </div>
                 </div>
-                <div className="text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5">
-                  Bit-perfect audio route
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onOpenLibrarySection('folders')}
+                style={{ backgroundColor: 'var(--mat-card)' }}
+                className="flex min-h-[118px] flex-col justify-between rounded-[24px] border border-[var(--mat-border)] p-4 text-left hover:bg-[var(--mat-card-alt)] transition-all hover:-translate-y-0.5 active:scale-[0.98]"
+              >
+                <span
+                  className="flex h-10 w-10 items-center justify-center rounded-2xl border border-[var(--mat-border)]"
+                  style={{ backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }}
+                >
+                  <FolderSearch className="h-4 w-4" aria-hidden="true" />
+                </span>
+                <div>
+                  <div className="font-display text-sm sm:text-base font-semibold text-slate-900 dark:text-zinc-100 leading-tight">
+                    Music folders
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5">
+                    Browse lossless tree
+                  </div>
                 </div>
-              </div>
-            </button>
+              </button>
+            )}
           </div>
         </div>
 

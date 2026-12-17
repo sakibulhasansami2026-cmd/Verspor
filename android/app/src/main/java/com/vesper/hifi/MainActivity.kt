@@ -3,7 +3,6 @@ package com.vesper.hifi
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.PendingIntent
-import android.appwidget.AppWidgetManager
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ComponentName
@@ -55,10 +54,6 @@ import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewFeature
 import com.vesper.hifi.bridge.VesperAndroidBridge
 import com.vesper.hifi.media.VesperMediaService
-import com.vesper.hifi.widget.VesperArtworkWidgetProvider
-import com.vesper.hifi.widget.VesperMiniWidgetProvider
-import com.vesper.hifi.widget.VesperStudioWidgetProvider
-import com.vesper.hifi.widget.VesperWidgetProvider
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -79,7 +74,6 @@ class MainActivity : AppCompatActivity() {
   private var serviceBound = false
   private var filePathCallback: ValueCallback<Array<Uri>>? = null
   private var pendingInstallApkFile: File? = null
-  private var pendingOpenPlayerFromWidget = false
   private val nativeHttpExecutor = Executors.newFixedThreadPool(3)
   private val volumeKeyHandler = Handler(Looper.getMainLooper())
   private var pendingVolumeLongPressKeyCode: Int = 0
@@ -234,9 +228,6 @@ class MainActivity : AppCompatActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     WindowCompat.setDecorFitsSystemWindows(window, true)
-    if (intent?.getBooleanExtra(VesperWidgetProvider.EXTRA_OPEN_PLAYER, false) == true) {
-      pendingOpenPlayerFromWidget = true
-    }
 
     assetLoader = WebViewAssetLoader.Builder()
       .setDomain("appassets.androidplatform.net")
@@ -395,12 +386,6 @@ class MainActivity : AppCompatActivity() {
       },
       onShareTextFile = { content, fileName, title, mimeType ->
         shareTextFileSheet(content, fileName, title, mimeType)
-      },
-      onIsWidgetPinSupported = {
-        isWidgetPinningSupportedCompat()
-      },
-      onRequestPinWidget = { widgetType ->
-        requestPinWidgetCompat(widgetType)
       }
     )
     webView.addJavascriptInterface(bridge, "VesperAndroidBridge")
@@ -424,15 +409,6 @@ class MainActivity : AppCompatActivity() {
         super.onPageFinished(view, url)
         syncActiveServiceSnapshotToWeb()
         notifyHardwareVolumeChanged()
-        if (pendingOpenPlayerFromWidget) {
-          pendingOpenPlayerFromWidget = false
-          webView.post {
-            webView.evaluateJavascript(
-              "window.__vesperOpenNowPlayingFromWidget && window.__vesperOpenNowPlayingFromWidget();",
-              null
-            )
-          }
-        }
       }
 
       override fun shouldInterceptRequest(
@@ -501,19 +477,6 @@ class MainActivity : AppCompatActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
-    if (intent.getBooleanExtra(VesperWidgetProvider.EXTRA_OPEN_PLAYER, false)) {
-      pendingOpenPlayerFromWidget = false
-      if (::webView.isInitialized) {
-        webView.post {
-          webView.evaluateJavascript(
-            "window.__vesperOpenNowPlayingFromWidget && window.__vesperOpenNowPlayingFromWidget();",
-            null
-          )
-        }
-      } else {
-        pendingOpenPlayerFromWidget = true
-      }
-    }
   }
 
   override fun onResume() {
@@ -1450,36 +1413,6 @@ class MainActivity : AppCompatActivity() {
         startActivity(chooser)
       }
       true
-    } catch (_: Exception) {
-      false
-    }
-  }
-
-  private fun isWidgetPinningSupportedCompat(): Boolean {
-    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-      try {
-        AppWidgetManager.getInstance(this).isRequestPinAppWidgetSupported
-      } catch (_: Exception) {
-        false
-      }
-    } else {
-      false
-    }
-  }
-
-  private fun requestPinWidgetCompat(widgetType: String): Boolean {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
-    return try {
-      val manager = AppWidgetManager.getInstance(this)
-      if (!manager.isRequestPinAppWidgetSupported) return false
-      val cls = when (widgetType.lowercase()) {
-        "artwork", "cover", "square" -> VesperArtworkWidgetProvider::class.java
-        "studio", "lyrics" -> VesperStudioWidgetProvider::class.java
-        "mini", "pill" -> VesperMiniWidgetProvider::class.java
-        else -> VesperWidgetProvider::class.java
-      }
-      val provider = ComponentName(this, cls)
-      manager.requestPinAppWidget(provider, null, null)
     } catch (_: Exception) {
       false
     }

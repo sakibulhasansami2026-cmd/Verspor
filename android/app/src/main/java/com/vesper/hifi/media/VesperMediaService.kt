@@ -133,7 +133,6 @@ class VesperMediaService : Service() {
   private var lastArtist: String? = null
   private var lastArtUrl: String? = null
   private var lastSpecLine: String = ""
-  private var lastLyricLine: String = ""
   private var cachedBitmap: Bitmap? = null
   private var fallbackBrandBitmap: Bitmap? = null
   private var isForegroundStarted = false
@@ -439,15 +438,6 @@ class VesperMediaService : Service() {
     artExecutor.shutdownNow()
     mediaSession.isActive = false
     mediaSession.release()
-    com.vesper.hifi.widget.VesperWidgetProvider.updateAllWidgets(
-      this,
-      lastTitle ?: "Verspor Hi-Fi",
-      lastArtist ?: "Tap to play lossless audio",
-      false,
-      cachedBitmap ?: getFallbackBrandArtwork(),
-      lastSpecLine,
-      lastLyricLine
-    )
     super.onDestroy()
   }
 
@@ -611,7 +601,7 @@ class VesperMediaService : Service() {
             shuffleEnabled = obj.optBoolean("shuffle", shuffleEnabled)
           }
           if (obj.has("usbExclusiveMode")) {
-            usbExclusiveMode = obj.optBoolean("usbExclusiveMode", usbExclusiveMode)
+            usbExclusiveMode = obj.optBoolean("usbExclusiveMode", usbExclusiveMode) && usbUacController.hasConnectedUsbDac()
           }
           if (obj.has("gaplessPlayback")) {
             gaplessPlayback = obj.optBoolean("gaplessPlayback", gaplessPlayback)
@@ -659,26 +649,6 @@ class VesperMediaService : Service() {
         }
         return true
       }
-      "lyric" -> {
-        try {
-          val obj = JSONObject(extraJson)
-          val nextLyric = obj.optString("lyricLine", "").trim()
-          if (nextLyric != lastLyricLine) {
-            lastLyricLine = nextLyric
-            com.vesper.hifi.widget.VesperWidgetProvider.updateAllWidgets(
-              this,
-              lastTitle ?: "Verspor Hi-Fi",
-              lastArtist ?: getString(R.string.widget_default_subtitle),
-              desiredPlaying,
-              cachedBitmap ?: getFallbackBrandArtwork(),
-              lastSpecLine,
-              lastLyricLine
-            )
-          }
-        } catch (_: Exception) {
-        }
-        return true
-      }
       "stop" -> {
         desiredPlaying = false
         userPausedExplicitly = true
@@ -702,22 +672,6 @@ class VesperMediaService : Service() {
     return false
   }
 
-  fun handleWidgetCommand(action: String) {
-    mainHandler.post {
-      when (action) {
-        ACTION_PREV -> {
-          if (nativePlaybackActive) skipPrevNative() else onMediaAction?.invoke("prev", null)
-        }
-        ACTION_PLAY_PAUSE -> {
-          if (nativePlaybackActive) toggleNative() else onMediaAction?.invoke("toggle", null)
-        }
-        ACTION_NEXT -> {
-          if (nativePlaybackActive) skipNextNative(fromUser = true) else onMediaAction?.invoke("next", null)
-        }
-      }
-    }
-  }
-
   fun setHardwareVolumeFromNative(
     step100: Int,
     vendorId: Int = 0,
@@ -725,7 +679,7 @@ class VesperMediaService : Service() {
     exclusive: Boolean = usbExclusiveMode,
     showHud: Boolean = false
   ): Int {
-    usbExclusiveMode = exclusive
+    usbExclusiveMode = exclusive && usbUacController.hasConnectedUsbDac()
     val status = usbUacController.setHardwareVolume(step100, vendorId, productId, usbExclusiveMode)
     volumeProvider?.let { vp ->
       if (vp.currentVolume != status.step100) {
@@ -1403,6 +1357,7 @@ class VesperMediaService : Service() {
     try {
       val virtActive = !currentDspConfig.pureMode &&
         currentDspConfig.equalizerEngine == "system" &&
+        currentDspConfig.eqEnabled &&
         currentDspConfig.virtualizerPct > 5.0
       virtualizer?.let { virt ->
         virt.enabled = virtActive
@@ -1589,10 +1544,6 @@ class VesperMediaService : Service() {
     val album = payload.optString("album", "")
     val artUrl = payload.optString("artUrl", "")
     val specLine = payload.optString("specLine", "")
-    val lyricLine = payload.optString("lyricLine", "").trim()
-    if (payload.has("lyricLine")) {
-      lastLyricLine = lyricLine
-    }
     val durationMs = (payload.optDouble("durationSec", 0.0) * 1000.0).toLong().coerceAtLeast(1000L)
     val positionMs = (payload.optDouble("positionSec", 0.0) * 1000.0).toLong().coerceAtLeast(0L)
     val isPlaying = payload.optBoolean("isPlaying", false)
@@ -1715,16 +1666,6 @@ class VesperMediaService : Service() {
     } else {
       notificationManager.notify(NOTIFICATION_ID, notification)
     }
-
-    com.vesper.hifi.widget.VesperWidgetProvider.updateAllWidgets(
-      this,
-      title,
-      artist,
-      isPlaying,
-      resolvedArtwork,
-      lastSpecLine,
-      lastLyricLine
-    )
   }
 
   private fun buildMediaNotification(
@@ -1889,15 +1830,6 @@ class VesperMediaService : Service() {
     } else {
       notificationManager.cancel(NOTIFICATION_ID)
     }
-    com.vesper.hifi.widget.VesperWidgetProvider.updateAllWidgets(
-      this,
-      lastTitle ?: "Verspor Hi-Fi",
-      lastArtist ?: "Tap to play lossless audio",
-      false,
-      cachedBitmap ?: getFallbackBrandArtwork(),
-      lastSpecLine,
-      lastLyricLine
-    )
   }
 
   private fun ensureChannel() {

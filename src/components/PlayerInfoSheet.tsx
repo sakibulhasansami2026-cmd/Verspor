@@ -33,7 +33,10 @@ import {
 } from 'lucide-react';
 import {
   getNativeUsbHardwareStatus,
+  getSystemAudioEffectsInfo,
+  hasNativePlaybackEngine,
   hasNativeTextDownloadBridge,
+  openSystemAudioEffectsPanel,
   saveNativeTextFile,
 } from '../core/androidBridge';
 import {
@@ -137,6 +140,7 @@ interface PlayerInfoSheetProps {
   onConnectUsbDac: () => void;
   onOpenDacPanel: () => void;
   onOpenEqualizerPanel: () => void;
+  onUpdateDsp?: (patch: Partial<DspSettings>) => void;
   onOpenFullLyrics: () => void;
   onOpenSyncLyrics?: () => void;
   onOpenShareCard?: () => void;
@@ -196,7 +200,8 @@ export function PlayerInfoSheet({
   onTogglePureMode: _onTogglePureMode,
   onConnectUsbDac: _onConnectUsbDac,
   onOpenDacPanel: _onOpenDacPanel,
-  onOpenEqualizerPanel: _onOpenEqualizerPanel,
+  onOpenEqualizerPanel,
+  onUpdateDsp,
   onOpenFullLyrics,
   onOpenSyncLyrics,
   onOpenShareCard,
@@ -220,6 +225,7 @@ export function PlayerInfoSheet({
   const [spectralAnalysis, setSpectralAnalysis] = useState<SpectrogramAnalysis | null>(null);
   const [spectralBusy, setSpectralBusy] = useState(false);
   const [lrcSaveNotice, setLrcSaveNotice] = useState<string | null>(null);
+  const [systemEqNotice, setSystemEqNotice] = useState<string | null>(null);
   const [bookmarkNote, setBookmarkNote] = useState('');
   const [queueSavedNotice, setQueueSavedNotice] = useState<string | null>(null);
   const [dragFromIdx, setDragFromIdx] = useState<number | null>(null);
@@ -232,6 +238,8 @@ export function PlayerInfoSheet({
   const dragFromRef = useRef<number | null>(null);
   const dragOverRef = useRef<number | null>(null);
   const nativeUsbStatus = getNativeUsbHardwareStatus();
+  const systemEqInfo = getSystemAudioEffectsInfo();
+  const phoneEqOnly = (dsp.equalizerEngine ?? 'studio') === 'system' && !dsp.eqEnabled;
 
   const isMaterial = librarySettings.theme.appStyle === 'material';
   const chapters = track.cueChapters ?? [];
@@ -590,6 +598,105 @@ export function PlayerInfoSheet({
                   </div>
                 </div>
               )}
+
+              {/* Phone System EQ & App EQ Bypass */}
+              <div className="vesper-glass-subtle rounded-2xl p-3.5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-zinc-100">
+                      <Sliders className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
+                      <span>Phone System EQ &amp; App EQ</span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+                      {phoneEqOnly
+                        ? 'App EQ turned off — phone EQ / Dolby / SoundAlive controls sound cleanly.'
+                        : systemEqInfo?.supported
+                        ? `Launch ${systemEqInfo.panelTitle || 'your phone EQ panel'} directly or tune Verspor Equalizer.`
+                        : 'Tune Verspor Equalizer or connect a phone sound effects panel inside Android.'}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const opened = openSystemAudioEffectsPanel();
+                        if (!opened) {
+                          setSystemEqNotice(
+                            hasNativePlaybackEngine()
+                              ? 'This device did not advertise a built-in system EQ panel.'
+                              : 'System EQ panel is available inside the Android APK build.'
+                          );
+                          window.setTimeout(() => setSystemEqNotice(null), 4000);
+                        }
+                      }}
+                      style={
+                        isMaterial
+                          ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
+                          : { backgroundColor: accentColor, color: accentInkColor }
+                      }
+                      className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl px-3 text-xs font-semibold hover:opacity-90"
+                    >
+                      <Sliders className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Open Phone EQ</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenEqualizerPanel();
+                      }}
+                      className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-slate-200/80 dark:border-white/[0.1] bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] px-3 text-xs font-semibold text-slate-800 dark:text-zinc-100"
+                    >
+                      <span>App EQ</span>
+                    </button>
+                  </div>
+                </div>
+
+                {onUpdateDsp && (
+                  <div className="flex items-center justify-between gap-3 border-t border-slate-200/60 dark:border-white/[0.06] pt-2.5">
+                    <div className="min-w-0">
+                      <div className="text-xs font-medium text-slate-800 dark:text-zinc-100">
+                        Turn Off App EQ (Use Phone EQ Only)
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-zinc-400">
+                        Bypass Verspor EQ/spatial so your phone equalizer runs without double filtering
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={phoneEqOnly}
+                      onClick={() => {
+                        if (phoneEqOnly) {
+                          onUpdateDsp({ equalizerEngine: 'studio', eqEnabled: true, pureMode: false });
+                        } else {
+                          onUpdateDsp({ equalizerEngine: 'system', eqEnabled: false });
+                        }
+                      }}
+                      style={
+                        phoneEqOnly
+                          ? isMaterial
+                            ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
+                            : { backgroundColor: accentColor, color: accentInkColor }
+                          : undefined
+                      }
+                      className={`min-h-[34px] min-w-[76px] shrink-0 rounded-xl px-2.5 text-xs font-semibold transition-colors ${
+                        phoneEqOnly
+                          ? ''
+                          : 'border border-slate-200/80 dark:border-white/[0.08] bg-slate-900/[0.045] dark:bg-white/[0.06] text-slate-700 dark:text-zinc-300'
+                      }`}
+                    >
+                      {phoneEqOnly ? 'Phone EQ' : 'App EQ'}
+                    </button>
+                  </div>
+                )}
+
+                {systemEqNotice && (
+                  <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                    {systemEqNotice}
+                  </div>
+                )}
+              </div>
 
               {/* Playback Speed */}
               <div className="vesper-glass-subtle rounded-2xl p-3.5 space-y-3">

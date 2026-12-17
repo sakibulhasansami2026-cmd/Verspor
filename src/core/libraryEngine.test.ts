@@ -341,14 +341,16 @@ test('getCompleteTrackMetadataRows groups stream specs, release credits, and emb
   assert.ok(rows.some((r) => r.group === 'Embedded Tags' && r.label === 'ISRC'));
 });
 
-test('usbDetector identifies external USB DAC models and infers high-res capabilities', () => {
+test('usbDetector identifies external USB DAC models, rejects Bluetooth audio, and keeps honest PCM caps', () => {
   assert.equal(isLikelyExternalUsbAudioLabel('FiiO KA17 USB Audio'), true);
   assert.equal(isLikelyExternalUsbAudioLabel('Built-in Speaker'), false);
+  assert.equal(isLikelyExternalUsbAudioLabel('Sony WH-1000XM5 Bluetooth LDAC'), false);
+  assert.equal(isLikelyExternalUsbAudioLabel('AirPods Pro Wireless Headset'), false);
 
   const fiio = inferDacCapabilities('FiiO KA17', 'FiiO', 0x2972, undefined);
   assert.equal(fiio.maxSampleRateHz, 768000);
   assert.equal(fiio.maxBitDepth, 32);
-  assert.equal(fiio.supportsNativeDsd, true);
+  assert.equal(fiio.supportsNativeDsd, false);
 
   const dongle = inferDacCapabilities('Apple USB-C to 3.5mm Headphone Jack Adapter', 'Apple', 0x05ac);
   assert.equal(dongle.maxSampleRateHz, 48000);
@@ -872,6 +874,66 @@ test('parseLocalBackup preserves hiddenTrackIds blacklist cleanly', () => {
   assert.equal(restored.ok, true);
   if (restored.ok) {
     assert.deepEqual(restored.state.hiddenTrackIds, ['dup-1', 'dup-2']);
+  }
+});
+
+test('Phone EQ Only bypasses app EQ/MSEB/spatial and parseLocalBackup preserves meshBeatPulse toggle', () => {
+  const track = SEED_TRACKS[0];
+  const dac = SEED_DAC_DEVICES[0];
+  const phoneEqDsp: DspSettings = {
+    ...baseDsp,
+    pureMode: false,
+    equalizerEngine: 'system',
+    eqEnabled: false,
+    bandGains: [6, 4, 2, 0, -2, 0, 2, 4, 5, 6],
+    virtualizerPct: 75,
+    crossfeedPct: 40,
+    loudnessEnabled: true,
+    analogWarmthMode: 'tube',
+    mseb: { ...baseDsp.mseb, enabled: true, bass: 5, air: 4 },
+  };
+
+  const eff = resolveEffectiveDsp(track, phoneEqDsp, dac);
+  assert.equal(eff.eqActive, false);
+  assert.equal(eff.msebFilters.length, 0);
+  assert.equal(eff.effectiveVirtualizerPct, 0);
+  assert.equal(eff.effectiveCrossfeedPct, 0);
+  assert.equal(eff.loudnessEnabled, false);
+  assert.equal(eff.effectiveAnalogWarmthMode, 'off');
+
+  const currentState: PersistedState = {
+    dsp: DEFAULT_DSP_SETTINGS,
+    eqPresets: DEFAULT_EQ_PRESETS,
+    dacProfiles: SEED_DAC_DEVICES,
+    activeDacId: SEED_DAC_DEVICES[0].id,
+    librarySettings: DEFAULT_LIBRARY_SETTINGS,
+    repeatMode: 'folder',
+    recentlyPlayedIds: [],
+    playHistoryEntries: [],
+    trackOverrides: {},
+    trackBookmarks: {},
+    hiddenTrackIds: [],
+    savedCustomPlaylists: [],
+    savedOutputProfiles: {},
+    savedFolderPresets: {},
+    diagnosticLogs: [],
+  };
+
+  const backupJson = JSON.stringify({
+    format: 'verspor-local-backup',
+    version: 1,
+    payload: {
+      dsp: DEFAULT_DSP_SETTINGS,
+      librarySettings: {
+        theme: { ...DEFAULT_LIBRARY_SETTINGS.theme, meshBeatPulse: false },
+      },
+    },
+  });
+
+  const restored = parseLocalBackup(backupJson, currentState);
+  assert.equal(restored.ok, true);
+  if (restored.ok) {
+    assert.equal(restored.state.librarySettings.theme.meshBeatPulse, false);
   }
 });
 

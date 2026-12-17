@@ -12,7 +12,6 @@ import {
   FolderMinus,
   FolderPlus,
   HardDrive,
-  LayoutGrid,
   Palette,
   RotateCcw,
   Search,
@@ -47,17 +46,24 @@ import {
   UpdatesSettingsPage,
   type ApkUpdateProgressState,
 } from './settings/UpdatesSettingsPage';
-import { WidgetsSettingsPage } from './settings/WidgetsSettingsPage';
 
 export type SettingsSubPage =
   | 'hub'
   | 'appearance'
   | 'playback'
-  | 'widgets'
   | 'storage'
   | 'stats'
   | 'updates'
   | 'backup';
+
+type SettingsGroupId = 'personalize' | 'audio' | 'library' | 'system';
+
+const HUB_GROUPS: { id: SettingsGroupId; label: string }[] = [
+  { id: 'personalize', label: 'Personalize & Audio' },
+  { id: 'audio', label: 'Sound Tuning' },
+  { id: 'library', label: 'Library & Insights' },
+  { id: 'system', label: 'System & About' },
+];
 
 interface SettingsViewProps {
   settings: LibrarySettings;
@@ -98,9 +104,8 @@ interface SettingsViewProps {
   onCheckUpdates: () => void;
   onInstallUpdate: () => void;
   backupStatusMessage?: string | null;
-  currentTrack?: Track | null;
-  isPlaying?: boolean;
   hiddenTrackCount?: number;
+  usbDacConnected?: boolean;
   onUnhideAllTracks?: () => void;
 }
 
@@ -143,9 +148,8 @@ export const SettingsView = memo(function SettingsView({
   onCheckUpdates,
   onInstallUpdate,
   backupStatusMessage = null,
-  currentTrack = null,
-  isPlaying = false,
   hiddenTrackCount = 0,
+  usbDacConnected = false,
   onUnhideAllTracks,
 }: SettingsViewProps) {
   const [internalSubPage, setInternalSubPage] = useState<SettingsSubPage>('hub');
@@ -186,51 +190,49 @@ export const SettingsView = memo(function SettingsView({
     () => [
       {
         id: 'appearance',
-        group: 1,
+        group: 'personalize' as SettingsGroupId,
         title: 'Appearance',
         subtitle: isMaterial
-          ? 'Material You palettes, dynamic color & 7 player interfaces'
-          : `${getAppStyleDescriptor(settings.theme.appStyle).label} · 7 player layouts & Edit Home`,
+          ? 'Material You palettes, light/dark, wallpaper & player layouts'
+          : `${getAppStyleDescriptor(settings.theme.appStyle).label} · Glass blur, Live Mesh & layouts`,
+        keywords:
+          'theme light dark amoled blur glass frosted transparent clear accent color live mesh wallpaper pulse font language layout home visualizer',
         icon: Palette,
         onClick: () => setSubPage('appearance'),
       },
       {
         id: 'playback',
-        group: 1,
-        title: 'Playback',
-        subtitle: 'Bit-perfect audio, tap-cover lyrics, queue lock, loud volume guard, haptics & scrobbling',
+        group: 'personalize' as SettingsGroupId,
+        title: 'Playback & Audio',
+        subtitle: 'Bit-perfect mode, Phone EQ switch, mix, lyrics, gestures & scrobbling',
+        keywords:
+          'playback gapless automix crossfade replaygain bit-perfect spatial phone eq dolby soundalive lyrics lockscreen haptics shake audio focus duck pause scrobble lastfm listenbrainz ambient soundscape',
         icon: Disc3,
         onClick: () => setSubPage('playback'),
-      },
-      {
-        id: 'widgets',
-        group: 1,
-        title: 'Home Screen Widgets',
-        subtitle: '4 widgets: Compact Bar (4×1), Album Cover (2×2), Studio Lyrics (4×2) & Mini Pill (2×1)',
-        icon: LayoutGrid,
-        onClick: () => setSubPage('widgets'),
       },
       ...(remoteConfig.enableEqualizer
         ? [
             {
               id: 'eq',
-              group: 2,
+              group: 'audio' as SettingsGroupId,
               title: 'Equalizer, MSEB & Parametric EQ',
               subtitle: dsp.pureMode
-                ? 'Bypassed (Pure Bit-Perfect Mode)'
-                : '10-band GEQ, 12-band PEQ & MSEB active',
+                ? 'Bypassed while Pure Bit-Perfect Mode is active'
+                : '10-band GEQ, 12-band parametric filters & MSEB tuner',
+              keywords: 'equalizer eq mseb geq peq preamp bass boost parametric',
               icon: Sliders,
               onClick: onOpenEqualizer,
             },
           ]
         : []),
-      ...(remoteConfig.enableUsbDacMode
+      ...(remoteConfig.enableUsbDacMode && usbDacConnected
         ? [
             {
               id: 'dac',
-              group: 2,
+              group: 'audio' as SettingsGroupId,
               title: 'USB DAC & Hardware Volume',
               subtitle: `${activeDac.name} · Step ${activeDac.volumeStep}/100 (${activeDac.currentDb} dB)`,
+              keywords: 'usb dac hardware otg uac volume exclusive bit-perfect',
               icon: Usb,
               onClick: onOpenDac,
             },
@@ -238,55 +240,61 @@ export const SettingsView = memo(function SettingsView({
         : []),
       {
         id: 'storage',
-        group: 3,
+        group: 'library' as SettingsGroupId,
         title: 'Local Library & Folders',
         subtitle: `${localTrackCount} offline tracks · ${settings.excludedFolders.length} hidden folders${
-          hiddenTrackCount > 0 ? ` · ${hiddenTrackCount} hidden tracks` : ''
+          hiddenTrackCount > 0 ? ` · ${hiddenTrackCount} hidden` : ''
         }`,
+        keywords: 'storage folder scan permission mediastore whitelist hidden tracks online lyrics cache',
         icon: HardDrive,
         onClick: () => setSubPage('storage'),
       },
       {
         id: 'stats',
-        group: 3,
+        group: 'library' as SettingsGroupId,
         title: 'Listening Statistics',
-        subtitle: 'Your 2026 in Music · Lossless play ratio & top masters',
+        subtitle: 'Lossless play ratio, top artists & listening summary',
+        keywords: 'stats statistics analytics history top songs rewind',
         icon: BarChart3,
         onClick: () => setSubPage('stats'),
       },
       {
-        id: 'updates',
-        group: 3,
-        title: 'App Updates',
-        subtitle: hasPendingUpdate
-          ? `Update v${remoteConfig.latestVersionName} available · Tap to install`
-          : `Installed v${installedVersion.versionName} (Build ${installedVersion.versionCode}) · Up to date`,
-        icon: Download,
-        onClick: () => setSubPage('updates'),
-      },
-      {
         id: 'backup',
-        group: 3,
+        group: 'system' as SettingsGroupId,
         title: 'Phone Backup, Restore & Logs',
-        subtitle: 'Offline 1-tap phone JSON backup for EQ, MSEB, presets, playlists & settings',
+        subtitle: 'Offline JSON backup for EQ, presets, playlists & diagnostic logs',
+        keywords: 'backup restore export import json reset defaults logs diagnostic',
         icon: Smartphone,
         onClick: () => setSubPage('backup'),
       },
       {
+        id: 'updates',
+        group: 'system' as SettingsGroupId,
+        title: 'App Updates',
+        subtitle: hasPendingUpdate
+          ? `Update v${remoteConfig.latestVersionName} available · Tap to install`
+          : `v${installedVersion.versionName} (Build ${installedVersion.versionCode}) · Up to date`,
+        keywords: 'update apk version release notes download check',
+        icon: Download,
+        onClick: () => setSubPage('updates'),
+      },
+      {
         id: 'developer-credit',
-        group: 3,
+        group: 'system' as SettingsGroupId,
         title: 'Developer Credit',
-        subtitle: `${remoteConfig.devName} · ${remoteConfig.devStudio} · Website & Socials`,
+        subtitle: `${remoteConfig.devName} · ${remoteConfig.devStudio}`,
+        keywords: 'developer credit about studio website socials',
         icon: Code2,
         onClick: () => setDevCreditOpen(true),
       },
     ],
     [
       isMaterial,
-      settings.theme.glassClarityPct,
+      settings.theme.appStyle,
       settings.excludedFolders.length,
       remoteConfig.enableEqualizer,
       remoteConfig.enableUsbDacMode,
+      usbDacConnected,
       remoteConfig.latestVersionName,
       remoteConfig.devName,
       remoteConfig.devStudio,
@@ -298,6 +306,7 @@ export const SettingsView = memo(function SettingsView({
       activeDac.volumeStep,
       activeDac.currentDb,
       localTrackCount,
+      hiddenTrackCount,
       onOpenEqualizer,
       onOpenDac,
     ]
@@ -310,7 +319,8 @@ export const SettingsView = memo(function SettingsView({
         ? hubRows.filter(
             (r) =>
               r.title.toLowerCase().includes(normalizedQuery) ||
-              r.subtitle.toLowerCase().includes(normalizedQuery)
+              r.subtitle.toLowerCase().includes(normalizedQuery) ||
+              r.keywords.includes(normalizedQuery)
           )
         : hubRows,
     [hubRows, normalizedQuery]
@@ -352,18 +362,6 @@ export const SettingsView = memo(function SettingsView({
     );
   }
 
-  if (subPage === 'widgets') {
-    return (
-      <WidgetsSettingsPage
-        currentTrack={currentTrack}
-        isPlaying={isPlaying}
-        accentColor={accentColor}
-        accentInkColor={accentInkColor}
-        onBack={() => setSubPage('hub')}
-      />
-    );
-  }
-
   if (subPage === 'updates') {
     return (
       <UpdatesSettingsPage
@@ -388,6 +386,7 @@ export const SettingsView = memo(function SettingsView({
         settings={settings}
         dsp={dsp}
         activeDac={activeDac}
+        usbDacConnected={usbDacConnected}
         repeatMode={repeatMode}
         onSelectRepeatMode={onSelectRepeatMode}
         accentColor={accentColor}
@@ -421,172 +420,191 @@ export const SettingsView = memo(function SettingsView({
           <button
             type="button"
             onClick={() => setSubPage('hub')}
-            className="inline-flex min-h-[40px] items-center gap-1 rounded-full pr-3 text-sm font-medium hover:opacity-80"
+            className="inline-flex min-h-[44px] items-center gap-1 rounded-full pr-3 text-sm font-medium hover:opacity-80"
             style={{ color: accentColor }}
           >
             <ArrowLeft className="h-4 w-4" aria-hidden="true" />
             <span>Settings</span>
           </button>
           <h1 className="font-display text-3xl font-bold tracking-tight text-slate-900 dark:text-zinc-50">
-            Storage & Folders
+            Local Library &amp; Folders
           </h1>
         </div>
 
-        <div className="vesper-glass min-w-0 overflow-hidden rounded-3xl p-5 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <div className="min-w-0">
-              <div className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
-                Indexed Device Audio: <span className="font-mono">{localTrackCount} offline tracks</span>
-              </div>
-              {settings.savedFolderLabel && (
-                <div className="text-xs text-slate-500 dark:text-zinc-400">
-                  Source: {settings.savedFolderLabel}
-                </div>
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={onPickAudioFiles}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-slate-200 dark:border-white/[0.12] bg-white/70 dark:bg-white/[0.06] px-3.5 text-xs font-semibold text-slate-800 dark:text-zinc-100"
-              >
-                <FileAudio className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Add Audio Files</span>
-              </button>
-              <button
-                type="button"
-                onClick={onGrantAndAutoScan}
-                style={{ backgroundColor: accentColor, color: accentInkColor }}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full px-4 text-xs font-semibold hover:opacity-90 shrink-0"
-              >
-                <FolderPlus className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{platformMode === 'native-android-apk' ? 'Scan All Storage' : 'Scan Folder'}</span>
-              </button>
-            </div>
+        <div className="space-y-2.5">
+          <div className="px-1.5 text-xs font-semibold text-slate-500 dark:text-zinc-400">
+            Music Scan &amp; Permissions
           </div>
+          <div className="vesper-glass min-w-0 overflow-hidden rounded-3xl p-5 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
+                  Indexed Device Audio:{' '}
+                  <span className="font-mono tabular-nums">{localTrackCount} tracks</span>
+                </div>
+                {settings.savedFolderLabel && (
+                  <div className="text-xs text-slate-500 dark:text-zinc-400">
+                    Source: {settings.savedFolderLabel}
+                  </div>
+                )}
+              </div>
 
-          {scanStatusNotice && (
-            <div className="rounded-2xl border border-slate-200 dark:border-white/[0.1] bg-slate-50/80 dark:bg-black/30 px-3.5 py-2.5 text-xs text-slate-700 dark:text-zinc-300">
-              {scanStatusNotice}
-            </div>
-          )}
-
-          {localTrackCount > 0 && (
-            <div className="flex items-center justify-end">
-              {!confirmClearCache ? (
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setConfirmClearCache(true)}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-red-500 hover:underline"
+                  onClick={onPickAudioFiles}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-slate-200 dark:border-white/[0.12] bg-white/70 dark:bg-white/[0.06] px-4 text-xs font-semibold text-slate-800 dark:text-zinc-100"
                 >
-                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Clear Offline Cache</span>
+                  <FileAudio className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Add Files</span>
                 </button>
-              ) : (
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setConfirmClearCache(false);
-                      onClearLocalCache();
-                    }}
-                    className="rounded-full bg-red-600 px-3 py-1 text-xs font-semibold text-white"
-                  >
-                    Confirm Clear
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmClearCache(false)}
-                    className="text-xs text-slate-500 hover:underline"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-
-          <div className="divide-y divide-slate-200/70 dark:divide-white/[0.06]">
-            <div className="flex items-center justify-between py-3.5 gap-3">
-              <div className="min-w-0">
-                <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
-                  Read Audio Storage Permission
-                </div>
-                <div className="text-xs text-slate-500 dark:text-zinc-400">
-                  {settings.storagePermissionGranted
-                    ? 'Active — revoke handle or scan additional folders above.'
-                    : 'Not granted — tap Allow & Scan to choose your music folder.'}
-                </div>
+                <button
+                  type="button"
+                  onClick={onGrantAndAutoScan}
+                  style={{ backgroundColor: accentColor, color: accentInkColor }}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-4 text-xs font-semibold hover:opacity-90 shrink-0"
+                >
+                  <FolderPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{platformMode === 'native-android-apk' ? 'Scan All Storage' : 'Scan Folder'}</span>
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => (settings.storagePermissionGranted ? onRevokePermission() : onGrantAndAutoScan())}
-                style={
-                  settings.storagePermissionGranted
-                    ? { backgroundColor: accentColor, color: accentInkColor }
-                    : undefined
-                }
-                className="min-h-[38px] min-w-[82px] shrink-0 rounded-full px-3.5 text-xs font-semibold bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-zinc-300"
-              >
-                {settings.storagePermissionGranted ? 'Granted' : 'Allow'}
-              </button>
             </div>
 
-            <div className="flex items-center justify-between py-3.5 gap-3">
-              <div className="min-w-0">
-                <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
-                  Auto-Fetch Missing Lyrics Online
-                </div>
-                <div className="text-xs text-slate-500 dark:text-zinc-400">
-                  Lookup synced/plain lyrics when embedded tags & .lrc files are absent
-                </div>
+            {scanStatusNotice && (
+              <div className="rounded-2xl border border-slate-200 dark:border-white/[0.1] bg-slate-50/80 dark:bg-black/30 px-3.5 py-2.5 text-xs text-slate-700 dark:text-zinc-300">
+                {scanStatusNotice}
               </div>
-              <button
-                type="button"
-                onClick={() => onUpdateSettings({ autoFetchOnlineLyrics: !settings.autoFetchOnlineLyrics })}
-                style={
-                  settings.autoFetchOnlineLyrics
-                    ? { backgroundColor: accentColor, color: accentInkColor }
-                    : undefined
-                }
-                className="min-h-[38px] min-w-[82px] shrink-0 rounded-full px-3.5 text-xs font-semibold bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-zinc-300"
-              >
-                {settings.autoFetchOnlineLyrics ? 'Active' : 'Off'}
-              </button>
-            </div>
+            )}
 
-            {onUnhideAllTracks && (
+            <div className="divide-y divide-slate-200/70 dark:divide-white/[0.06]">
               <div className="flex items-center justify-between py-3.5 gap-3">
                 <div className="min-w-0">
                   <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
-                    Hidden &amp; Cleaned Tracks ({hiddenTrackCount})
+                    Read Audio Storage Permission
                   </div>
                   <div className="text-xs text-slate-500 dark:text-zinc-400">
-                    {hiddenTrackCount > 0
-                      ? 'Restore songs hidden manually or via the Duplicate Cleaner back to your library'
-                      : 'No individual songs are currently hidden from your library'}
+                    {settings.storagePermissionGranted
+                      ? 'Active — revoke permission or scan additional folders above.'
+                      : 'Not granted — tap Allow to choose your music folder.'}
                   </div>
                 </div>
                 <button
                   type="button"
-                  disabled={hiddenTrackCount === 0}
-                  onClick={onUnhideAllTracks}
+                  onClick={() => (settings.storagePermissionGranted ? onRevokePermission() : onGrantAndAutoScan())}
                   style={
-                    hiddenTrackCount > 0
+                    settings.storagePermissionGranted
                       ? { backgroundColor: accentColor, color: accentInkColor }
                       : undefined
                   }
-                  className="min-h-[38px] min-w-[88px] shrink-0 rounded-full px-3.5 text-xs font-semibold bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-zinc-300 disabled:opacity-45"
+                  className="min-h-[40px] min-w-[84px] shrink-0 rounded-full px-4 text-xs font-semibold bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-zinc-300"
                 >
-                  Restore All
+                  {settings.storagePermissionGranted ? 'Granted' : 'Allow'}
                 </button>
               </div>
-            )}
-          </div>
 
-          {/* Whitelist vs Hidden Folders */}
-          <div className="space-y-3 border-t border-slate-200 dark:border-white/[0.06] pt-4">
+              <div className="flex items-center justify-between py-3.5 gap-3">
+                <div className="min-w-0">
+                  <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                    Auto-Fetch Missing Lyrics Online
+                  </div>
+                  <div className="text-xs text-slate-500 dark:text-zinc-400">
+                    Lookup synced or plain lyrics when embedded tags and .lrc files are absent
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onUpdateSettings({ autoFetchOnlineLyrics: !settings.autoFetchOnlineLyrics })}
+                  style={
+                    settings.autoFetchOnlineLyrics
+                      ? { backgroundColor: accentColor, color: accentInkColor }
+                      : undefined
+                  }
+                  className="min-h-[40px] min-w-[84px] shrink-0 rounded-full px-4 text-xs font-semibold bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-zinc-300"
+                >
+                  {settings.autoFetchOnlineLyrics ? 'Active' : 'Off'}
+                </button>
+              </div>
+
+              {onUnhideAllTracks && (
+                <div className="flex items-center justify-between py-3.5 gap-3">
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                      Hidden &amp; Cleaned Tracks ({hiddenTrackCount})
+                    </div>
+                    <div className="text-xs text-slate-500 dark:text-zinc-400">
+                      {hiddenTrackCount > 0
+                        ? 'Restore tracks hidden manually or via Duplicate Cleaner back to your library'
+                        : 'No individual songs are currently hidden from your library'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={hiddenTrackCount === 0}
+                    onClick={onUnhideAllTracks}
+                    style={
+                      hiddenTrackCount > 0
+                        ? { backgroundColor: accentColor, color: accentInkColor }
+                        : undefined
+                    }
+                    className="min-h-[40px] min-w-[92px] shrink-0 rounded-full px-4 text-xs font-semibold bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-zinc-300 disabled:opacity-45"
+                  >
+                    Restore All
+                  </button>
+                </div>
+              )}
+
+              {localTrackCount > 0 && (
+                <div className="flex items-center justify-between py-3.5 gap-3">
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                      Offline Cached Index
+                    </div>
+                    <div className="text-xs text-slate-500 dark:text-zinc-400">
+                      Clear indexed offline tracks and artwork cache from this app
+                    </div>
+                  </div>
+                  {!confirmClearCache ? (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearCache(true)}
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-red-500/25 bg-red-500/10 px-3.5 text-xs font-semibold text-red-500 shrink-0"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Clear Cache</span>
+                    </button>
+                  ) : (
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmClearCache(false);
+                          onClearLocalCache();
+                        }}
+                        className="min-h-[40px] rounded-full bg-red-600 px-3.5 text-xs font-semibold text-white"
+                      >
+                        Confirm
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClearCache(false)}
+                        className="min-h-[40px] px-2 text-xs text-slate-500"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Whitelist vs Hidden Folders */}
+        <div className="space-y-2.5">
+          <div className="px-1.5 text-xs font-semibold text-slate-500 dark:text-zinc-400">
+            Folder Filters
+          </div>
+          <div className="vesper-glass rounded-3xl p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-sm font-medium text-slate-900 dark:text-zinc-100">
                 {folderTab === 'include' ? (
@@ -594,7 +612,7 @@ export const SettingsView = memo(function SettingsView({
                 ) : (
                   <FolderMinus className="h-4 w-4 text-slate-400" aria-hidden="true" />
                 )}
-                <span>Folder Selection & Hiding</span>
+                <span>Folder Selection &amp; Hiding</span>
               </div>
 
               <div className="flex items-center gap-1 rounded-full bg-slate-100 dark:bg-black/35 p-1">
@@ -602,7 +620,7 @@ export const SettingsView = memo(function SettingsView({
                   type="button"
                   onClick={() => setFolderTab('include')}
                   style={folderTab === 'include' ? { backgroundColor: accentColor, color: accentInkColor } : undefined}
-                  className="min-h-[32px] rounded-full px-3 text-xs font-semibold text-slate-600 dark:text-zinc-300"
+                  className="min-h-[36px] whitespace-nowrap rounded-full px-3.5 text-xs font-semibold text-slate-600 dark:text-zinc-300"
                 >
                   Whitelist ({settings.includedFolders.length || 'All'})
                 </button>
@@ -610,7 +628,7 @@ export const SettingsView = memo(function SettingsView({
                   type="button"
                   onClick={() => setFolderTab('exclude')}
                   style={folderTab === 'exclude' ? { backgroundColor: accentColor, color: accentInkColor } : undefined}
-                  className="min-h-[32px] rounded-full px-3 text-xs font-semibold text-slate-600 dark:text-zinc-300"
+                  className="min-h-[36px] whitespace-nowrap rounded-full px-3.5 text-xs font-semibold text-slate-600 dark:text-zinc-300"
                 >
                   Hidden ({settings.excludedFolders.length})
                 </button>
@@ -619,62 +637,74 @@ export const SettingsView = memo(function SettingsView({
 
             {folderTab === 'include' ? (
               <div className="max-h-60 overflow-y-auto divide-y divide-slate-200/70 dark:divide-white/[0.05] rounded-2xl border border-slate-200 dark:border-white/[0.06] bg-slate-50 dark:bg-black/30 px-3">
-                {folderSummaries.map(({ path, count }) => {
-                  const selected = settings.includedFolders.includes(path);
-                  return (
-                    <label
-                      key={path}
-                      className="flex min-h-[44px] cursor-pointer items-center justify-between gap-2 py-2 text-xs"
-                    >
-                      <span className="min-w-0 flex-1 truncate font-mono text-slate-800 dark:text-zinc-200">
-                        {path}
-                      </span>
-                      <span className="flex items-center gap-2 shrink-0">
-                        <span className="font-mono text-[11px] text-slate-400">({count})</span>
-                        <input
-                          type="checkbox"
-                          checked={selected}
-                          onChange={() => toggleIncludedFolder(path)}
-                          className="h-4 w-4"
-                          style={{ accentColor }}
-                        />
-                      </span>
-                    </label>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="space-y-3">
-                <div className="max-h-60 overflow-y-auto divide-y divide-slate-200/70 dark:divide-white/[0.05] rounded-2xl border border-slate-200 dark:border-white/[0.06] bg-slate-50 dark:bg-black/30 px-3">
-                  {folderSummaries.map(({ path, count }) => {
-                    const excluded = settings.excludedFolders.includes(path);
+                {folderSummaries.length === 0 ? (
+                  <div className="py-6 text-center text-xs text-slate-500 dark:text-zinc-400">
+                    No folders scanned yet.
+                  </div>
+                ) : (
+                  folderSummaries.map(({ path, count }) => {
+                    const selected = settings.includedFolders.includes(path);
                     return (
                       <label
                         key={path}
                         className="flex min-h-[44px] cursor-pointer items-center justify-between gap-2 py-2 text-xs"
                       >
-                        <span
-                          className={`min-w-0 flex-1 truncate font-mono ${
-                            excluded ? 'text-slate-400 line-through' : 'text-slate-800 dark:text-zinc-200'
-                          }`}
-                        >
+                        <span className="min-w-0 flex-1 truncate font-mono text-slate-800 dark:text-zinc-200">
                           {path}
                         </span>
                         <span className="flex items-center gap-2 shrink-0">
-                          <span className="font-mono text-[11px] text-slate-400">
-                            {excluded ? 'Hidden' : `${count}`}
-                          </span>
+                          <span className="font-mono text-[11px] text-slate-400">({count})</span>
                           <input
                             type="checkbox"
-                            checked={excluded}
-                            onChange={() => toggleExcludedFolder(path)}
+                            checked={selected}
+                            onChange={() => toggleIncludedFolder(path)}
                             className="h-4 w-4"
                             style={{ accentColor }}
                           />
                         </span>
                       </label>
                     );
-                  })}
+                  })
+                )}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="max-h-60 overflow-y-auto divide-y divide-slate-200/70 dark:divide-white/[0.05] rounded-2xl border border-slate-200 dark:border-white/[0.06] bg-slate-50 dark:bg-black/30 px-3">
+                  {folderSummaries.length === 0 ? (
+                    <div className="py-6 text-center text-xs text-slate-500 dark:text-zinc-400">
+                      No folders scanned yet.
+                    </div>
+                  ) : (
+                    folderSummaries.map(({ path, count }) => {
+                      const excluded = settings.excludedFolders.includes(path);
+                      return (
+                        <label
+                          key={path}
+                          className="flex min-h-[44px] cursor-pointer items-center justify-between gap-2 py-2 text-xs"
+                        >
+                          <span
+                            className={`min-w-0 flex-1 truncate font-mono ${
+                              excluded ? 'text-slate-400 line-through' : 'text-slate-800 dark:text-zinc-200'
+                            }`}
+                          >
+                            {path}
+                          </span>
+                          <span className="flex items-center gap-2 shrink-0">
+                            <span className="font-mono text-[11px] text-slate-400">
+                              {excluded ? 'Hidden' : `${count}`}
+                            </span>
+                            <input
+                              type="checkbox"
+                              checked={excluded}
+                              onChange={() => toggleExcludedFolder(path)}
+                              className="h-4 w-4"
+                              style={{ accentColor }}
+                            />
+                          </span>
+                        </label>
+                      );
+                    })
+                  )}
                 </div>
 
                 <form onSubmit={handleAddExcluded} className="flex flex-col sm:flex-row gap-2">
@@ -683,11 +713,11 @@ export const SettingsView = memo(function SettingsView({
                     value={newFolderInput}
                     onChange={(e) => setNewFolderInput(e.target.value)}
                     placeholder="/Internal Storage/Notifications"
-                    className="h-10 min-w-0 flex-1 rounded-full border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-black/35 px-4 font-mono text-xs text-slate-900 dark:text-zinc-100"
+                    className="h-11 min-w-0 flex-1 rounded-full border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-black/35 px-4 font-mono text-xs text-slate-900 dark:text-zinc-100"
                   />
                   <button
                     type="submit"
-                    className="min-h-[40px] rounded-full border border-slate-200 dark:border-white/[0.1] bg-slate-100 dark:bg-white/[0.08] px-4 text-xs font-medium text-slate-900 dark:text-zinc-100"
+                    className="min-h-[44px] rounded-full border border-slate-200 dark:border-white/[0.1] bg-slate-100 dark:bg-white/[0.08] px-4 text-xs font-medium text-slate-900 dark:text-zinc-100"
                   >
                     Hide Folder
                   </button>
@@ -707,7 +737,7 @@ export const SettingsView = memo(function SettingsView({
           <button
             type="button"
             onClick={() => setSubPage('hub')}
-            className="inline-flex min-h-[40px] items-center gap-1 rounded-full pr-3 text-sm font-medium hover:opacity-80"
+            className="inline-flex min-h-[44px] items-center gap-1 rounded-full pr-3 text-sm font-medium hover:opacity-80"
             style={{ color: accentColor }}
           >
             <ArrowLeft className="h-4 w-4" aria-hidden="true" />
@@ -718,109 +748,118 @@ export const SettingsView = memo(function SettingsView({
           </h1>
         </div>
 
-        {/* 100% Phone-Local One-Tap Backup & Restore (No Cloud) */}
-        <div className="vesper-glass rounded-3xl p-5 space-y-4">
-          <div className="flex items-start gap-3 min-w-0">
-            <div
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl"
-              style={{ backgroundColor: `${accentColor}22`, color: accentColor }}
-            >
-              <Smartphone className="h-5 w-5" aria-hidden="true" />
-            </div>
-            <div className="min-w-0">
-              <h2 className="font-display text-base font-bold text-slate-900 dark:text-zinc-100">
-                One-Tap Phone Backup &amp; Restore
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-zinc-400">
-                All backups are saved locally to your phone storage (Downloads/Verspor) — never uploaded to any cloud. Includes 10-Band EQ, Parametric/AutoEQ, MSEB, DAC &amp; Folder Presets, Playlists, Ratings &amp; Theme Settings.
-              </p>
-            </div>
+        {/* 100% Phone-Local One-Tap Backup & Restore */}
+        <div className="space-y-2.5">
+          <div className="px-1.5 text-xs font-semibold text-slate-500 dark:text-zinc-400">
+            Offline Phone Backup
           </div>
-
-          <div className="flex flex-wrap gap-2 pt-1">
-            <button
-              type="button"
-              onClick={onExportBackup}
-              style={{ backgroundColor: accentColor, color: accentInkColor }}
-              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full px-4 text-xs font-semibold hover:opacity-90"
-            >
-              <Download className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Save One-Tap Backup to Phone</span>
-            </button>
-
-            <label className="inline-flex min-h-[42px] cursor-pointer items-center gap-1.5 rounded-full border border-slate-200 dark:border-white/[0.1] bg-slate-100 dark:bg-white/[0.06] px-4 text-xs font-semibold text-slate-800 dark:text-zinc-100 hover:opacity-90">
-              <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Restore From Backup File (.json)</span>
-              <input
-                type="file"
-                accept=".json,application/json"
-                className="sr-only"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) onImportBackup(f);
-                  e.target.value = '';
-                }}
-              />
-            </label>
-          </div>
-
-          {(backupStatusMessage || scanStatusNotice) && (
-            <div className="rounded-2xl border border-slate-200/70 dark:border-white/[0.08] bg-slate-50/75 dark:bg-black/30 px-3.5 py-2.5 text-xs text-slate-700 dark:text-zinc-200">
-              {backupStatusMessage || scanStatusNotice}
+          <div className="vesper-glass rounded-3xl p-5 space-y-4">
+            <div className="flex items-start gap-3 min-w-0">
+              <div
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl"
+                style={{ backgroundColor: `${accentColor}22`, color: accentColor }}
+              >
+                <Smartphone className="h-5 w-5" aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <h2 className="font-display text-base font-bold text-slate-900 dark:text-zinc-100">
+                  One-Tap Phone Backup &amp; Restore
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-zinc-400">
+                  Saved locally on your phone (Downloads/Verspor) — includes EQ, Parametric/AutoEQ, MSEB, DAC &amp; Folder Presets, Playlists, Ratings &amp; Appearance.
+                </p>
+              </div>
             </div>
-          )}
-        </div>
 
-        <div className="vesper-glass rounded-3xl p-5 space-y-4">
-          <div className="flex flex-wrap gap-2">
-
-            <button
-              type="button"
-              onClick={onExportDiagnostics}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-slate-200 dark:border-white/[0.1] bg-slate-100 dark:bg-white/[0.06] px-4 text-xs font-medium text-slate-800 dark:text-zinc-100"
-            >
-              <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Export Log</span>
-            </button>
-
-            {!confirmResetAll ? (
+            <div className="flex flex-wrap gap-2 pt-1">
               <button
                 type="button"
-                onClick={() => setConfirmResetAll(true)}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-red-500/25 bg-red-500/10 px-4 text-xs font-medium text-red-500"
+                onClick={onExportBackup}
+                style={{ backgroundColor: accentColor, color: accentInkColor }}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-4 text-xs font-semibold hover:opacity-90"
               >
-                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Reset Defaults</span>
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Save Backup to Phone</span>
               </button>
-            ) : (
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onResetAllSettings();
-                    setConfirmResetAll(false);
+
+              <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-full border border-slate-200 dark:border-white/[0.1] bg-slate-100 dark:bg-white/[0.06] px-4 text-xs font-semibold text-slate-800 dark:text-zinc-100 hover:opacity-90">
+                <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Restore From File (.json)</span>
+                <input
+                  type="file"
+                  accept=".json,application/json"
+                  className="sr-only"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) onImportBackup(f);
+                    e.target.value = '';
                   }}
-                  className="min-h-[40px] rounded-full bg-red-600 px-4 text-xs font-semibold text-white"
-                >
-                  Confirm Reset
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmResetAll(false)}
-                  className="min-h-[40px] px-2 text-xs text-slate-500"
-                >
-                  Cancel
-                </button>
+                />
+              </label>
+            </div>
+
+            {(backupStatusMessage || scanStatusNotice) && (
+              <div className="rounded-2xl border border-slate-200/70 dark:border-white/[0.08] bg-slate-50/75 dark:bg-black/30 px-3.5 py-2.5 text-xs text-slate-700 dark:text-zinc-200">
+                {backupStatusMessage || scanStatusNotice}
               </div>
             )}
           </div>
+        </div>
 
-          <div className="max-h-72 overflow-y-auto rounded-2xl border border-slate-200 dark:border-white/[0.06] bg-slate-50 dark:bg-black/35 p-3 space-y-1.5 font-mono text-[11px] text-slate-600 dark:text-zinc-400">
-            {diagnosticLogs.slice(-15).reverse().map((log, i) => (
-              <div key={`${log.timestamp}-${i}`} className="leading-snug break-all">
-                <span style={{ color: accentColor }}>[{log.category}]</span> {log.message}
-              </div>
-            ))}
+        <div className="space-y-2.5">
+          <div className="px-1.5 text-xs font-semibold text-slate-500 dark:text-zinc-400">
+            Diagnostics &amp; Reset
+          </div>
+          <div className="vesper-glass rounded-3xl p-5 space-y-4">
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={onExportDiagnostics}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-slate-200 dark:border-white/[0.1] bg-slate-100 dark:bg-white/[0.06] px-4 text-xs font-medium text-slate-800 dark:text-zinc-100"
+              >
+                <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Export Diagnostic Log</span>
+              </button>
+
+              {!confirmResetAll ? (
+                <button
+                  type="button"
+                  onClick={() => setConfirmResetAll(true)}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-red-500/25 bg-red-500/10 px-4 text-xs font-medium text-red-500"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Reset Defaults</span>
+                </button>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onResetAllSettings();
+                      setConfirmResetAll(false);
+                    }}
+                    className="min-h-[44px] rounded-full bg-red-600 px-4 text-xs font-semibold text-white"
+                  >
+                    Confirm Reset
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmResetAll(false)}
+                    className="min-h-[44px] px-3 text-xs text-slate-500"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="max-h-72 overflow-y-auto rounded-2xl border border-slate-200 dark:border-white/[0.06] bg-slate-50 dark:bg-black/35 p-3 space-y-1.5 font-mono text-[11px] text-slate-600 dark:text-zinc-400">
+              {diagnosticLogs.slice(-15).reverse().map((log, i) => (
+                <div key={`${log.timestamp}-${i}`} className="leading-snug break-all">
+                  <span style={{ color: accentColor }}>[{log.category}]</span> {log.message}
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       </section>
@@ -834,96 +873,104 @@ export const SettingsView = memo(function SettingsView({
         <h1 className="font-display text-3xl md:text-4xl font-bold tracking-tight text-slate-900 dark:text-zinc-50">
           Settings
         </h1>
-        {!isMaterial && (
-          <p className="text-xs text-slate-500 dark:text-zinc-400">
-            Personalize Verspor glass appearance, lossless playback, USB DAC hardware, and local storage.
-          </p>
-        )}
+        <p className="text-xs text-slate-500 dark:text-zinc-400">
+          Customize theme, lossless playback, equalizers, storage &amp; backups.
+        </p>
       </div>
 
-      {/* Search settings bar in Material mode */}
-      {isMaterial && (
-        <div className="relative">
-          <Search
-            className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-zinc-400"
-            aria-hidden="true"
-          />
-          <input
-            type="search"
-            aria-label="Search settings"
-            value={settingsQuery}
-            onChange={(e) => setSettingsQuery(e.target.value)}
-            placeholder="Search settings"
-            className="h-12 w-full rounded-full pl-11 pr-11 text-sm text-slate-900 dark:text-zinc-100 placeholder:text-slate-500 dark:placeholder:text-zinc-400 border border-[var(--mat-border)] focus:outline-2"
-            style={{ backgroundColor: 'var(--mat-card)' }}
-          />
-          {settingsQuery && (
-            <button
-              type="button"
-              aria-label="Clear settings search"
-              onClick={() => setSettingsQuery('')}
-              className="absolute right-3 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-slate-400 hover:text-slate-700 dark:hover:text-white"
-            >
-              <X className="h-4 w-4" aria-hidden="true" />
-            </button>
-          )}
-        </div>
-      )}
+      {/* Universal Settings Search */}
+      <div className="relative">
+        <Search
+          className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-zinc-400"
+          aria-hidden="true"
+        />
+        <input
+          type="search"
+          aria-label="Search settings"
+          value={settingsQuery}
+          onChange={(e) => setSettingsQuery(e.target.value)}
+          placeholder="Search settings (e.g. blur, EQ, lyrics, backup)"
+          className={`h-12 w-full rounded-full pl-11 pr-11 text-sm text-slate-900 dark:text-zinc-100 placeholder:text-slate-500 dark:placeholder:text-zinc-400 focus:outline-2 ${
+            isMaterial
+              ? 'border border-[var(--mat-border)]'
+              : 'vesper-glass border border-slate-200/80 dark:border-white/[0.1]'
+          }`}
+          style={isMaterial ? { backgroundColor: 'var(--mat-card)' } : undefined}
+        />
+        {settingsQuery && (
+          <button
+            type="button"
+            aria-label="Clear settings search"
+            onClick={() => setSettingsQuery('')}
+            className="absolute right-2.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-slate-400 hover:text-slate-700 dark:hover:text-white"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        )}
+      </div>
 
       {visibleRows.length === 0 ? (
         <div className="vesper-glass rounded-3xl p-8 text-center text-sm text-slate-500 dark:text-zinc-400">
           No settings match "{settingsQuery}".
         </div>
       ) : (
-        [1, 2, 3].map((groupNum) => {
-          const groupRows = visibleRows.filter((r) => r.group === groupNum);
-          if (groupRows.length === 0) return null;
-          return (
-            <div
-              key={groupNum}
-              className={`vesper-glass overflow-hidden rounded-3xl divide-y ${
-                isMaterial ? 'divide-[var(--mat-border)]' : 'divide-slate-200/70 dark:divide-white/[0.06]'
-              }`}
-            >
-              {groupRows.map((row) => {
-                const Icon = row.icon;
-                return (
-                  <button
-                    key={row.id}
-                    type="button"
-                    data-testid={`settings-row-${row.id}`}
-                    onClick={row.onClick}
-                    className="flex w-full min-h-[68px] items-center justify-between gap-3 px-5 py-4 text-left hover:bg-slate-50 dark:hover:bg-white/[0.04]"
-                  >
-                    <div className="flex items-center gap-4 min-w-0">
-                      <div
-                        className={`flex h-10 w-10 shrink-0 items-center justify-center ${
-                          isMaterial ? 'rounded-full border border-[var(--mat-border)]' : 'rounded-2xl'
-                        }`}
-                        style={
-                          isMaterial
-                            ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
-                            : { backgroundColor: `${accentColor}22`, color: accentColor }
-                        }
+        <div className="space-y-5">
+          {HUB_GROUPS.map((grp) => {
+            const groupRows = visibleRows.filter((r) => r.group === grp.id);
+            if (groupRows.length === 0) return null;
+            return (
+              <div key={grp.id} className="space-y-2">
+                <h2 className="px-1.5 text-xs font-semibold text-slate-500 dark:text-zinc-400">
+                  {grp.label}
+                </h2>
+                <div
+                  className={`vesper-glass overflow-hidden rounded-3xl divide-y ${
+                    isMaterial
+                      ? 'divide-[var(--mat-border)]'
+                      : 'divide-slate-200/70 dark:divide-white/[0.06]'
+                  }`}
+                >
+                  {groupRows.map((row) => {
+                    const Icon = row.icon;
+                    return (
+                      <button
+                        key={row.id}
+                        type="button"
+                        data-testid={`settings-row-${row.id}`}
+                        onClick={row.onClick}
+                        className="flex w-full min-h-[64px] items-center justify-between gap-3 px-5 py-3.5 text-left hover:bg-slate-50 dark:hover:bg-white/[0.04]"
                       >
-                        <Icon className="h-5 w-5" aria-hidden="true" />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-base font-medium text-slate-900 dark:text-zinc-100">
-                          {row.title}
+                        <div className="flex items-center gap-3.5 min-w-0">
+                          <div
+                            className={`flex h-10 w-10 shrink-0 items-center justify-center ${
+                              isMaterial ? 'rounded-full border border-[var(--mat-border)]' : 'rounded-2xl'
+                            }`}
+                            style={
+                              isMaterial
+                                ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
+                                : { backgroundColor: `${accentColor}22`, color: accentColor }
+                            }
+                          >
+                            <Icon className="h-5 w-5" aria-hidden="true" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-[15px] font-medium text-slate-900 dark:text-zinc-100">
+                              {row.title}
+                            </div>
+                            <div className="text-xs text-slate-500 dark:text-zinc-400 truncate">
+                              {row.subtitle}
+                            </div>
+                          </div>
                         </div>
-                        <div className="text-xs text-slate-500 dark:text-zinc-400 truncate">
-                          {row.subtitle}
-                        </div>
-                      </div>
-                    </div>
-                    <ChevronRight className="h-4 w-4 text-slate-400 shrink-0" aria-hidden="true" />
-                  </button>
-                );
-              })}
-            </div>
-          );
-        })
+                        <ChevronRight className="h-4 w-4 text-slate-400 shrink-0" aria-hidden="true" />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </div>
       )}
 
       <DeveloperCreditModal

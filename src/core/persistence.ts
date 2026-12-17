@@ -142,6 +142,7 @@ export const DEFAULT_LIBRARY_SETTINGS: LibrarySettings = {
     customFontName: null,
     customFontDataUrl: null,
     heroAnimations: true,
+    meshBeatPulse: true,
     animationSpeedPct: 100,
     interfaceScalePct: 100,
     backgroundStyle: 'ambient',
@@ -291,7 +292,11 @@ export function loadPersistedState(): PersistedState {
         volumeLongPressSkip: parsed.librarySettings?.volumeLongPressSkip ?? false,
         otherAppAudioMode: resolveOtherAppAudioMode(parsed.librarySettings),
         ignoreAudioFocus: resolveOtherAppAudioMode(parsed.librarySettings) === 'ignore',
-        theme: { ...DEFAULT_LIBRARY_SETTINGS.theme, ...parsed.librarySettings?.theme },
+        theme: {
+          ...DEFAULT_LIBRARY_SETTINGS.theme,
+          ...parsed.librarySettings?.theme,
+          meshBeatPulse: parsed.librarySettings?.theme?.meshBeatPulse ?? true,
+        },
       },
       repeatMode: parsed.repeatMode || 'folder',
       recentlyPlayedIds: Array.isArray(parsed.recentlyPlayedIds)
@@ -417,6 +422,9 @@ export function parseLocalBackup(
               theme: {
                 ...DEFAULT_LIBRARY_SETTINGS.theme,
                 ...payload.librarySettings.theme,
+                meshBeatPulse:
+                  payload.librarySettings.theme?.meshBeatPulse ??
+                  DEFAULT_LIBRARY_SETTINGS.theme.meshBeatPulse,
               },
             };
           })()

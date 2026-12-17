@@ -18,9 +18,11 @@ import {
   Shuffle,
   SkipBack,
   SkipForward,
+  Sliders,
   StopCircle,
   X,
 } from 'lucide-react';
+import { getSystemAudioEffectsInfo, openSystemAudioEffectsPanel } from '../core/androidBridge';
 import type { ArtworkPalette } from '../core/artworkColors';
 import {
   canTapCoverForLyrics,
@@ -117,6 +119,7 @@ interface NowPlayingViewProps {
   onUpdateAmbientSound?: (
     patch: { ambientSoundMode?: AmbientSoundMode; ambientSoundVolumePct?: number }
   ) => void;
+  onUpdateDsp?: (patch: Partial<DspSettings>) => void;
   usbDacConnected?: boolean;
   onBack: () => void;
 }
@@ -205,6 +208,7 @@ export const NowPlayingView = memo(function NowPlayingView({
   onToggleVocalRemover,
   onOpenPocketGuard,
   onUpdateAmbientSound,
+  onUpdateDsp,
   usbDacConnected = false,
   onBack,
 }: NowPlayingViewProps) {
@@ -214,6 +218,7 @@ export const NowPlayingView = memo(function NowPlayingView({
   const [shareCardOpen, setShareCardOpen] = useState(false);
   const [layoutPickerOpen, setLayoutPickerOpen] = useState(false);
   const [showArtworkLyrics, setShowArtworkLyrics] = useState(false);
+  const [systemEqNotice, setSystemEqNotice] = useState<string | null>(null);
   const verticalTouchRef = useRef<{ x: number; y: number } | null>(null);
   const [marqueeState, setMarqueeState] = useState<{
     scrolling: boolean;
@@ -307,6 +312,12 @@ export const NowPlayingView = memo(function NowPlayingView({
       }
     };
   }, []);
+
+  useEffect(() => {
+    if (!systemEqNotice) return;
+    const t = window.setTimeout(() => setSystemEqNotice(null), 3200);
+    return () => window.clearTimeout(t);
+  }, [systemEqNotice]);
 
   useEffect(() => {
     const measureMarquee = () => {
@@ -1116,6 +1127,25 @@ export const NowPlayingView = memo(function NowPlayingView({
 
         <button
           type="button"
+          onClick={() => {
+            const opened = openSystemAudioEffectsPanel();
+            if (!opened) {
+              setSystemEqNotice(
+                'Phone System EQ panel launches on Android devices; opened Verspor EQ settings instead.'
+              );
+              onOpenEqualizerPanel();
+            }
+          }}
+          aria-label="Open Phone System Equalizer"
+          data-testid="np-system-eq-button"
+          title={getSystemAudioEffectsInfo()?.panelTitle ?? 'Phone System EQ'}
+          className={`flex h-11 w-11 items-center justify-center rounded-full transition-opacity hover:opacity-85 ${headerPillBtnClass}`}
+        >
+          <Sliders className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
+        </button>
+
+        <button
+          type="button"
           onClick={() => setShareCardOpen(true)}
           aria-label="Create lyric and track poster share card"
           title="Share Poster Card"
@@ -1138,6 +1168,11 @@ export const NowPlayingView = memo(function NowPlayingView({
           <Info className="h-5 w-5" style={{ color: accentColor }} aria-hidden="true" />
         </button>
       </div>
+      {systemEqNotice && (
+        <div className="pointer-events-none absolute top-full left-1/2 mt-2 -translate-x-1/2 whitespace-nowrap rounded-full border border-slate-200/80 dark:border-white/[0.12] bg-white/90 dark:bg-zinc-900/90 px-3.5 py-1.5 text-[11px] font-medium text-slate-800 dark:text-zinc-100 shadow-lg backdrop-blur-md">
+          {systemEqNotice}
+        </div>
+      )}
     </header>
   );
 
@@ -1851,6 +1886,7 @@ export const NowPlayingView = memo(function NowPlayingView({
         onToggleVocalRemover={onToggleVocalRemover}
         onOpenPocketGuard={onOpenPocketGuard}
         onUpdateAmbientSound={onUpdateAmbientSound}
+        onUpdateDsp={onUpdateDsp}
       />
 
       <LyricsSyncEditorModal

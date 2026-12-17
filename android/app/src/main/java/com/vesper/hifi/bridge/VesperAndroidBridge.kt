@@ -58,9 +58,7 @@ class VesperAndroidBridge(
   private val onSyncSystemBars: (bgHex: String, isLight: Boolean) -> Unit = { _, _ -> },
   private val onFetchHttpsGetAsync: (requestId: String, url: String) -> Unit = { _, _ -> },
   private val onSaveTextDownloadFile: (content: String, fileName: String, subFolder: String, mimeType: String) -> String = { _, _, _, _ -> "{\"ok\":false}" },
-  private val onShareTextFile: (content: String, fileName: String, title: String, mimeType: String) -> Boolean = { _, _, _, _ -> false },
-  private val onIsWidgetPinSupported: () -> Boolean = { false },
-  private val onRequestPinWidget: (widgetType: String) -> Boolean = { false }
+  private val onShareTextFile: (content: String, fileName: String, title: String, mimeType: String) -> Boolean = { _, _, _, _ -> false }
 ) {
   @JavascriptInterface
   fun hasAudioPermission(): Boolean {
@@ -170,22 +168,9 @@ class VesperAndroidBridge(
             .put("modelName", dev.productName?.toString() ?: "USB-C Audio DAC")
             .put("maxSampleRateHz", maxRate)
             .put("connectionType", "USB-C OTG")
+            .put("supportsNativeDsd", false)
+            .put("supportsDsdDop", false)
             .put("hasHardwareVolume", true)
-        )
-      } else if (
-        dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
-        (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-          (dev.type == AudioDeviceInfo.TYPE_BLE_HEADSET || dev.type == AudioDeviceInfo.TYPE_BLE_SPEAKER))
-      ) {
-        val rates = dev.sampleRates
-        val maxRate = rates.maxOrNull() ?: 96000
-        results.put(
-          JSONObject()
-            .put("id", "bt-${dev.id}")
-            .put("modelName", dev.productName?.toString() ?: "Bluetooth Audio Headset")
-            .put("maxSampleRateHz", maxRate)
-            .put("connectionType", "Bluetooth LDAC")
-            .put("hasHardwareVolume", false)
         )
       }
     }
@@ -200,8 +185,8 @@ class VesperAndroidBridge(
             .put("vendorId", udev.vendorId)
             .put("productId", udev.productId)
             .put("connectionType", "USB-C OTG")
-            .put("supportsNativeDsd", true)
-            .put("supportsDsdDop", true)
+            .put("supportsNativeDsd", false)
+            .put("supportsDsdDop", false)
             .put("hasHardwareVolume", true)
             .put("hasUsbHostPermission", usbMgr.hasPermission(udev))
         )
@@ -407,16 +392,6 @@ class VesperAndroidBridge(
   @JavascriptInterface
   fun shareTextFile(content: String, fileName: String, title: String, mimeType: String): Boolean {
     return onShareTextFile(content, fileName, title, mimeType)
-  }
-
-  @JavascriptInterface
-  fun isWidgetPinSupported(): Boolean {
-    return onIsWidgetPinSupported()
-  }
-
-  @JavascriptInterface
-  fun requestPinWidget(widgetType: String): Boolean {
-    return onRequestPinWidget(widgetType)
   }
 
   private fun isUsbAudioDevice(udev: UsbDevice): Boolean {

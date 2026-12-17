@@ -345,67 +345,122 @@ export const EqualizerView = memo(function EqualizerView({
         {/* Left 8 Columns: Dual EQ Engine + MSEB / Graphic EQ / Parametric EQ */}
         <div className="min-w-0 lg:col-span-8 rounded-3xl border border-slate-200 dark:border-white/[0.08] bg-white/85 dark:bg-[#11131b]/90 p-3.5 sm:p-5 md:p-6 backdrop-blur-md space-y-3.5">
           {/* Dual Equalizer Engine Toggle: Studio Headroom EQ vs Phone System EQ */}
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between rounded-2xl border border-slate-200/80 dark:border-white/[0.08] bg-slate-50/80 dark:bg-black/30 p-2.5 sm:px-3.5">
-            <div className="min-w-0">
-              <div className="text-xs font-semibold text-slate-900 dark:text-zinc-100">
-                Equalizer Engine
+          <div className="rounded-2xl border border-slate-200/80 dark:border-white/[0.08] bg-slate-50/80 dark:bg-black/30 p-2.5 sm:px-3.5 space-y-2.5">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-slate-900 dark:text-zinc-100">
+                  Equalizer Engine
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-zinc-400">
+                  {isSystemEq && !dsp.eqEnabled
+                    ? 'App EQ turned OFF — only your phone’s built-in System EQ / Dolby shapes sound.'
+                    : isSystemEq
+                    ? 'Uses Android phone built-in Equalizer hardware/system effect (clean OEM tuning).'
+                    : '64-bit Studio float EQ with cumulative anti-clipping headroom (zero bass crackle).'}
+                </div>
               </div>
-              <div className="text-[11px] text-slate-500 dark:text-zinc-400">
-                {isSystemEq
-                  ? 'Uses Android phone built-in Equalizer hardware/system effect (clean OEM tuning).'
-                  : '64-bit Studio float EQ with cumulative anti-clipping headroom (zero bass crackle).'}
+              <div
+                role="group"
+                aria-label="Equalizer processing engine"
+                className="grid grid-cols-2 shrink-0 rounded-xl border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-black/40 p-1 gap-1"
+              >
+                <button
+                  type="button"
+                  data-testid="eq-engine-studio"
+                  onClick={() =>
+                    onChangeDsp({
+                      pureMode: false,
+                      eqEnabled: true,
+                      equalizerEngine: 'studio',
+                    })
+                  }
+                  style={
+                    !isSystemEq && !dsp.pureMode
+                      ? { backgroundColor: accentColor, color: accentInkColor }
+                      : undefined
+                  }
+                  className={`min-h-[32px] rounded-lg px-2.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${
+                    !isSystemEq && !dsp.pureMode
+                      ? ''
+                      : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100'
+                  }`}
+                >
+                  Studio Headroom EQ
+                </button>
+                <button
+                  type="button"
+                  data-testid="eq-engine-system"
+                  onClick={() =>
+                    onChangeDsp({
+                      pureMode: false,
+                      eqEnabled: true,
+                      equalizerEngine: 'system',
+                    })
+                  }
+                  style={
+                    isSystemEq && dsp.eqEnabled && !dsp.pureMode
+                      ? { backgroundColor: accentColor, color: accentInkColor }
+                      : undefined
+                  }
+                  className={`min-h-[32px] rounded-lg px-2.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${
+                    isSystemEq && dsp.eqEnabled && !dsp.pureMode
+                      ? ''
+                      : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100'
+                  }`}
+                >
+                  Phone System EQ
+                </button>
               </div>
             </div>
-            <div
-              role="group"
-              aria-label="Equalizer processing engine"
-              className="grid grid-cols-2 shrink-0 rounded-xl border border-slate-200 dark:border-white/[0.08] bg-white dark:bg-black/40 p-1 gap-1"
-            >
+
+            <div className="flex items-center justify-between gap-3 border-t border-slate-200/70 dark:border-white/[0.06] pt-2.5">
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-slate-900 dark:text-zinc-100">
+                  Turn Off Verspor App EQ (Phone EQ Only)
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-zinc-400">
+                  Use this if your phone&apos;s built-in EQ already works and you want zero app EQ interference.
+                </div>
+              </div>
               <button
                 type="button"
-                data-testid="eq-engine-studio"
-                onClick={() =>
-                  onChangeDsp({
-                    pureMode: false,
-                    eqEnabled: true,
-                    equalizerEngine: 'studio',
-                  })
-                }
+                role="switch"
+                data-testid="eq-phone-only-switch"
+                aria-checked={isSystemEq && !dsp.eqEnabled && !dsp.pureMode}
+                onClick={() => {
+                  const currentlyOff = isSystemEq && !dsp.eqEnabled && !dsp.pureMode;
+                  if (currentlyOff) {
+                    onChangeDsp({
+                      pureMode: false,
+                      equalizerEngine: 'studio',
+                      eqEnabled: true,
+                    });
+                  } else {
+                    onChangeDsp({
+                      pureMode: false,
+                      equalizerEngine: 'system',
+                      eqEnabled: false,
+                      bassBoostDb: 0,
+                      loudnessEnabled: false,
+                      analogWarmthMode: 'off',
+                      virtualizerPct: 0,
+                      crossfeedPct: 0,
+                      mseb: { ...dsp.mseb, enabled: false },
+                    });
+                  }
+                }}
                 style={
-                  !isSystemEq && !dsp.pureMode
+                  isSystemEq && !dsp.eqEnabled && !dsp.pureMode
                     ? { backgroundColor: accentColor, color: accentInkColor }
                     : undefined
                 }
-                className={`min-h-[32px] rounded-lg px-2.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${
-                  !isSystemEq && !dsp.pureMode
+                className={`min-h-[34px] shrink-0 rounded-xl px-3 text-[11px] font-semibold transition-colors ${
+                  isSystemEq && !dsp.eqEnabled && !dsp.pureMode
                     ? ''
-                    : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100'
+                    : 'border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-white/[0.06] text-slate-700 dark:text-zinc-300'
                 }`}
               >
-                Studio Headroom EQ
-              </button>
-              <button
-                type="button"
-                data-testid="eq-engine-system"
-                onClick={() =>
-                  onChangeDsp({
-                    pureMode: false,
-                    eqEnabled: true,
-                    equalizerEngine: 'system',
-                  })
-                }
-                style={
-                  isSystemEq && !dsp.pureMode
-                    ? { backgroundColor: accentColor, color: accentInkColor }
-                    : undefined
-                }
-                className={`min-h-[32px] rounded-lg px-2.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${
-                  isSystemEq && !dsp.pureMode
-                    ? ''
-                    : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100'
-                }`}
-              >
-                Phone System EQ
+                {isSystemEq && !dsp.eqEnabled && !dsp.pureMode ? 'App EQ Off' : 'Use Phone Only'}
               </button>
             </div>
           </div>
@@ -463,7 +518,15 @@ export const EqualizerView = memo(function EqualizerView({
 
           {isSystemEq && !dsp.pureMode && (
             <div className="rounded-xl border border-slate-200 dark:border-white/[0.08] bg-slate-100/70 dark:bg-white/[0.04] px-3 py-2 text-[11px] text-slate-600 dark:text-zinc-300">
-              <strong>Phone System EQ active:</strong> 10-Band EQ and Bass Boost route through Android&apos;s native session Equalizer. Software MSEB/Parametric pre-amp is bypassed to prevent double-EQ distortion.
+              {!dsp.eqEnabled ? (
+                <>
+                  <strong>Phone EQ Only active:</strong> Verspor&apos;s in-app EQ, MSEB, Bass Boost, and virtualizer are completely off so only your phone&apos;s system equalizer processes audio.
+                </>
+              ) : (
+                <>
+                  <strong>Phone System EQ active:</strong> 10-Band EQ and Bass Boost route through Android&apos;s native session Equalizer. Software MSEB/Parametric pre-amp is bypassed to prevent double-EQ distortion.
+                </>
+              )}
             </div>
           )}
 

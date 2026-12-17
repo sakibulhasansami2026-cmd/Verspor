@@ -32,7 +32,6 @@ import {
 } from './core/artworkColors';
 import {
   checkNativeAudioPermission,
-  controlNativePlaybackOnAndroid,
   getNativeAppVersionInfo,
   getNativeUsbHardwareStatus,
   getPlatformScanMode,
@@ -84,10 +83,8 @@ import {
   createOutputAudioProfile,
   filterActiveLibrary,
   filterOutHiddenTracks,
-  getActiveLyricIndex,
   getContrastTextColor,
   getOutputProfileKey,
-  parseLrc,
   resolveEffectiveThemeMode,
   resolveNextPlaybackAction,
   resolveOtherAppAudioMode,
@@ -449,25 +446,6 @@ export default function App() {
     [activeTracks, queue, activeTrackId]
   );
 
-  const activeLyricText = useMemo(() => {
-    if (!currentTrack) return '';
-    const offsetMs = currentTrack.lyricsOffsetMs ?? 0;
-    const parsed = parseLrc(currentTrack.lrcLyrics, offsetMs);
-    if (parsed.length === 0) return '';
-    const idx = getActiveLyricIndex(parsed, currentTimeSec);
-    return idx >= 0 ? parsed[idx]?.text ?? '' : '';
-  }, [currentTrack, currentTimeSec]);
-
-  const lastSentWidgetLyricRef = useRef<string>('');
-  useEffect(() => {
-    const nextLine = activeLyricText.trim();
-    if (nextLine === lastSentWidgetLyricRef.current) return;
-    lastSentWidgetLyricRef.current = nextLine;
-    if (hasNativePlaybackEngine()) {
-      controlNativePlaybackOnAndroid('lyric', 0, { lyricLine: nextLine });
-    }
-  }, [activeLyricText]);
-
   const theme = persisted.librarySettings.theme;
   const effectiveThemeMode = resolveEffectiveThemeMode(theme.mode, systemPrefersDark);
   const activeMaterialPalette =
@@ -693,12 +671,17 @@ export default function App() {
     }
   }, [isPlaying, persisted.librarySettings.gaplessPlayback, currentTrack, queue]);
 
+  const isUsbDacConnected = Boolean(
+    detectedUsbDacs.some((d) => d.connectionType !== 'Bluetooth LDAC') ||
+      getNativeUsbHardwareStatus()?.usbConnected
+  );
+
   // Keep Android hardware volume key interception & pocket volume long-press skip in sync
   useEffect(() => {
     setNativeVolumeInterceptEnabled(
-      Boolean(detectedUsbDacs.length > 0 && activeDac.isDetectedLive && activeDac.usbExclusiveMode)
+      Boolean(isUsbDacConnected && activeDac.isDetectedLive && activeDac.usbExclusiveMode)
     );
-  }, [detectedUsbDacs.length, activeDac.isDetectedLive, activeDac.usbExclusiveMode]);
+  }, [isUsbDacConnected, activeDac.isDetectedLive, activeDac.usbExclusiveMode]);
 
   useEffect(() => {
     syncNativeVolumeLongPressSkip(Boolean(persisted.librarySettings.volumeLongPressSkip));
@@ -854,11 +837,12 @@ export default function App() {
     const syncUsbDacs = async () => {
       const report = await scanUsbDacsDetailed();
       if (!active) return;
-      setDetectedUsbDacs(report.devices);
+      const physicalDevices = report.devices.filter((d) => d.connectionType !== 'Bluetooth LDAC');
+      setDetectedUsbDacs(physicalDevices);
       setHasRedactedAudioOutputs(report.hasRedactedAudioOutputs);
 
-      if (report.devices.length > 0) {
-        const primary = report.devices[0];
+      if (physicalDevices.length > 0) {
+        const primary = physicalDevices[0];
         if (lastConnectedUsbIdRef.current !== primary.id) {
           lastConnectedUsbIdRef.current = primary.id;
           activateDetectedUsbDac(primary, true);
@@ -867,12 +851,13 @@ export default function App() {
         const wasConnected = lastConnectedUsbIdRef.current !== null;
         lastConnectedUsbIdRef.current = null;
         setUsbExclusiveBanner(null);
-        const shouldRevertLegacyUsbProfile =
-          hasNativePlaybackEngine() && activeDacRef.current.connectionType === 'USB-C OTG';
+        const shouldRevertLegacyUsbProfile = activeDacRef.current.connectionType === 'USB-C OTG';
         if (wasConnected || shouldRevertLegacyUsbProfile) {
           setPersisted((prev) => {
             const cleanedProfiles = prev.dacProfiles.map((d) =>
-              d.isDetectedLive ? { ...d, isDetectedLive: false } : d
+              d.isDetectedLive || d.connectionType === 'USB-C OTG'
+                ? { ...d, isDetectedLive: false, usbExclusiveMode: false }
+                : d
             );
             const hasInternal = cleanedProfiles.some((d) => d.id === 'internal-ldac');
             const targetId =
@@ -905,7 +890,7 @@ export default function App() {
   const handleConnectUsbDac = useCallback(async (): Promise<UsbPermissionAttemptResult> => {
     requestNativeUsbHardwareAccess();
     const attempt = await requestUsbDacPermissionDetailed();
-    if (attempt.device) {
+    if (attempt.device && attempt.device.connectionType !== 'Bluetooth LDAC') {
       lastConnectedUsbIdRef.current = attempt.device.id;
       setDetectedUsbDacs((prev) => [
         attempt.device!,
@@ -915,25 +900,27 @@ export default function App() {
       return attempt;
     }
     const report = await scanUsbDacsDetailed();
+    const physicalDevices = report.devices.filter((d) => d.connectionType !== 'Bluetooth LDAC');
     setHasRedactedAudioOutputs(report.hasRedactedAudioOutputs);
-    if (report.devices.length > 0) {
-      lastConnectedUsbIdRef.current = report.devices[0].id;
-      setDetectedUsbDacs(report.devices);
-      activateDetectedUsbDac(report.devices[0], true);
-      return { device: report.devices[0], reason: 'audiooutput-detected' };
+    if (physicalDevices.length > 0) {
+      lastConnectedUsbIdRef.current = physicalDevices[0].id;
+      setDetectedUsbDacs(physicalDevices);
+      activateDetectedUsbDac(physicalDevices[0], true);
+      return { device: physicalDevices[0], reason: 'audiooutput-detected' };
     }
     return attempt;
   }, [activateDetectedUsbDac]);
 
   const handleUnlockAudioLabels = useCallback(async (): Promise<number> => {
     const report = await unlockAudioOutputLabels();
-    setDetectedUsbDacs(report.devices);
+    const physicalDevices = report.devices.filter((d) => d.connectionType !== 'Bluetooth LDAC');
+    setDetectedUsbDacs(physicalDevices);
     setHasRedactedAudioOutputs(report.hasRedactedAudioOutputs);
-    if (report.devices.length > 0) {
-      lastConnectedUsbIdRef.current = report.devices[0].id;
-      activateDetectedUsbDac(report.devices[0], true);
+    if (physicalDevices.length > 0) {
+      lastConnectedUsbIdRef.current = physicalDevices[0].id;
+      activateDetectedUsbDac(physicalDevices[0], true);
     }
-    return report.devices.length;
+    return physicalDevices.length;
   }, [activateDetectedUsbDac]);
 
   const userInteractedPlaybackRef = useRef(false);
@@ -1290,7 +1277,6 @@ export default function App() {
             track: currentTrack,
             isPlaying,
             positionSec: clamped,
-            lyricLine: activeLyricText,
           });
         }
       }
@@ -1300,7 +1286,6 @@ export default function App() {
       currentTrack,
       activeTrackId,
       isPlaying,
-      activeLyricText,
       persisted.dsp.playbackSpeed,
       flushPlaybackSession,
     ]
@@ -1616,10 +1601,6 @@ export default function App() {
   useEffect(() => {
     const win = window as unknown as {
       __vesperHandleBack?: () => boolean;
-      __vesperOpenNowPlayingFromWidget?: () => void;
-    };
-    win.__vesperOpenNowPlayingFromWidget = () => {
-      setActiveSection('playing');
     };
     win.__vesperHandleBack = () => {
       if (pocketGuardOpen) {
@@ -1868,7 +1849,7 @@ export default function App() {
         clampedStep,
         activeDac.usbVendorId ?? 0,
         activeDac.usbProductId ?? 0,
-        activeDac.usbExclusiveMode
+        isUsbDacConnected && activeDac.usbExclusiveMode
       );
       setPersisted((prev) => ({
         ...prev,
@@ -1890,6 +1871,7 @@ export default function App() {
       isPlaying,
       currentTrack,
       activeDac,
+      isUsbDacConnected,
       showVolumeOverlay,
     ]
   );
@@ -2772,7 +2754,7 @@ export default function App() {
     if (section === 'equalizer' && !remoteConfig.enableEqualizer) {
       return;
     }
-    if (section === 'dac' && !remoteConfig.enableUsbDacMode) {
+    if (section === 'dac' && (!remoteConfig.enableUsbDacMode || !isUsbDacConnected)) {
       return;
     }
     if (section === 'equalizer' || section === 'dac') {
@@ -2915,6 +2897,7 @@ export default function App() {
         isPlaying={isPlaying}
         animationSpeedPct={theme.animationSpeedPct}
         heroAnimations={theme.heroAnimations}
+        meshBeatPulse={theme.meshBeatPulse !== false}
       />
 
       {/* Hidden zero-upload local folder input (Desktop/Browser directory scan) */}
@@ -3067,6 +3050,7 @@ export default function App() {
                 setSettingsSubPage('stats');
                 setActiveSection('settings');
               }}
+              usbDacConnected={isUsbDacConnected}
               playHistoryEntries={persisted.playHistoryEntries}
             />
           )}
@@ -3223,7 +3207,8 @@ export default function App() {
               }
               onOpenPocketGuard={() => setPocketGuardOpen(true)}
               onUpdateAmbientSound={(patch) => handleUpdateLibrarySettings(patch)}
-              usbDacConnected={Boolean(detectedUsbDacs.length > 0 || getNativeUsbHardwareStatus()?.usbConnected)}
+              onUpdateDsp={handleUpdateDsp}
+              usbDacConnected={isUsbDacConnected}
               onBack={() => setActiveSection(lastNonPlayerSectionRef.current)}
             />
           )}
@@ -3333,10 +3318,9 @@ export default function App() {
               onCheckUpdates={() => void refreshRemoteConfig()}
               onInstallUpdate={handleInstallAppUpdate}
               backupStatusMessage={backupStatusMessage}
-              currentTrack={currentTrack}
-              isPlaying={isPlaying}
               hiddenTrackCount={(persisted.hiddenTrackIds ?? []).length}
               onUnhideAllTracks={handleUnhideAllTracks}
+              usbDacConnected={isUsbDacConnected}
             />
           )}
         </main>
@@ -3351,11 +3335,11 @@ export default function App() {
             dsp={persisted.dsp}
             accentColor={effectiveAccent}
             accentInkColor={accentInkColor}
-            usbDacConnected={Boolean(detectedUsbDacs.length > 0 || getNativeUsbHardwareStatus()?.usbConnected)}
+            usbDacConnected={isUsbDacConnected}
             onOpenNowPlaying={() => setActiveSection('playing')}
             onTogglePlay={handleTogglePlay}
             onNext={handleNext}
-            onOpenDac={() => setActiveSection('dac')}
+            onOpenDac={() => handleNavigateSection('dac')}
           />
         )}
 
@@ -3391,9 +3375,7 @@ export default function App() {
           visible={volumeOverlayVisible}
           dac={activeDac}
           accentColor={effectiveAccent}
-          uacActive={Boolean(
-            detectedUsbDacs.length > 0 || getNativeUsbHardwareStatus()?.usbConnected
-          )}
+          uacActive={isUsbDacConnected}
         />
 
         {/* Confirm Loud Volume Guard Modal */}

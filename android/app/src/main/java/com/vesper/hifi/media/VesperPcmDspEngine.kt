@@ -1211,9 +1211,9 @@ class VesperPcmDspEngine(
     val bal = cfg.balance.coerceIn(-1.0, 1.0)
     val balGainL = if (bal > 0.0) (1.0 - bal).coerceIn(0.0, 1.0) else 1.0
     val balGainR = if (bal < 0.0) (1.0 + bal).coerceIn(0.0, 1.0) else 1.0
-    // In Pure Mode or when DAC handles hardware gain, never overdrive digital 0dBFS samples into clipping/limiter distortion
-    val boostDb = if (cfg.pureMode) 0.0 else cfg.maxVolumeBoostDb.coerceIn(0.0, 6.0)
-    val extraBoostLin = if (boostDb > 0.05) 10.0.pow(boostDb / 20.0) else 1.0
+    // No fake software volume overdrive above 0dBFS
+    val boostDb = 0.0
+    val extraBoostLin = 1.0
     val targetDuck = duckGainFactor.coerceIn(0.05, 1.0)
     smoothedDuckFactor += (targetDuck - smoothedDuckFactor) * 0.14
     if (abs(targetDuck - smoothedDuckFactor) < 0.002) {
@@ -1281,14 +1281,15 @@ class VesperPcmDspEngine(
             r = tmp
           }
 
-          if (cfg.virtualizerPct > 0.5) {
+          val phoneEqOnly = useSystemEq && !cfg.eqEnabled
+          if (!phoneEqOnly && cfg.virtualizerPct > 0.5) {
             val mid = 0.5 * (l + r)
             val side = 0.5 * (l - r) * virtWidth
             l = mid + side
             r = mid - side
           }
 
-          if (cfMix > 0.001) {
+          if (!phoneEqOnly && cfMix > 0.001) {
             cfLpfL += cfAlpha * (l - cfLpfL)
             cfLpfR += cfAlpha * (r - cfLpfR)
             val readIdx = (delayIdx - delaySamples + delayBufL.size) % delayBufL.size

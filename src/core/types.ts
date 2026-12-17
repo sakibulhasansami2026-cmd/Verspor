@@ -262,6 +262,7 @@ export interface ThemeSettings {
   customFontName: string | null;
   customFontDataUrl: string | null;
   heroAnimations: boolean;
+  meshBeatPulse?: boolean;
   animationSpeedPct: number; // 50..150
   interfaceScalePct: number; // 85..110
   backgroundStyle?: BackgroundStyle;

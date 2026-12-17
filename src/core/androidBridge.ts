@@ -126,8 +126,6 @@ export interface VesperAndroidBridgeApi {
   fetchHttpsGetAsync?: (requestId: string, url: string) => void;
   saveTextDownloadFile?: (content: string, fileName: string, subFolder: string, mimeType: string) => string;
   shareTextFile?: (content: string, fileName: string, title: StringOrStr, mimeType: string) => boolean;
-  isWidgetPinSupported?: () => boolean;
-  requestPinWidget?: (widgetType: string) => boolean;
 }
 
 type StringOrStr = string;
@@ -437,7 +435,7 @@ export function playNativeQueueOnAndroid(params: {
 }
 
 export function controlNativePlaybackOnAndroid(
-  action: 'play' | 'pause' | 'toggle' | 'seek' | 'jump' | 'next' | 'prev' | 'speed' | 'dsp' | 'sleepfade' | 'stop' | 'lyric',
+  action: 'play' | 'pause' | 'toggle' | 'seek' | 'jump' | 'next' | 'prev' | 'speed' | 'dsp' | 'sleepfade' | 'stop',
   value = 0,
   extra?: Record<string, unknown>
 ): boolean {
@@ -466,7 +464,6 @@ export function notifyNativePlaybackState(params: {
   track: Track | null;
   isPlaying: boolean;
   positionSec: number;
-  lyricLine?: string;
 }): void {
   const bridge = getAndroidBridge();
   if (!bridge?.updateMediaNotification) return;
@@ -481,7 +478,6 @@ export function notifyNativePlaybackState(params: {
         specLine: params.track
           ? `${params.track.codec} · ${params.track.codec === 'DSD' ? '1-bit' : `${params.track.bitDepth}bit`} · ${formatSampleRate(params.track.sampleRateHz)}`
           : '',
-        ...(params.lyricLine !== undefined ? { lyricLine: params.lyricLine } : {}),
         durationSec: params.track?.durationSec ?? 0,
         positionSec: params.positionSec,
         isPlaying: params.isPlaying,
@@ -786,28 +782,6 @@ export function shareNativeTextFile(params: {
     return Boolean(
       bridge.shareTextFile(params.content, params.fileName, params.title, params.mimeType)
     );
-  } catch {
-    return false;
-  }
-}
-
-export type NativeWidgetKind = 'compact' | 'artwork' | 'studio' | 'mini';
-
-export function isNativeWidgetPinSupported(): boolean {
-  const bridge = getAndroidBridge();
-  if (!bridge?.isWidgetPinSupported) return false;
-  try {
-    return Boolean(bridge.isWidgetPinSupported());
-  } catch {
-    return false;
-  }
-}
-
-export function requestPinNativeWidget(kind: NativeWidgetKind): boolean {
-  const bridge = getAndroidBridge();
-  if (!bridge?.requestPinWidget) return false;
-  try {
-    return Boolean(bridge.requestPinWidget(kind));
   } catch {
     return false;
   }

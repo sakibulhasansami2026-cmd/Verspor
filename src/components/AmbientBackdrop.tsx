@@ -13,6 +13,7 @@ interface AmbientBackdropProps {
   isPlaying: boolean;
   animationSpeedPct: number;
   heroAnimations?: boolean;
+  meshBeatPulse?: boolean;
 }
 
 function hexToRgbTuple(hex: string): [number, number, number] {
@@ -36,6 +37,7 @@ export function AmbientBackdrop({
   isPlaying,
   animationSpeedPct,
   heroAnimations = true,
+  meshBeatPulse = true,
 }: AmbientBackdropProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const animStateRef = useRef({
@@ -110,7 +112,7 @@ export function AmbientBackdrop({
       const userSpeed = Math.max(0.5, Math.min(1.6, (animationSpeedPct || 100) / 100));
       const motionRate = heroAnimations ? (isPlaying ? 1.0 : 0.34) * userSpeed : 0.14;
 
-      if (isPlaying) {
+      if (isPlaying && meshBeatPulse) {
         const { left, right } = vesperAudio.getReactiveBeatLevels(now);
         const peak = Math.max(left, right);
         const harmonic = 0.26 + 0.14 * Math.sin(now * 0.0026) + 0.08 * Math.cos(now * 0.0044);
@@ -120,6 +122,11 @@ export function AmbientBackdrop({
         state.kick = Math.max(0, state.smoothed - state.slowAvg);
         const stereoTarget = Math.max(-1, Math.min(1, (right - left) * 2.2));
         state.stereo = state.stereo * 0.72 + stereoTarget * 0.28;
+      } else if (!meshBeatPulse) {
+        state.smoothed = 0;
+        state.slowAvg = 0;
+        state.kick = 0;
+        state.stereo = 0;
       } else {
         const idleBreath = 0.14 + 0.06 * Math.sin(now * 0.0014);
         state.smoothed = state.smoothed * 0.9 + idleBreath * 0.1;
@@ -127,7 +134,7 @@ export function AmbientBackdrop({
         state.stereo = state.stereo * 0.85;
       }
 
-      const beat = Math.min(1, state.smoothed * 0.78 + state.kick * 1.55);
+      const beat = meshBeatPulse ? Math.min(1, state.smoothed * 0.78 + state.kick * 1.55) : 0;
       state.phase += dtSec * (0.58 + beat * 0.72) * motionRate;
       const p = state.phase;
 
@@ -238,7 +245,7 @@ export function AmbientBackdrop({
       window.removeEventListener('resize', syncCanvasDims);
       window.cancelAnimationFrame(rafId);
     };
-  }, [backgroundStyle, c1, c2, c3, cAccent, isLight, isAmoled, isPlaying, animationSpeedPct, heroAnimations]);
+  }, [backgroundStyle, c1, c2, c3, cAccent, isLight, isAmoled, isPlaying, animationSpeedPct, heroAnimations, meshBeatPulse]);
 
   if (backgroundStyle === 'wallpaper' && customWallpaperDataUrl) {
     return (

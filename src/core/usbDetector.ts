@@ -1,4 +1,4 @@
-import { getNativeAndroidUsbDacs } from './androidBridge';
+import { getNativeAndroidUsbDacs, hasNativePlaybackEngine } from './androidBridge';
 import type { DacDeviceProfile } from './types';
 
 export interface DetectedUsbDac {
@@ -86,6 +86,22 @@ const EXTERNAL_AUDIO_LABEL_HINTS = [
   'hi-res',
 ];
 
+export function isLikelyBluetoothAudioLabel(label: string): boolean {
+  const lower = label.trim().toLowerCase();
+  if (!lower) return false;
+  return (
+    lower.includes('bluetooth') ||
+    lower.includes('a2dp') ||
+    lower.includes('ldac') ||
+    lower.includes('aptx') ||
+    lower.includes('airpods') ||
+    lower.includes('galaxy buds') ||
+    lower.includes('tws') ||
+    lower.includes('ble ') ||
+    lower.includes('wireless')
+  );
+}
+
 export function isLikelyExternalUsbAudioLabel(label: string): boolean {
   const lower = label.trim().toLowerCase();
   if (!lower) return false;
@@ -94,7 +110,8 @@ export function isLikelyExternalUsbAudioLabel(label: string): boolean {
     lower === 'communications' ||
     lower.includes('built-in') ||
     lower.includes('internal speaker') ||
-    lower.includes('phone earpiece')
+    lower.includes('phone earpiece') ||
+    isLikelyBluetoothAudioLabel(lower)
   ) {
     return false;
   }
@@ -115,40 +132,32 @@ export function inferDacCapabilities(
   let chipsetHint = vendorPreset?.chipset ?? 'UAC2 Isochronous Audio DAC';
   let maxSampleRateHz = vendorPreset?.maxRate ?? 384000;
   let maxBitDepth: 24 | 32 = 32;
-  let supportsNativeDsd = vendorPreset?.nativeDsd ?? true;
-  let supportsDsdDop = true;
+  const supportsNativeDsd = false;
+  const supportsDsdDop = false;
   let hasHardwareVolume = true;
 
   if (lower.includes('ka17') || lower.includes('fiio')) {
     chipsetHint = 'ESS ES9069Q · XMOS XU316';
     maxSampleRateHz = 768000;
-    supportsNativeDsd = true;
   } else if (lower.includes('dawn') || lower.includes('moondrop') || lower.includes('cs43131')) {
     chipsetHint = 'Dual Cirrus Logic CS43131';
     maxSampleRateHz = 384000;
-    supportsNativeDsd = false;
   } else if (lower.includes('ibasso') || lower.includes('dc0')) {
     chipsetHint = 'Dual CS43131 / Sabre UAC2';
     maxSampleRateHz = 384000;
-    supportsNativeDsd = true;
   } else if (lower.includes('shanling') || lower.includes('ua')) {
     chipsetHint = 'ESS ES9039Q2M / ES9069Q';
     maxSampleRateHz = 384000;
-    supportsNativeDsd = true;
   } else if (lower.includes('apple') || lower.includes('cs46l41') || lower.includes('3.5mm')) {
     chipsetHint = 'Fixed-Gain USB-C DAC';
     maxSampleRateHz = 48000;
     maxBitDepth = 24;
-    supportsDsdDop = false;
-    supportsNativeDsd = false;
     hasHardwareVolume = false;
   } else if (lower.includes('cx31993') || lower.includes('alc5686')) {
     chipsetHint = lower.includes('cx31993')
       ? 'Conexant CX31993 32-bit DAC'
       : 'Realtek ALC5686 32-bit DAC';
     maxSampleRateHz = 384000;
-    supportsNativeDsd = false;
-    supportsDsdDop = false;
   }
 
   return {
@@ -195,28 +204,33 @@ export async function scanUsbDacsDetailed(): Promise<UsbScanReport> {
   const seenNames = new Set<string>();
   let hasRedactedAudioOutputs = false;
 
-  // 0. Native Android APK AudioManager / UsbManager query
+  // 0. Native Android APK AudioManager / UsbManager query (strictly physical USB-C OTG devices)
+  const nativeAndroid = hasNativePlaybackEngine();
   const nativeDacs = await getNativeAndroidUsbDacs();
   for (const nd of nativeDacs) {
-    const isBt = nd.connectionType === 'Bluetooth LDAC';
+    if (nd.connectionType === 'Bluetooth LDAC' || isLikelyBluetoothAudioLabel(nd.modelName)) {
+      continue;
+    }
     const caps = inferDacCapabilities(nd.modelName, nd.manufacturer, nd.vendorId, nd.productId);
     const key = caps.modelName.toLowerCase();
     seenNames.add(key);
     found.push({
       ...caps,
       id: nd.id || `android-usb-${key.replace(/[^a-z0-9]+/g, '-')}`,
-      chipsetHint: isBt ? 'Bluetooth A2DP / LDAC / aptX Wireless Audio' : caps.chipsetHint,
-      manufacturer: isBt ? 'Bluetooth Wireless' : caps.manufacturer,
       maxSampleRateHz: nd.maxSampleRateHz ?? caps.maxSampleRateHz,
-      supportsNativeDsd: isBt ? false : (nd.supportsNativeDsd ?? caps.supportsNativeDsd),
-      supportsDsdDop: isBt ? false : (nd.supportsDsdDop ?? caps.supportsDsdDop),
+      supportsNativeDsd: false,
+      supportsDsdDop: false,
       hasHardwareVolume: nd.hasHardwareVolume ?? caps.hasHardwareVolume,
-      connectionType: nd.connectionType ?? 'USB-C OTG',
+      connectionType: 'USB-C OTG',
       source: 'android-native',
     });
   }
 
-  // 1. Browser MediaDevices audiooutput (automatic plug-in detection)
+  if (nativeAndroid) {
+    return { devices: found, hasRedactedAudioOutputs: false, webUsbSupported: false };
+  }
+
+  // 1. Browser MediaDevices audiooutput (Desktop / Web Preview only)
   if (navigator.mediaDevices?.enumerateDevices) {
     try {
       const devices = await navigator.mediaDevices.enumerateDevices();
@@ -441,25 +455,25 @@ export function buildProfileFromDetectedDac(
       : 'Path A (Android 14+ Bit-Perfect Mixer)',
     maxSampleRateHz: existing?.maxSampleRateHz ?? detected.maxSampleRateHz,
     maxBitDepth: existing?.maxBitDepth ?? detected.maxBitDepth,
-    supportsDsdDop: detected.supportsDsdDop,
-    supportsNativeDsd: detected.supportsNativeDsd,
+    supportsDsdDop: false,
+    supportsNativeDsd: false,
     hasHardwareVolume: detected.hasHardwareVolume,
     minDb: existing?.minDb ?? -60,
     maxDb: existing?.maxDb ?? 0,
     resDb: existing?.resDb ?? 0.5,
     currentDb: existing?.currentDb ?? -18,
     volumeStep: existing?.volumeStep ?? 72,
-    maxVolumeBoostDb: existing?.maxVolumeBoostDb ?? 0,
-    gainMode: existing?.gainMode ?? 'high',
-    usbExclusiveMode: isBt ? false : true,
-    bitPerfectEnabled: isBt ? false : true,
+    maxVolumeBoostDb: 0,
+    gainMode: 'low',
+    usbExclusiveMode: !isBt,
+    bitPerfectEnabled: !isBt,
     sampleRateAutoSwitch: !isBt,
-    dsdMode: detected.supportsNativeDsd ? 'native' : detected.supportsDsdDop ? 'dop' : 'pcm',
+    dsdMode: 'pcm',
     digitalFilter: existing?.digitalFilter ?? 'minimum-phase',
     usbBufferMs: existing?.usbBufferMs ?? 20,
     usbVendorId: detected.vendorId,
     usbProductId: detected.productId,
     sinkDeviceId: detected.sinkDeviceId,
-    isDetectedLive: true,
+    isDetectedLive: !isBt,
   };
 }

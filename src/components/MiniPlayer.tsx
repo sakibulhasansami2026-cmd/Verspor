@@ -144,21 +144,23 @@ export const MiniPlayer = memo(function MiniPlayer({
             <span className="hidden sm:inline"> / {formatDuration(track.durationSec)}</span>
           </span>
 
-          <button
-            type="button"
-            onClick={onOpenDac}
-            aria-label={`DAC volume step ${dac.volumeStep} of 100`}
-            className={`hidden lg:inline-flex min-h-[36px] items-center gap-1.5 ${
-              isObsidian || isWalkman ? 'rounded-md' : 'rounded-full'
-            } px-3 font-mono text-xs tabular-nums text-slate-800 dark:text-zinc-100 ${
-              isMaterial
-                ? 'border border-[var(--mat-border)] bg-[var(--mat-card-alt)] hover:opacity-90'
-                : 'border border-slate-200 dark:border-white/[0.1] bg-slate-100/80 dark:bg-white/[0.06] hover:bg-slate-200/70 dark:hover:bg-white/[0.12]'
-            }`}
-          >
-            <Volume2 className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
-            <span>{dac.volumeStep}/100</span>
-          </button>
+          {usbDacConnected && (
+            <button
+              type="button"
+              onClick={onOpenDac}
+              aria-label={`DAC volume step ${dac.volumeStep} of 100`}
+              className={`hidden lg:inline-flex min-h-[36px] items-center gap-1.5 ${
+                isObsidian || isWalkman ? 'rounded-md' : 'rounded-full'
+              } px-3 font-mono text-xs tabular-nums text-slate-800 dark:text-zinc-100 ${
+                isMaterial
+                  ? 'border border-[var(--mat-border)] bg-[var(--mat-card-alt)] hover:opacity-90'
+                  : 'border border-slate-200 dark:border-white/[0.1] bg-slate-100/80 dark:bg-white/[0.06] hover:bg-slate-200/70 dark:hover:bg-white/[0.12]'
+              }`}
+            >
+              <Volume2 className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
+              <span>{dac.volumeStep}/100</span>
+            </button>
+          )}
 
           <button
             type="button"

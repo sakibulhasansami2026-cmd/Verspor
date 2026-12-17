@@ -598,6 +598,33 @@ export function resolveEffectiveDsp(
     };
   }
 
+  const isPhoneEqOnly = (dsp.equalizerEngine ?? 'studio') === 'system' && !dsp.eqEnabled;
+  if (isPhoneEqOnly) {
+    return {
+      eqActive: false,
+      eqMode: dsp.eqMode,
+      effectiveBandGains: new Array(10).fill(0),
+      effectiveBassBoostDb: 0,
+      effectiveBalance: 0,
+      effectiveCrossfadeSec: dsp.crossfadeSec,
+      effectiveReplayGainDb: 0,
+      effectivePreampDb: 0,
+      effectiveCrossfeedPct: 0,
+      effectiveVirtualizerPct: 0,
+      effectivePitchSemitones: 0,
+      effectiveReverbPreset: 'off',
+      effectiveReverbWetPct: 0,
+      effectiveAnalogWarmthMode: 'off',
+      vocalRemoverEnabled: Boolean(dsp.vocalRemoverEnabled),
+      loudnessEnabled: false,
+      limiterEnabled: dsp.limiterEnabled,
+      msebFilters: [],
+      channelSwap: dsp.channelSwap,
+      monoMode: dsp.monoMode,
+      isBitPerfectPath: false,
+    };
+  }
+
   let rgDb = 0;
   if (track && dsp.replayGainMode === 'track') {
     rgDb = track.replayGainTrackDb;
@@ -605,7 +632,6 @@ export function resolveEffectiveDsp(
     rgDb = track.replayGainAlbumDb;
   }
 
-  const gainBoostFactor = dac.hasHardwareVolume || dac.usbExclusiveMode ? 0 : dac.gainMode === 'high' ? 2.0 : 0;
   const effectivePreamp = dsp.autoPreamp ? computeAutoPreampDb(dsp) : dsp.preampDb;
   const rawPitch = Number.isFinite(dsp.pitchSemitones) ? dsp.pitchSemitones : 0;
   const effectivePitchSemitones = Math.max(-12, Math.min(12, Math.round(rawPitch * 2) / 2));
@@ -623,7 +649,7 @@ export function resolveEffectiveDsp(
     effectiveBassBoostDb: dsp.bassBoostDb,
     effectiveBalance: dsp.balance,
     effectiveCrossfadeSec: dsp.crossfadeSec,
-    effectiveReplayGainDb: rgDb + gainBoostFactor,
+    effectiveReplayGainDb: rgDb,
     effectivePreampDb: effectivePreamp,
     effectiveCrossfeedPct: Math.max(dsp.crossfeedPct, dsp.mseb.enabled ? dsp.mseb.soundstage : 0),
     effectiveVirtualizerPct: Math.max(dsp.virtualizerPct ?? 0, dsp.mseb.enabled ? Math.round((dsp.mseb.soundstage ?? 0) * 0.65) : 0),
