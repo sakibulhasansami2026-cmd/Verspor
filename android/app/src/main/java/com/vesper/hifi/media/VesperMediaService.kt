@@ -9,6 +9,7 @@ import android.bluetooth.BluetoothA2dp
 import android.bluetooth.BluetoothHeadset
 import android.bluetooth.BluetoothProfile
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
@@ -34,6 +35,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
@@ -43,6 +45,7 @@ import android.util.Size
 import androidx.core.app.NotificationCompat
 import androidx.media.VolumeProviderCompat
 import androidx.media.app.NotificationCompat.MediaStyle
+import androidx.media.session.MediaButtonReceiver
 import com.vesper.hifi.MainActivity
 import com.vesper.hifi.R
 import com.vesper.hifi.usb.UsbUacHardwareController
@@ -96,6 +99,7 @@ class VesperMediaService : Service() {
   private var usingDspEngine = true
   private var nativePlaybackActive = false
   private var isPrepared = false
+  private var mediaPlayerHasCustomParams = false
   private var gaplessPlayback = true
 
   private val queue: MutableList<NativeTrack> = mutableListOf()
@@ -103,6 +107,11 @@ class VesperMediaService : Service() {
   private var repeatMode: String = "folder"
   private var shuffleEnabled: Boolean = false
   private var playbackSpeed: Float = 1.0f
+
+  private fun sanitizePlaybackSpeed(raw: Double, fallback: Float = 1.0f): Float {
+    val safeFallback = if (fallback.isFinite()) fallback.coerceIn(0.5f, 2.0f) else 1.0f
+    return if (raw.isFinite()) raw.toFloat().coerceIn(0.5f, 2.0f) else safeFallback
+  }
   private var pureMode: Boolean = true
   private var bandGainsDb: DoubleArray = DoubleArray(10) { 0.0 }
   private var currentDspConfig = VesperPcmDspEngine.DspConfig()
@@ -131,11 +140,21 @@ class VesperMediaService : Service() {
   private var lastTrackId: String? = null
   private var lastTitle: String? = null
   private var lastArtist: String? = null
+  private var lastAlbum: String? = null
   private var lastArtUrl: String? = null
   private var lastSpecLine: String = ""
   private var cachedBitmap: Bitmap? = null
   private var fallbackBrandBitmap: Bitmap? = null
   private var isForegroundStarted = false
+  private var lastPlaybackStateUpdateMs: Long = 0L
+  private var lastPlaybackStatePlaying: Boolean? = null
+  private var lastNotifiedTrackId: String? = null
+  private var lastNotifiedTitle: String? = null
+  private var lastNotifiedArtist: String? = null
+  private var lastNotifiedAlbum: String? = null
+  private var lastNotifiedPlaying: Boolean? = null
+  private var lastNotifiedArtwork: Bitmap? = null
+  private var lastNotifiedDurationMs: Long = -1L
 
   private fun resolveFocusMode(): String {
     return when (otherAppAudioMode) {
@@ -285,7 +304,7 @@ class VesperMediaService : Service() {
   private val positionSyncRunnable = object : Runnable {
     override fun run() {
       if (nativePlaybackActive && desiredPlaying && isPrepared) {
-        publishCurrentNativeState(notifyUi = true)
+        publishCurrentNativeState(notifyUi = true, forceStateSync = false)
       }
       if (nativePlaybackActive && desiredPlaying) {
         mainHandler.postDelayed(this, 80L)
@@ -314,7 +333,16 @@ class VesperMediaService : Service() {
     }
     ensureChannel()
 
-    mediaSession = MediaSessionCompat(this, "VersporHiFiSession").apply {
+    val mbrComponent = ComponentName(this, VesperMediaButtonReceiver::class.java)
+    val mediaButtonPi = PendingIntent.getBroadcast(
+      this,
+      100,
+      Intent(Intent.ACTION_MEDIA_BUTTON).setComponent(mbrComponent),
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+
+    mediaSession = MediaSessionCompat(this, "VersporHiFiSession", mbrComponent, mediaButtonPi).apply {
+      setMediaButtonReceiver(mediaButtonPi)
       setCallback(object : MediaSessionCompat.Callback() {
         override fun onPlay() {
           if (nativePlaybackActive && currentTrack() != null) {
@@ -375,7 +403,13 @@ class VesperMediaService : Service() {
 
   override fun onBind(intent: Intent?): IBinder = binder
 
-  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+  fun handleBroadcastAction(intent: Intent) {
+    mainHandler.post {
+      dispatchIntentAction(intent)
+    }
+  }
+
+  private fun dispatchIntentAction(intent: Intent?) {
     when (intent?.action) {
       ACTION_PREV -> {
         if (nativePlaybackActive) skipPrevNative() else onMediaAction?.invoke("prev", null)
@@ -390,7 +424,14 @@ class VesperMediaService : Service() {
         if (nativePlaybackActive) pauseNative(userInitiated = true) else onMediaAction?.invoke("pause", null)
         stopForegroundCompat()
       }
+      Intent.ACTION_MEDIA_BUTTON -> {
+        MediaButtonReceiver.handleIntent(mediaSession, intent)
+      }
     }
+  }
+
+  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    dispatchIntentAction(intent)
     return START_NOT_STICKY
   }
 
@@ -401,12 +442,13 @@ class VesperMediaService : Service() {
       val track = currentTrack()
       if (track != null) {
         publishMetadataAndNotification(
-          track.title,
-          track.artist,
-          track.album,
-          currentDurationMs(track),
-          true,
-          cachedBitmap
+          trackId = track.id,
+          title = track.title,
+          artist = track.artist,
+          album = track.album,
+          durationMs = currentDurationMs(track),
+          isPlaying = true,
+          artwork = cachedBitmap
         )
       }
     } else {
@@ -483,7 +525,7 @@ class VesperMediaService : Service() {
     currentIndex = startIndex.coerceIn(0, queue.size - 1)
     repeatMode = mode.ifBlank { "folder" }
     shuffleEnabled = shuffle
-    playbackSpeed = speed.coerceIn(0.5f, 2.0f)
+    playbackSpeed = sanitizePlaybackSpeed(speed.toDouble(), 1.0f)
     pureMode = isPureMode
     parseBandGains(bandGainsJson)
 
@@ -549,7 +591,7 @@ class VesperMediaService : Service() {
           try {
             val obj = JSONObject(extraJson)
             pureMode = obj.optBoolean("pureMode", pureMode)
-            playbackSpeed = obj.optDouble("speed", playbackSpeed.toDouble()).toFloat().coerceIn(0.5f, 2.0f)
+            playbackSpeed = sanitizePlaybackSpeed(obj.optDouble("speed", playbackSpeed.toDouble()), playbackSpeed)
             if (obj.has("bandGains")) {
               parseBandGains(obj.getJSONArray("bandGains").toString())
             }
@@ -580,7 +622,7 @@ class VesperMediaService : Service() {
         return true
       }
       "speed" -> {
-        playbackSpeed = value.toFloat().coerceIn(0.5f, 2.0f)
+        playbackSpeed = sanitizePlaybackSpeed(value, playbackSpeed)
         currentDspConfig = currentDspConfig.copy(speed = playbackSpeed)
         applyActiveDspAndParams()
         publishCurrentNativeState(notifyUi = false)
@@ -590,7 +632,7 @@ class VesperMediaService : Service() {
         try {
           val obj = JSONObject(extraJson)
           pureMode = obj.optBoolean("pureMode", pureMode)
-          playbackSpeed = obj.optDouble("speed", playbackSpeed.toDouble()).toFloat().coerceIn(0.5f, 2.0f)
+          playbackSpeed = sanitizePlaybackSpeed(obj.optDouble("speed", playbackSpeed.toDouble()), playbackSpeed)
           if (obj.has("bandGains")) {
             parseBandGains(obj.getJSONArray("bandGains").toString())
           }
@@ -807,6 +849,7 @@ class VesperMediaService : Service() {
     val durSec = if (track != null) currentDurationMs(track) / 1000.0 else 0.0
     val telemetry = if (usingDspEngine && isPrepared) dspEngine.getStreamTelemetry() else null
     val rms = if (usingDspEngine && isPrepared) dspEngine.getStereoRms() else Pair(0.0, 0.0)
+    val peak = if (usingDspEngine && isPrepared) dspEngine.getStereoPeak() else Pair(0.0, 0.0)
     return JSONObject()
       .put("nativeActive", nativePlaybackActive)
       .put("trackId", track?.id ?: JSONObject.NULL)
@@ -829,6 +872,8 @@ class VesperMediaService : Service() {
       .put("mixerModeLabel", if (usingDspEngine && isPrepared) dspEngine.getMixerModeLabel() else JSONObject.NULL)
       .put("rmsL", rms.first)
       .put("rmsR", rms.second)
+      .put("peakL", peak.first)
+      .put("peakR", peak.second)
       .toString()
   }
 
@@ -995,10 +1040,13 @@ class VesperMediaService : Service() {
           preparedMp.seekTo(pendingSeekMs.coerceIn(0, maxMs))
         }
         pendingSeekMs = 0
-        applyMediaPlayerParamsAndEq(preparedMp)
         if (desiredPlaying) {
           preparedMp.start()
+          applyMediaPlayerParamsAndEq(preparedMp)
           startPositionLoop()
+        } else {
+          openAudioEffectSession(preparedMp.audioSessionId)
+          syncSystemEqualizerForSession(preparedMp.audioSessionId)
         }
         publishCurrentNativeState(notifyUi = true)
       }
@@ -1060,9 +1108,9 @@ class VesperMediaService : Service() {
     if (mp != null && isPrepared) {
       try {
         if (!mp.isPlaying) {
-          applyMediaPlayerParamsAndEq(mp)
           mp.start()
         }
+        applyMediaPlayerParamsAndEq(mp)
         startPositionLoop()
         publishCurrentNativeState(notifyUi = true)
       } catch (_: Exception) {
@@ -1129,7 +1177,7 @@ class VesperMediaService : Service() {
     }
     updateMediaSessionVolumeRouting()
     releaseWakeLock()
-    publishCurrentNativeState(notifyUi = true)
+    publishCurrentNativeState(notifyUi = true, forceStateSync = true)
   }
 
   private fun seekNativeMs(targetMs: Int) {
@@ -1145,7 +1193,7 @@ class VesperMediaService : Service() {
           dspEngine.resume()
         }
       }
-      publishCurrentNativeState(notifyUi = true)
+      publishCurrentNativeState(notifyUi = true, forceStateSync = true)
       return
     }
 
@@ -1159,7 +1207,7 @@ class VesperMediaService : Service() {
       } catch (_: Exception) {
       }
     }
-    publishCurrentNativeState(notifyUi = true)
+    publishCurrentNativeState(notifyUi = true, forceStateSync = true)
   }
 
   private fun skipNextNative(fromUser: Boolean) {
@@ -1390,11 +1438,15 @@ class VesperMediaService : Service() {
 
   private fun applyMediaPlayerParamsAndEq(mp: MediaPlayer) {
     if (!isPrepared) return
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+    val safeSpeed = sanitizePlaybackSpeed(playbackSpeed.toDouble(), 1.0f)
+    val needsCustomSpeed = kotlin.math.abs(safeSpeed - 1.0f) > 0.005f
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && (needsCustomSpeed || mediaPlayerHasCustomParams)) {
       try {
         val currentParams = mp.playbackParams ?: PlaybackParams()
-        currentParams.speed = playbackSpeed
+        currentParams.speed = safeSpeed
+        currentParams.pitch = 1.0f
         mp.playbackParams = currentParams
+        mediaPlayerHasCustomParams = needsCustomSpeed
       } catch (_: Exception) {
       }
     }
@@ -1494,11 +1546,13 @@ class VesperMediaService : Service() {
       durationMs = (track.durationSec * 1000.0).toLong().coerceAtLeast(1000L),
       positionMs = pendingSeekMs.toLong(),
       isPlaying = desiredPlaying,
-      specLine = spec
+      specLine = spec,
+      forceStateSync = true
     )
+    onNativeStateChanged?.invoke(getPlaybackSnapshotJson())
   }
 
-  private fun publishCurrentNativeState(notifyUi: Boolean) {
+  private fun publishCurrentNativeState(notifyUi: Boolean, forceStateSync: Boolean = true) {
     val track = currentTrack() ?: return
     val posMs = if (isPrepared) {
       if (usingDspEngine) {
@@ -1524,7 +1578,8 @@ class VesperMediaService : Service() {
       durationMs = durMs,
       positionMs = posMs,
       isPlaying = desiredPlaying,
-      specLine = spec
+      specLine = spec,
+      forceStateSync = forceStateSync
     )
     if (notifyUi) {
       onNativeStateChanged?.invoke(getPlaybackSnapshotJson())
@@ -1556,7 +1611,18 @@ class VesperMediaService : Service() {
       usbUacController.syncUnityLockForPlayback(true, usbExclusiveMode)
     }
     updateMediaSessionVolumeRouting()
-    updateTrackArtAndNotify(trackId, title, artist, album, artUrl, durationMs, positionMs, isPlaying, specLine)
+    updateTrackArtAndNotify(
+      trackId = trackId,
+      title = title,
+      artist = artist,
+      album = album,
+      artUrl = artUrl,
+      durationMs = durationMs,
+      positionMs = positionMs,
+      isPlaying = isPlaying,
+      specLine = specLine,
+      forceStateSync = true
+    )
   }
 
   private fun updateTrackArtAndNotify(
@@ -1568,27 +1634,39 @@ class VesperMediaService : Service() {
     durationMs: Long,
     positionMs: Long,
     isPlaying: Boolean,
-    specLine: String = ""
+    specLine: String = "",
+    forceStateSync: Boolean = false
   ) {
-    val actions = PlaybackStateCompat.ACTION_PLAY or
-      PlaybackStateCompat.ACTION_PAUSE or
-      PlaybackStateCompat.ACTION_PLAY_PAUSE or
-      PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
-      PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or
-      PlaybackStateCompat.ACTION_SEEK_TO or
-      PlaybackStateCompat.ACTION_STOP
-
-    val playbackState = PlaybackStateCompat.Builder()
-      .setActions(actions)
-      .setState(
-        if (isPlaying) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED,
-        positionMs,
-        if (isPlaying) playbackSpeed else 0.0f
-      )
-      .build()
-    mediaSession.setPlaybackState(playbackState)
-
     val trackChanged = trackId != lastTrackId || artUrl != lastArtUrl
+    val playChanged = isPlaying != lastPlaybackStatePlaying
+    val nowElapsed = SystemClock.elapsedRealtime()
+    val shouldSyncMediaSessionState =
+      forceStateSync || trackChanged || playChanged || (nowElapsed - lastPlaybackStateUpdateMs >= 950L)
+
+    if (shouldSyncMediaSessionState) {
+      val actions = PlaybackStateCompat.ACTION_PLAY or
+        PlaybackStateCompat.ACTION_PAUSE or
+        PlaybackStateCompat.ACTION_PLAY_PAUSE or
+        PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
+        PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or
+        PlaybackStateCompat.ACTION_SEEK_TO or
+        PlaybackStateCompat.ACTION_STOP
+
+      val speedFactor = if (isPlaying) sanitizePlaybackSpeed(playbackSpeed.toDouble(), 1.0f) else 0.0f
+      val playbackState = PlaybackStateCompat.Builder()
+        .setActions(actions)
+        .setState(
+          if (isPlaying) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED,
+          positionMs,
+          speedFactor,
+          nowElapsed
+        )
+        .build()
+      mediaSession.setPlaybackState(playbackState)
+      lastPlaybackStateUpdateMs = nowElapsed
+      lastPlaybackStatePlaying = isPlaying
+    }
+
     lastTrackId = trackId
     lastArtUrl = artUrl
     if (specLine.isNotBlank()) {
@@ -1597,7 +1675,16 @@ class VesperMediaService : Service() {
 
     if (trackChanged) {
       cachedBitmap = null
-      publishMetadataAndNotification(title, artist, album, durationMs, isPlaying, null, specLine)
+      publishMetadataAndNotification(
+        trackId = trackId,
+        title = title,
+        artist = artist,
+        album = album,
+        durationMs = durationMs,
+        isPlaying = isPlaying,
+        artwork = null,
+        specLine = specLine
+      )
       if (artUrl.isNotEmpty()) {
         artExecutor.execute {
           val bmp = loadArtworkBitmap(artUrl)
@@ -1605,14 +1692,42 @@ class VesperMediaService : Service() {
             mainHandler.post {
               if (lastTrackId == trackId) {
                 cachedBitmap = bmp
-                publishMetadataAndNotification(title, artist, album, durationMs, isPlaying, bmp, specLine)
+                publishMetadataAndNotification(
+                  trackId = trackId,
+                  title = title,
+                  artist = artist,
+                  album = album,
+                  durationMs = durationMs,
+                  isPlaying = desiredPlaying,
+                  artwork = bmp,
+                  specLine = specLine
+                )
               }
             }
           }
         }
       }
     } else {
-      publishMetadataAndNotification(title, artist, album, durationMs, isPlaying, cachedBitmap, specLine)
+      val metadataOrStateChanged =
+        trackId != lastNotifiedTrackId ||
+          title != lastNotifiedTitle ||
+          artist != lastNotifiedArtist ||
+          album != lastNotifiedAlbum ||
+          durationMs != lastNotifiedDurationMs ||
+          isPlaying != lastNotifiedPlaying ||
+          (isPlaying && !isForegroundStarted)
+      if (metadataOrStateChanged) {
+        publishMetadataAndNotification(
+          trackId = trackId,
+          title = title,
+          artist = artist,
+          album = album,
+          durationMs = durationMs,
+          isPlaying = isPlaying,
+          artwork = cachedBitmap,
+          specLine = specLine
+        )
+      }
     }
   }
 
@@ -1630,6 +1745,7 @@ class VesperMediaService : Service() {
   }
 
   private fun publishMetadataAndNotification(
+    trackId: String,
     title: String,
     artist: String,
     album: String,
@@ -1640,20 +1756,31 @@ class VesperMediaService : Service() {
   ) {
     lastTitle = title
     lastArtist = artist
+    lastAlbum = album
     if (specLine.isNotBlank()) {
       lastSpecLine = specLine
     }
     val resolvedArtwork = artwork ?: getFallbackBrandArtwork()
-    val metaBuilder = MediaMetadataCompat.Builder()
-      .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
-      .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, artist)
-      .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, album)
-      .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, durationMs)
-    if (resolvedArtwork != null) {
-      metaBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, resolvedArtwork)
-      metaBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON, resolvedArtwork)
+    val metadataChanged =
+      trackId != lastNotifiedTrackId ||
+        title != lastNotifiedTitle ||
+        artist != lastNotifiedArtist ||
+        album != lastNotifiedAlbum ||
+        durationMs != lastNotifiedDurationMs ||
+        resolvedArtwork !== lastNotifiedArtwork
+
+    if (metadataChanged) {
+      val metaBuilder = MediaMetadataCompat.Builder()
+        .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
+        .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, artist)
+        .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, album)
+        .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, durationMs)
+      if (resolvedArtwork != null) {
+        metaBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, resolvedArtwork)
+        metaBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON, resolvedArtwork)
+      }
+      mediaSession.setMetadata(metaBuilder.build())
     }
-    mediaSession.setMetadata(metaBuilder.build())
 
     val notification = buildMediaNotification(title, artist, album, isPlaying, resolvedArtwork)
     if (isPlaying && !isForegroundStarted) {
@@ -1666,6 +1793,14 @@ class VesperMediaService : Service() {
     } else {
       notificationManager.notify(NOTIFICATION_ID, notification)
     }
+
+    lastNotifiedTrackId = trackId
+    lastNotifiedTitle = title
+    lastNotifiedArtist = artist
+    lastNotifiedAlbum = album
+    lastNotifiedDurationMs = durationMs
+    lastNotifiedPlaying = isPlaying
+    lastNotifiedArtwork = resolvedArtwork
   }
 
   private fun buildMediaNotification(
@@ -1697,6 +1832,8 @@ class VesperMediaService : Service() {
       .setLargeIcon(artwork)
       .setContentIntent(contentPi)
       .setOngoing(isPlaying)
+      .setOnlyAlertOnce(true)
+      .setSilent(true)
       .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
       .addAction(android.R.drawable.ic_media_previous, "Previous", prevPi)
       .addAction(
@@ -1714,8 +1851,8 @@ class VesperMediaService : Service() {
   }
 
   private fun serviceActionPi(action: String, reqCode: Int): PendingIntent {
-    val intent = Intent(this, VesperMediaService::class.java).apply { this.action = action }
-    return PendingIntent.getService(
+    val intent = Intent(this, VesperMediaButtonReceiver::class.java).apply { this.action = action }
+    return PendingIntent.getBroadcast(
       this,
       reqCode,
       intent,
@@ -1821,9 +1958,13 @@ class VesperMediaService : Service() {
     }
     mediaPlayer = null
     isPrepared = false
+    mediaPlayerHasCustomParams = false
   }
 
   private fun stopForegroundCompat() {
+    lastNotifiedTrackId = null
+    lastNotifiedPlaying = null
+    lastPlaybackStatePlaying = null
     if (isForegroundStarted) {
       stopForeground(STOP_FOREGROUND_REMOVE)
       isForegroundStarted = false

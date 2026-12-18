@@ -66,7 +66,7 @@ export function AmbientBackdrop({
     if (backgroundStyle !== 'mesh-wave') return;
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext('2d', { alpha: true });
+    const ctx = canvas.getContext('2d', { alpha: false }) ?? canvas.getContext('2d');
     if (!ctx) return;
 
     const rgb1 = hexToRgbTuple(c1);
@@ -77,8 +77,8 @@ export function AmbientBackdrop({
     const syncCanvasDims = () => {
       const vw = Math.max(320, window.innerWidth || 390);
       const vh = Math.max(480, window.innerHeight || 844);
-      const baseW = 240;
-      const baseH = Math.max(180, Math.min(440, Math.round((baseW * vh) / vw)));
+      const baseW = 320;
+      const baseH = Math.max(200, Math.min(680, Math.round((baseW * vh) / vw)));
       if (canvas.width !== baseW || canvas.height !== baseH) {
         canvas.width = baseW;
         canvas.height = baseH;
@@ -95,10 +95,10 @@ export function AmbientBackdrop({
       coreAlpha: number,
       midAlpha: number
     ) => {
-      const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(16, radius));
+      const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(20, radius));
       grad.addColorStop(0, rgbaFromTuple(rgb, coreAlpha));
       grad.addColorStop(0.45, rgbaFromTuple(rgb, midAlpha));
-      grad.addColorStop(0.82, rgbaFromTuple(rgb, midAlpha * 0.22));
+      grad.addColorStop(0.82, rgbaFromTuple(rgb, midAlpha * 0.24));
       grad.addColorStop(1, rgbaFromTuple(rgb, 0));
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -110,18 +110,18 @@ export function AmbientBackdrop({
       state.lastTickMs = now;
 
       const userSpeed = Math.max(0.5, Math.min(1.6, (animationSpeedPct || 100) / 100));
-      const motionRate = heroAnimations ? (isPlaying ? 1.0 : 0.34) * userSpeed : 0.14;
+      const motionRate = heroAnimations ? (isPlaying ? 1.0 : 0.36) * userSpeed : 0.14;
 
       if (isPlaying && meshBeatPulse) {
         const { left, right } = vesperAudio.getReactiveBeatLevels(now);
         const peak = Math.max(left, right);
-        const harmonic = 0.26 + 0.14 * Math.sin(now * 0.0026) + 0.08 * Math.cos(now * 0.0044);
-        const target = Math.min(1, Math.max(harmonic, peak * 1.15));
-        state.smoothed = state.smoothed * 0.64 + target * 0.36;
-        state.slowAvg = state.slowAvg * 0.9 + state.smoothed * 0.1;
+        const harmonic = 0.20 + 0.10 * Math.sin(now * 0.0024) + 0.06 * Math.cos(now * 0.0041);
+        const target = Math.min(0.95, Math.max(harmonic, peak));
+        state.smoothed = state.smoothed * 0.72 + target * 0.28;
+        state.slowAvg = state.slowAvg * 0.92 + state.smoothed * 0.08;
         state.kick = Math.max(0, state.smoothed - state.slowAvg);
-        const stereoTarget = Math.max(-1, Math.min(1, (right - left) * 2.2));
-        state.stereo = state.stereo * 0.72 + stereoTarget * 0.28;
+        const stereoTarget = Math.max(-1, Math.min(1, (right - left) * 1.8));
+        state.stereo = state.stereo * 0.78 + stereoTarget * 0.22;
       } else if (!meshBeatPulse) {
         state.smoothed = 0;
         state.slowAvg = 0;
@@ -134,28 +134,31 @@ export function AmbientBackdrop({
         state.stereo = state.stereo * 0.85;
       }
 
-      const beat = meshBeatPulse ? Math.min(1, state.smoothed * 0.78 + state.kick * 1.55) : 0;
-      state.phase += dtSec * (0.58 + beat * 0.72) * motionRate;
+      const beat = meshBeatPulse ? Math.min(0.95, state.smoothed * 0.72 + state.kick * 1.35) : 0;
+      state.phase += dtSec * (0.58 + beat * 0.62) * motionRate;
       const p = state.phase;
 
       const w = canvas.width;
       const h = canvas.height;
-      const minDim = Math.min(w, h);
-      const kickOffsetX = state.stereo * w * 0.09;
-      const kickOffsetY = -state.kick * h * 0.08;
+      const coverDim = Math.max(w * 1.05, h * 0.68);
+      const kickOffsetX = state.stereo * w * 0.08;
+      const kickOffsetY = -state.kick * h * 0.07;
 
-      ctx.clearRect(0, 0, w, h);
+      // Paint an opaque base canvas fill before blending orbs so Android WebView Skia
+      // handles 'screen' compositing identically to desktop Chromium with zero transparent cutouts.
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.fillStyle = isLight ? '#f4f6fc' : isAmoled ? '#020205' : '#0b0e18';
+      ctx.fillRect(0, 0, w, h);
 
       if (isLight) {
         // Luminous watercolor mesh wash for Daylight clarity (no 'screen' washout on bright paper)
-        ctx.globalCompositeOperation = 'source-over';
-        const baseScale = 1 + beat * 0.24;
-        const alphaBoost = isPlaying ? 0.66 + beat * 0.22 : 0.56;
+        const baseScale = 1 + beat * 0.20;
+        const alphaBoost = isPlaying ? 0.66 + beat * 0.18 : 0.56;
 
         drawOrb(
           w * (0.24 + 0.22 * Math.sin(p * 0.92)) + kickOffsetX,
           h * (0.22 + 0.18 * Math.cos(p * 0.78)) + kickOffsetY,
-          minDim * 0.92 * baseScale,
+          coverDim * 0.88 * baseScale,
           rgb1,
           alphaBoost,
           alphaBoost * 0.56
@@ -163,7 +166,7 @@ export function AmbientBackdrop({
         drawOrb(
           w * (0.78 + 0.20 * Math.cos(p * 0.81 + 1.4)) - kickOffsetX,
           h * (0.74 + 0.18 * Math.sin(p * 0.88 + 0.8)) - kickOffsetY,
-          minDim * 0.88 * (1 + beat * 0.28),
+          coverDim * 0.84 * (1 + beat * 0.24),
           rgb2,
           alphaBoost * 0.94,
           alphaBoost * 0.52
@@ -171,7 +174,7 @@ export function AmbientBackdrop({
         drawOrb(
           w * (0.52 + 0.25 * Math.sin(p * 1.15 + 2.6)) + kickOffsetX * 0.6,
           h * (0.48 + 0.22 * Math.cos(p * 1.05 + 1.9)) + kickOffsetY * 0.8,
-          minDim * 0.78 * (1 + beat * 0.34),
+          coverDim * 0.76 * (1 + beat * 0.28),
           rgb3,
           alphaBoost * 0.82,
           alphaBoost * 0.44
@@ -179,51 +182,50 @@ export function AmbientBackdrop({
         drawOrb(
           w * (0.72 + 0.18 * Math.cos(p * 0.66 + 4.1)),
           h * (0.20 + 0.16 * Math.sin(p * 0.74 + 3.1)),
-          minDim * 0.72 * (1 + beat * 0.24),
+          coverDim * 0.70 * (1 + beat * 0.20),
           rgbAcc,
           alphaBoost * 0.68,
           alphaBoost * 0.34
         );
       } else {
-        // Dark & AMOLED rich screen-blended nebula waves
-        const baseIntensity = isAmoled ? (isPlaying ? 0.62 : 0.42) : isPlaying ? 0.76 : 0.50;
-        const pulseMult = Math.min(1, baseIntensity + beat * 0.26);
-
-        ctx.globalCompositeOperation = 'source-over';
-        drawOrb(
-          w * (0.22 + 0.24 * Math.sin(p * 0.92)) + kickOffsetX,
-          h * (0.22 + 0.18 * Math.cos(p * 0.78)) + kickOffsetY,
-          minDim * 0.96 * (1 + beat * 0.28),
-          rgb1,
-          pulseMult * 0.92,
-          pulseMult * 0.48
-        );
+        // Dark & AMOLED rich screen-blended nebula waves over opaque dark canvas
+        const baseIntensity = isAmoled ? (isPlaying ? 0.60 : 0.42) : isPlaying ? 0.76 : 0.54;
+        const pulseMult = Math.min(0.98, baseIntensity + beat * 0.22);
 
         ctx.globalCompositeOperation = 'screen';
         drawOrb(
+          w * (0.22 + 0.24 * Math.sin(p * 0.92)) + kickOffsetX,
+          h * (0.22 + 0.18 * Math.cos(p * 0.78)) + kickOffsetY,
+          coverDim * 0.92 * (1 + beat * 0.24),
+          rgb1,
+          pulseMult * 0.90,
+          pulseMult * 0.48
+        );
+        drawOrb(
           w * (0.78 + 0.22 * Math.cos(p * 0.82 + 1.5)) - kickOffsetX,
           h * (0.76 + 0.18 * Math.sin(p * 0.88 + 0.7)) - kickOffsetY,
-          minDim * 0.92 * (1 + beat * 0.32),
+          coverDim * 0.88 * (1 + beat * 0.28),
           rgb2,
-          pulseMult * 0.88,
+          pulseMult * 0.86,
           pulseMult * 0.45
         );
         drawOrb(
           w * (0.48 + 0.26 * Math.sin(p * 1.18 + 2.5)) + kickOffsetX * 0.7,
           h * (0.48 + 0.24 * Math.cos(p * 1.02 + 1.8)) + kickOffsetY,
-          minDim * 0.82 * (1 + beat * 0.38),
+          coverDim * 0.80 * (1 + beat * 0.32),
           rgb3,
-          pulseMult * 0.84,
+          pulseMult * 0.82,
           pulseMult * 0.42
         );
         drawOrb(
           w * (0.74 + 0.19 * Math.cos(p * 0.68 + 4.2)),
           h * (0.22 + 0.17 * Math.sin(p * 0.76 + 3.0)),
-          minDim * 0.76 * (1 + beat * 0.26),
+          coverDim * 0.72 * (1 + beat * 0.22),
           rgbAcc,
-          pulseMult * 0.72,
+          pulseMult * 0.70,
           pulseMult * 0.34
         );
+        ctx.globalCompositeOperation = 'source-over';
       }
     };
 

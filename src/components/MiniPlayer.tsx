@@ -57,8 +57,8 @@ export const MiniPlayer = memo(function MiniPlayer({
     : isWalkman
     ? 'fixed bottom-[66px] md:bottom-4 left-0 right-0 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 overflow-hidden border-t-2 md:border-2 md:rounded-lg border-[var(--theme-border)] bg-[var(--theme-surface)] shadow-lg'
     : isMatcha
-    ? 'vesper-glass fixed bottom-[76px] md:bottom-4 left-3 right-3 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 overflow-hidden rounded-[28px]'
-    : 'vesper-glass fixed bottom-[76px] md:bottom-4 left-3 right-3 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 overflow-hidden rounded-[26px] md:rounded-full';
+    ? 'vesper-glass vesper-glass-floating fixed bottom-[76px] md:bottom-4 left-3 right-3 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 rounded-[28px]'
+    : 'vesper-glass vesper-glass-floating fixed bottom-[76px] md:bottom-4 left-3 right-3 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 rounded-[26px] md:rounded-full';
 
   const artShapeClass =
     isObsidian || isWalkman
@@ -86,19 +86,20 @@ export const MiniPlayer = memo(function MiniPlayer({
 
   return (
     <aside aria-label="Mini player" className={containerClass}>
-      {/* Progress indicator hairline */}
-      <div className={`${isMaterial ? 'h-[3px]' : 'h-[2px]'} w-full bg-slate-200/70 dark:bg-white/[0.08]`}>
-        <div
-          className="h-full transition-all duration-300"
-          style={{
-            width: `${progressPct}%`,
-            backgroundColor: accentColor,
-            boxShadow: isWarmTube ? `0 0 8px ${accentColor}` : undefined,
-          }}
-        />
-      </div>
+      <div className="overflow-hidden rounded-[inherit]">
+        {/* Progress indicator hairline */}
+        <div className={`${isMaterial ? 'h-[3px]' : 'h-[2px]'} w-full bg-slate-200/70 dark:bg-white/[0.08]`}>
+          <div
+            className="h-full transition-all duration-300"
+            style={{
+              width: `${progressPct}%`,
+              backgroundColor: accentColor,
+              boxShadow: isWarmTube ? `0 0 8px ${accentColor}` : undefined,
+            }}
+          />
+        </div>
 
-      <div className="flex items-center justify-between gap-2 md:gap-4 px-3 md:px-4 py-2">
+        <div className="flex items-center justify-between gap-2 md:gap-4 px-3 md:px-4 py-2">
         <button
           type="button"
           onClick={onOpenNowPlaying}
@@ -194,6 +195,7 @@ export const MiniPlayer = memo(function MiniPlayer({
           >
             <SkipForward className="h-4 w-4 fill-current" aria-hidden="true" />
           </button>
+        </div>
         </div>
       </div>
     </aside>

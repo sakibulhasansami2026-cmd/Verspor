@@ -100,6 +100,7 @@ import {
   DEFAULT_LIBRARY_SETTINGS,
   loadPersistedState,
   parseLocalBackup,
+  sanitizeDspSettings,
   savePersistedState,
   serializeLocalBackup,
   type PersistedState,
@@ -583,6 +584,9 @@ export default function App() {
     root.style.setProperty('--vesper-glass-mid', glassTokens.midRgba);
     root.style.setProperty('--vesper-glass-bottom', glassTokens.bottomRgba);
     root.style.setProperty('--vesper-glass-subtle-bg', glassTokens.subtleRgba);
+    root.style.setProperty('--vesper-glass-bar-top', glassTokens.barTopRgba);
+    root.style.setProperty('--vesper-glass-bar-mid', glassTokens.barMidRgba);
+    root.style.setProperty('--vesper-glass-bar-bottom', glassTokens.barBottomRgba);
 
     const existingStyle = document.getElementById('vesper-custom-font');
     if (theme.customFontDataUrl && theme.customFontName) {
@@ -735,13 +739,7 @@ export default function App() {
           : profiles;
 
       const nextDsp: DspSettings = savedTargetProfile
-        ? {
-            ...DEFAULT_DSP_SETTINGS,
-            ...savedTargetProfile.dsp,
-            bandGains: [...savedTargetProfile.dsp.bandGains],
-            parametricBands: savedTargetProfile.dsp.parametricBands.map((b) => ({ ...b })),
-            mseb: { ...savedTargetProfile.dsp.mseb },
-          }
+        ? sanitizeDspSettings(savedTargetProfile.dsp, DEFAULT_DSP_SETTINGS)
         : forcePureIfUnsaved
         ? { ...prev.dsp, pureMode: true }
         : prev.dsp;
@@ -1120,13 +1118,7 @@ export default function App() {
         lastAutoAppliedFolderRef.current = track.folderPath;
       }
       const nextDspForPlay: DspSettings = folderPreset
-        ? {
-            ...DEFAULT_DSP_SETTINGS,
-            ...folderPreset.dsp,
-            bandGains: [...folderPreset.dsp.bandGains],
-            parametricBands: folderPreset.dsp.parametricBands.map((b) => ({ ...b })),
-            mseb: { ...folderPreset.dsp.mseb },
-          }
+        ? sanitizeDspSettings(folderPreset.dsp, DEFAULT_DSP_SETTINGS)
         : persisted.dsp;
 
       // Dispatch hardware/audio start IMMEDIATELY inside the user gesture before React state churn
@@ -1554,19 +1546,21 @@ export default function App() {
       __vesperOnHardwareVolumeChanged?: (step100: number, showHud?: boolean) => void;
     };
 
+    let lastNativeSnapTrackId: string | null = null;
     win.__vesperSyncNativePlaybackState = (snapshotJson: string) => {
       try {
         const snap = JSON.parse(snapshotJson) as NativePlaybackSnapshot;
         if (!snap || !snap.nativeActive) return;
         vesperAudio.syncNativeSnapshot(snap);
+        const trackChanged = Boolean(snap.trackId && snap.trackId !== lastNativeSnapTrackId);
         if (snap.trackId) {
+          lastNativeSnapTrackId = snap.trackId;
           setActiveTrackId((prevId) => (prevId === snap.trackId ? prevId : snap.trackId));
         }
         setIsPlaying(Boolean(snap.isPlaying));
         if (Number.isFinite(snap.positionSec)) {
           const pos = Math.max(0, snap.positionSec);
-          // Do not stomp a valid paused position with a transient 0 while service is still seeking/preparing
-          if (pos > 0 || snap.isPlaying || currentTimeRef.current <= 0.5) {
+          if (trackChanged || pos > 0 || snap.isPlaying || currentTimeRef.current <= 0.5) {
             currentTimeRef.current = pos;
             setCurrentTimeSec(pos);
           }
@@ -2921,7 +2915,7 @@ export default function App() {
         onChange={(e) => void handleLocalFilesSelected(e.target.files, e.currentTarget)}
       />
 
-      <div className="relative z-10 flex min-h-screen min-w-0 flex-col overflow-x-clip">
+      <div className="relative z-10 flex min-h-screen min-w-0 flex-col">
         {activeSection !== 'playing' && (
           <TopBar
             activeSection={activeSection}
@@ -2936,8 +2930,8 @@ export default function App() {
         <main
           className={
             activeSection === 'playing'
-              ? 'w-full min-w-0 flex-1 flex flex-col'
-              : 'mx-auto w-full min-w-0 max-w-7xl flex-1 px-4 md:px-8 pt-6 pb-40 md:pb-32'
+              ? 'w-full min-w-0 flex-1 flex flex-col overflow-x-clip'
+              : 'mx-auto w-full min-w-0 max-w-7xl flex-1 overflow-x-clip px-4 md:px-8 pt-6 pb-40 md:pb-32'
           }
         >
           {/* Admin Announcement Banner */}

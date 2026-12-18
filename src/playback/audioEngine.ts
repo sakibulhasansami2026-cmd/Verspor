@@ -132,6 +132,8 @@ class VesperAudioEngine {
   private nativeDurationSec: number | null = null;
   private nativeRmsL = 0;
   private nativeRmsR = 0;
+  private nativePeakL = 0;
+  private nativePeakR = 0;
   private standbyEl: HTMLAudioElement | null = null;
   private standbyTrackId: string | null = null;
   private standbySrc: string | null = null;
@@ -174,10 +176,20 @@ class VesperAudioEngine {
       this.nativeDurationSec = snapshot.durationSec;
     }
     if (typeof snapshot.rmsL === 'number' && Number.isFinite(snapshot.rmsL)) {
-      this.nativeRmsL = Math.min(1, Math.max(0, snapshot.rmsL * 3.1));
+      this.nativeRmsL = Math.min(1, Math.max(0, snapshot.rmsL));
     }
     if (typeof snapshot.rmsR === 'number' && Number.isFinite(snapshot.rmsR)) {
-      this.nativeRmsR = Math.min(1, Math.max(0, snapshot.rmsR * 3.1));
+      this.nativeRmsR = Math.min(1, Math.max(0, snapshot.rmsR));
+    }
+    if (typeof snapshot.peakL === 'number' && Number.isFinite(snapshot.peakL)) {
+      this.nativePeakL = Math.min(1, Math.max(0, snapshot.peakL));
+    } else if (typeof snapshot.rmsL === 'number' && Number.isFinite(snapshot.rmsL)) {
+      this.nativePeakL = this.nativeRmsL;
+    }
+    if (typeof snapshot.peakR === 'number' && Number.isFinite(snapshot.peakR)) {
+      this.nativePeakR = Math.min(1, Math.max(0, snapshot.peakR));
+    } else if (typeof snapshot.rmsR === 'number' && Number.isFinite(snapshot.rmsR)) {
+      this.nativePeakR = this.nativeRmsR;
     }
     this.lastClockMs = performance.now();
   }
@@ -737,19 +749,21 @@ class VesperAudioEngine {
       webkitPreservesPitch?: boolean;
       mozPreservesPitch?: boolean;
     };
-    const effectivePitch = isPure ? 0 : pitchSemitones;
+    const safeSpeed = Number.isFinite(speed) ? Math.max(0.5, Math.min(2.0, speed)) : 1.0;
+    const rawPitch = Number.isFinite(pitchSemitones) ? Math.max(-12, Math.min(12, pitchSemitones)) : 0;
+    const effectivePitch = isPure ? 0 : rawPitch;
     if (Math.abs(effectivePitch) < 0.05) {
       extEl.preservesPitch = true;
       extEl.webkitPreservesPitch = true;
       extEl.mozPreservesPitch = true;
-      el.playbackRate = Math.max(0.5, Math.min(2.0, speed));
+      el.playbackRate = safeSpeed;
       return;
     }
     const pitchRatio = Math.pow(2, effectivePitch / 12);
     extEl.preservesPitch = false;
     extEl.webkitPreservesPitch = false;
     extEl.mozPreservesPitch = false;
-    el.playbackRate = Math.max(0.35, Math.min(2.5, speed * pitchRatio));
+    el.playbackRate = Math.max(0.35, Math.min(2.5, safeSpeed * pitchRatio));
   }
 
   private resolveAudioSrc(track: Track): { src: string; isDemoLoop: boolean } | null {
@@ -831,7 +845,10 @@ class VesperAudioEngine {
     }
   ): void {
     this.lastActiveDac = dac;
-    this.playbackSpeed = dsp.playbackSpeed;
+    const rawSpeed = Number(dsp.playbackSpeed);
+    this.playbackSpeed = Number.isFinite(rawSpeed)
+      ? Math.max(0.5, Math.min(2.0, rawSpeed))
+      : 1.0;
     if (extraNative?.gaplessPlayback !== undefined) {
       this.gaplessPlaybackEnabled = extraNative.gaplessPlayback;
     }
@@ -1252,7 +1269,7 @@ class VesperAudioEngine {
         void this.applySinkToElement(promoted, this.activeSinkId);
       }
       promoted.loop = false;
-      promoted.playbackRate = dsp.playbackSpeed;
+      this.applyElementSpeedAndPitch(promoted, dsp.playbackSpeed, 0, true);
       promoted.volume = this.computePureVolume(dac);
       promoted.currentTime = 0;
       this.isDemoLoop = false;
@@ -1283,7 +1300,12 @@ class VesperAudioEngine {
       this.standbySrc = null;
       this.applyDspAndVolume(track, dsp, dac, options);
       promoted.loop = false;
-      promoted.playbackRate = dsp.playbackSpeed;
+      this.applyElementSpeedAndPitch(
+        promoted,
+        dsp.playbackSpeed,
+        effective.effectivePitchSemitones,
+        false
+      );
       promoted.volume = 1.0;
       promoted.currentTime = 0;
       this.isDemoLoop = false;
@@ -1300,7 +1322,12 @@ class VesperAudioEngine {
       this.isDemoLoop = resolved.isDemoLoop;
       el.src = resolved.src;
       el.loop = resolved.isDemoLoop;
-      el.playbackRate = dsp.playbackSpeed;
+      this.applyElementSpeedAndPitch(
+        el,
+        dsp.playbackSpeed,
+        effective.effectivePitchSemitones,
+        this.activeMode === 'pure'
+      );
       el.volume = this.activeMode === 'pure' ? this.computePureVolume(dac) : 1.0;
       if (startAtSec > 0 && el.readyState >= 1) {
         try {
@@ -1461,12 +1488,19 @@ class VesperAudioEngine {
       const snap = getNativePlaybackSnapshot();
       if (snap && snap.nativeActive) {
         this.nativePosSec = Math.max(0, snap.positionSec || 0);
+        this.lastClockMs = performance.now();
         if (snap.durationSec > 0) this.nativeDurationSec = snap.durationSec;
         if (typeof snap.rmsL === 'number' && Number.isFinite(snap.rmsL)) {
-          this.nativeRmsL = Math.min(1, Math.max(0, snap.rmsL * 3.1));
+          this.nativeRmsL = Math.min(1, Math.max(0, snap.rmsL));
         }
         if (typeof snap.rmsR === 'number' && Number.isFinite(snap.rmsR)) {
-          this.nativeRmsR = Math.min(1, Math.max(0, snap.rmsR * 3.1));
+          this.nativeRmsR = Math.min(1, Math.max(0, snap.rmsR));
+        }
+        if (typeof snap.peakL === 'number' && Number.isFinite(snap.peakL)) {
+          this.nativePeakL = Math.min(1, Math.max(0, snap.peakL));
+        }
+        if (typeof snap.peakR === 'number' && Number.isFinite(snap.peakR)) {
+          this.nativePeakR = Math.min(1, Math.max(0, snap.peakR));
         }
         return this.nativePosSec;
       }
@@ -1484,16 +1518,19 @@ class VesperAudioEngine {
    * without triggering root App re-renders 20x/second.
    */
   public getLiveTimeSec(): number | null {
+    const safeSpeed = Number.isFinite(this.playbackSpeed)
+      ? Math.max(0.5, Math.min(2.0, this.playbackSpeed))
+      : 1.0;
     if (this.activeMode === 'native') {
       if (!this.isPlaying) return this.nativePosSec;
-      const elapsed = Math.max(0, (performance.now() - this.lastClockMs) / 1000) * this.playbackSpeed;
+      const elapsed = Math.max(0, (performance.now() - this.lastClockMs) / 1000) * safeSpeed;
       return this.nativePosSec + elapsed;
     }
     const direct = this.getCurrentMediaTimeSec();
     if (direct !== null) return direct;
     if (!this.currentTrack) return null;
     if (!this.isPlaying) return this.demoVirtualTimeSec;
-    const elapsed = Math.max(0, (performance.now() - this.lastClockMs) / 1000) * this.playbackSpeed;
+    const elapsed = Math.max(0, (performance.now() - this.lastClockMs) / 1000) * safeSpeed;
     return this.demoVirtualTimeSec + elapsed;
   }
 
@@ -1561,9 +1598,15 @@ class VesperAudioEngine {
     return dev / outArray.length > 1.5;
   }
 
-  public getStereoLevels(): { left: number; right: number } {
+  public getStereoLevels(): {
+    left: number;
+    right: number;
+    peakLeft: number;
+    peakRight: number;
+    metered: boolean;
+  } {
     if (!this.isPlaying) {
-      return { left: 0, right: 0 };
+      return { left: 0, right: 0, peakLeft: 0, peakRight: 0, metered: false };
     }
     if (this.activeMode === 'native') {
       const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -1572,39 +1615,67 @@ class VesperAudioEngine {
         const snap = getNativePlaybackSnapshot();
         if (snap && snap.nativeActive) {
           if (typeof snap.rmsL === 'number' && Number.isFinite(snap.rmsL)) {
-            this.nativeRmsL = Math.min(1, Math.max(0, snap.rmsL * 3.1));
+            this.nativeRmsL = Math.min(1, Math.max(0, snap.rmsL));
           }
           if (typeof snap.rmsR === 'number' && Number.isFinite(snap.rmsR)) {
-            this.nativeRmsR = Math.min(1, Math.max(0, snap.rmsR * 3.1));
+            this.nativeRmsR = Math.min(1, Math.max(0, snap.rmsR));
+          }
+          if (typeof snap.peakL === 'number' && Number.isFinite(snap.peakL)) {
+            this.nativePeakL = Math.min(1, Math.max(0, snap.peakL));
+          } else {
+            this.nativePeakL = this.nativeRmsL;
+          }
+          if (typeof snap.peakR === 'number' && Number.isFinite(snap.peakR)) {
+            this.nativePeakR = Math.min(1, Math.max(0, snap.peakR));
+          } else {
+            this.nativePeakR = this.nativeRmsR;
           }
         }
       }
-      return { left: this.nativeRmsL, right: this.nativeRmsR };
+      return {
+        left: this.nativeRmsL,
+        right: this.nativeRmsR,
+        peakLeft: Math.max(this.nativeRmsL, this.nativePeakL),
+        peakRight: Math.max(this.nativeRmsR, this.nativePeakR),
+        metered: true,
+      };
     }
     if (!this.vuAnalyserL || !this.vuAnalyserR || this.activeMode !== 'dsp') {
-      return { left: 0, right: 0 };
+      return { left: 0, right: 0, peakLeft: 0, peakRight: 0, metered: false };
     }
     const bufL = new Uint8Array(this.vuAnalyserL.fftSize);
     const bufR = new Uint8Array(this.vuAnalyserR.fftSize);
     this.vuAnalyserL.getByteTimeDomainData(bufL);
     this.vuAnalyserR.getByteTimeDomainData(bufR);
 
-    const calcRms = (buf: Uint8Array) => {
+    const calcChannel = (buf: Uint8Array) => {
       let sq = 0;
+      let peak = 0;
       for (let i = 0; i < buf.length; i++) {
         const v = (buf[i] - 128) / 128;
+        const absV = Math.abs(v);
+        if (absV > peak) peak = absV;
         sq += v * v;
       }
-      return Math.min(1, Math.sqrt(sq / buf.length) * 3.2);
+      const rms = Math.min(1, Math.sqrt(sq / buf.length));
+      return { rms, peak: Math.min(1, Math.max(rms, peak)) };
     };
 
-    return { left: calcRms(bufL), right: calcRms(bufR) };
+    const chL = calcChannel(bufL);
+    const chR = calcChannel(bufR);
+    return {
+      left: chL.rms,
+      right: chR.rms,
+      peakLeft: chL.peak,
+      peakRight: chR.peak,
+      metered: true,
+    };
   }
 
   /**
    * Returns stereo beat energy (0..1) for visual lighting layers.
-   * Uses real PCM/WebAudio RMS when active and synthesizes a smooth speed-locked harmonic pulse
-   * whenever Pure Direct bypass or native MediaPlayer fallback is running without PCM taps.
+   * Applies calibrated dB-scaled dynamics so quiet passages breathe gently without pinning 100%,
+   * and synthesizes a smooth speed-locked harmonic pulse only when Pure Direct Web bypass has no PCM tap.
    */
   public getReactiveBeatLevels(nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now()): {
     left: number;
@@ -1614,19 +1685,31 @@ class VesperAudioEngine {
     if (!this.isPlaying) {
       return { left: 0, right: 0, isPureFallback: false };
     }
-    const { left, right } = this.getStereoLevels();
-    if (left > 0.015 || right > 0.015) {
-      return { left, right, isPureFallback: false };
+    const stereo = this.getStereoLevels();
+    if (stereo.metered) {
+      const toMusicalBeat = (rms: number, peak: number) => {
+        if (rms <= 0.002 && peak <= 0.003) return 0;
+        const rmsDb = 20 * Math.log10(Math.max(0.002, rms));
+        const peakDb = 20 * Math.log10(Math.max(0.002, peak));
+        const body = Math.max(0, Math.min(1, (rmsDb + 44) / 38));
+        const transient = Math.max(0, Math.min(0.32, (peakDb - rmsDb - 3) / 18));
+        return Math.min(0.95, body * 0.72 + transient);
+      };
+      return {
+        left: toMusicalBeat(stereo.left, stereo.peakLeft),
+        right: toMusicalBeat(stereo.right, stereo.peakRight),
+        isPureFallback: false,
+      };
     }
     const tSec = Math.max(0, this.getLiveTimeSec() ?? nowMs / 1000);
     const rate = Math.max(0.5, Math.min(2.0, this.playbackSpeed || 1));
-    const beatPhase = tSec * 2.15 * rate * Math.PI * 2;
+    const beatPhase = tSec * 2.0 * rate * Math.PI * 2;
     const kickEnv = Math.pow(Math.max(0, Math.sin(beatPhase)), 3);
-    const groove = 0.24 + 0.16 * Math.sin(tSec * 1.4 * rate + 0.5) + kickEnv * 0.44;
-    const pan = 0.12 * Math.sin(tSec * 0.85 * rate);
+    const groove = 0.22 + 0.14 * Math.sin(tSec * 1.4 * rate + 0.5) + kickEnv * 0.36;
+    const pan = 0.10 * Math.sin(tSec * 0.85 * rate);
     return {
-      left: Math.min(0.95, Math.max(0.12, groove + pan)),
-      right: Math.min(0.95, Math.max(0.12, groove - pan)),
+      left: Math.min(0.85, Math.max(0.12, groove + pan)),
+      right: Math.min(0.85, Math.max(0.12, groove - pan)),
       isPureFallback: true,
     };
   }

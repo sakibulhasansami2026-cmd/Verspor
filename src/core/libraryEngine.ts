@@ -1242,6 +1242,9 @@ export interface GlassSurfaceTokens {
   midRgba: string;
   bottomRgba: string;
   subtleRgba: string;
+  barTopRgba: string;
+  barMidRgba: string;
+  barBottomRgba: string;
   surfaceAlpha: number;
   blurPx: number;
   subtleBlurPx: number;
@@ -1257,18 +1260,21 @@ export function computeGlassSurfaceTokens(params: {
   const clamped = Math.max(0, Math.min(100, Number.isFinite(params.clarityPct) ? params.clarityPct : 48));
   const clarity = clamped / 100;
   const tint = 1 - clarity;
-  const blurPx = params.alwaysUseBlur ? Math.round(14 + (1 - clarity * 0.4) * 10) : 0;
-  const subtleBlurPx = params.alwaysUseBlur ? Math.max(10, Math.round(blurPx * 0.85)) : 0;
+  const blurPx = params.alwaysUseBlur ? Math.round(28 - clarity * 10) : 0;
+  const subtleBlurPx = params.alwaysUseBlur ? Math.max(12, Math.round(blurPx * 0.85)) : 0;
 
   if (params.mode === 'light') {
     const surfaceAlpha = params.alwaysUseBlur
-      ? Math.round((0.24 + 0.66 * Math.pow(tint, 1.1)) * 1000) / 1000
+      ? Math.round((0.62 + 0.30 * Math.pow(tint, 1.05)) * 1000) / 1000
       : Math.round(0.46 * Math.pow(tint, 1.35) * 1000) / 1000;
-    const midAlpha = Math.round(surfaceAlpha * (params.alwaysUseBlur ? 0.90 : 0.84) * 1000) / 1000;
-    const botAlpha = Math.round(surfaceAlpha * 0.95 * 1000) / 1000;
-    const subtleAlpha = Math.round((surfaceAlpha * 0.82 + (params.alwaysUseBlur ? 0.04 : 0)) * 1000) / 1000;
+    const midAlpha = Math.round(surfaceAlpha * (params.alwaysUseBlur ? 0.92 : 0.84) * 1000) / 1000;
+    const botAlpha = Math.round(surfaceAlpha * 0.96 * 1000) / 1000;
+    const subtleAlpha = Math.round((surfaceAlpha * 0.86 + (params.alwaysUseBlur ? 0.04 : 0)) * 1000) / 1000;
+    const barAlpha = params.alwaysUseBlur ? Math.max(surfaceAlpha, 0.78) : surfaceAlpha;
+    const barMidAlpha = Math.round(barAlpha * (params.alwaysUseBlur ? 0.94 : 0.84) * 1000) / 1000;
+    const barBotAlpha = Math.round(barAlpha * 0.97 * 1000) / 1000;
     const outlineAlpha = params.glassOutlines
-      ? Math.round(((params.alwaysUseBlur ? 0.14 : 0.18) + clarity * 0.10) * 1000) / 1000
+      ? Math.round(((params.alwaysUseBlur ? 0.16 : 0.20) + clarity * 0.10) * 1000) / 1000
       : 0;
 
     return {
@@ -1276,6 +1282,9 @@ export function computeGlassSurfaceTokens(params: {
       midRgba: `rgba(255, 255, 255, ${midAlpha.toFixed(3)})`,
       bottomRgba: `rgba(255, 255, 255, ${botAlpha.toFixed(3)})`,
       subtleRgba: `rgba(255, 255, 255, ${subtleAlpha.toFixed(3)})`,
+      barTopRgba: `rgba(255, 255, 255, ${barAlpha.toFixed(3)})`,
+      barMidRgba: `rgba(255, 255, 255, ${barMidAlpha.toFixed(3)})`,
+      barBottomRgba: `rgba(255, 255, 255, ${barBotAlpha.toFixed(3)})`,
       surfaceAlpha,
       blurPx,
       subtleBlurPx,
@@ -1284,20 +1293,23 @@ export function computeGlassSurfaceTokens(params: {
   }
 
   // Dark & AMOLED:
-  // Frosted Glass mode maintains a genuine frosted haze (0.88 down to 0.22) + strong backdrop blur
-  // so Android WebView APK NEVER collapses into flat see-through transparency.
+  // Frosted Glass mode maintains genuine frosted matte opacity (0.90 down to 0.52) + strong backdrop blur
+  // so scrolled content softly diffuses without colliding with cards/floating bars on Android WebView or Desktop.
   // Pure Transparent mode drops blur to 0 and scales smoothly down to 0.000 crystal clear.
-  const r = params.alwaysUseBlur ? Math.round(24 + 30 * tint) : Math.round(12 + 24 * tint);
-  const g = params.alwaysUseBlur ? Math.round(29 + 35 * tint) : Math.round(15 + 29 * tint);
-  const b = params.alwaysUseBlur ? Math.round(42 + 44 * tint) : Math.round(22 + 40 * tint);
+  const r = params.alwaysUseBlur ? Math.round(28 + 30 * tint) : Math.round(12 + 24 * tint);
+  const g = params.alwaysUseBlur ? Math.round(33 + 35 * tint) : Math.round(15 + 29 * tint);
+  const b = params.alwaysUseBlur ? Math.round(48 + 44 * tint) : Math.round(22 + 40 * tint);
   const surfaceAlpha = params.alwaysUseBlur
-    ? Math.round((0.22 + 0.66 * Math.pow(tint, 1.1)) * 1000) / 1000
+    ? Math.round((0.52 + 0.38 * Math.pow(tint, 1.05)) * 1000) / 1000
     : Math.round(0.42 * Math.pow(tint, 1.35) * 1000) / 1000;
-  const midAlpha = Math.round(surfaceAlpha * (params.alwaysUseBlur ? 0.90 : 0.86) * 1000) / 1000;
+  const midAlpha = Math.round(surfaceAlpha * (params.alwaysUseBlur ? 0.92 : 0.86) * 1000) / 1000;
   const botAlpha = Math.round(surfaceAlpha * 0.96 * 1000) / 1000;
-  const subtleAlpha = Math.round((surfaceAlpha * 0.82 + (params.alwaysUseBlur ? 0.04 : 0)) * 1000) / 1000;
+  const subtleAlpha = Math.round((surfaceAlpha * 0.86 + (params.alwaysUseBlur ? 0.04 : 0)) * 1000) / 1000;
+  const barAlpha = params.alwaysUseBlur ? Math.max(surfaceAlpha, 0.74) : surfaceAlpha;
+  const barMidAlpha = Math.round(barAlpha * (params.alwaysUseBlur ? 0.94 : 0.86) * 1000) / 1000;
+  const barBotAlpha = Math.round(barAlpha * 0.97 * 1000) / 1000;
   const outlineAlpha = params.glassOutlines
-    ? Math.round(((params.alwaysUseBlur ? 0.16 : 0.20) + clarity * 0.12) * 1000) / 1000
+    ? Math.round(((params.alwaysUseBlur ? 0.18 : 0.22) + clarity * 0.12) * 1000) / 1000
     : 0;
 
   return {
@@ -1305,6 +1317,9 @@ export function computeGlassSurfaceTokens(params: {
     midRgba: `rgba(${r}, ${g}, ${b}, ${midAlpha.toFixed(3)})`,
     bottomRgba: `rgba(${r}, ${g}, ${b}, ${botAlpha.toFixed(3)})`,
     subtleRgba: `rgba(${r}, ${g}, ${b}, ${subtleAlpha.toFixed(3)})`,
+    barTopRgba: `rgba(${r}, ${g}, ${b}, ${barAlpha.toFixed(3)})`,
+    barMidRgba: `rgba(${r}, ${g}, ${b}, ${barMidAlpha.toFixed(3)})`,
+    barBottomRgba: `rgba(${r}, ${g}, ${b}, ${barBotAlpha.toFixed(3)})`,
     surfaceAlpha,
     blurPx,
     subtleBlurPx,

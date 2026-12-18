@@ -864,11 +864,12 @@ export function AppearanceSettingsPage({
                           }`
                         : '1px solid transparent',
                       backdropFilter: theme.alwaysUseBlur
-                        ? `blur(${glassPreviewTokens.blurPx}px) saturate(165%)`
+                        ? `blur(${glassPreviewTokens.blurPx}px) saturate(185%)`
                         : 'none',
                       WebkitBackdropFilter: theme.alwaysUseBlur
-                        ? `blur(${glassPreviewTokens.blurPx}px) saturate(165%)`
+                        ? `blur(${glassPreviewTokens.blurPx}px) saturate(185%)`
                         : 'none',
+                      transform: 'translateZ(0)',
                     }}
                   >
                     <span

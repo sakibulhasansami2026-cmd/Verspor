@@ -206,6 +206,36 @@ export const DEFAULT_LIBRARY_SETTINGS: LibrarySettings = {
 
 const DEFAULT_INTERNAL_DAC_ID = 'internal-ldac';
 
+export function sanitizeDspSettings(
+  raw: Partial<DspSettings> | undefined | null,
+  base: DspSettings = DEFAULT_DSP_SETTINGS
+): DspSettings {
+  const src = raw ?? {};
+  const rawSpeed = Number(src.playbackSpeed);
+  const playbackSpeed =
+    Number.isFinite(rawSpeed) && rawSpeed >= 0.5 && rawSpeed <= 2.0
+      ? Math.round(rawSpeed * 100) / 100
+      : Number.isFinite(rawSpeed) && rawSpeed > 0
+      ? Math.max(0.5, Math.min(2.0, rawSpeed))
+      : base.playbackSpeed;
+  const rawPitch = Number(src.pitchSemitones);
+  const pitchSemitones = Number.isFinite(rawPitch)
+    ? Math.max(-12, Math.min(12, rawPitch))
+    : base.pitchSemitones;
+
+  return {
+    ...base,
+    ...src,
+    playbackSpeed,
+    pitchSemitones,
+    bandGains: Array.isArray(src.bandGains) ? [...src.bandGains] : [...base.bandGains],
+    parametricBands: Array.isArray(src.parametricBands)
+      ? src.parametricBands.map((b) => ({ ...b }))
+      : base.parametricBands.map((b) => ({ ...b })),
+    mseb: { ...base.mseb, ...src.mseb },
+  };
+}
+
 export function loadPersistedState(): PersistedState {
   const fallback: PersistedState = {
     dsp: DEFAULT_DSP_SETTINGS,
@@ -249,14 +279,7 @@ export function loadPersistedState(): PersistedState {
       typeof savedActiveDacId === 'string' &&
       (savedActiveDacId.startsWith('usb-') || savedActiveDacId.startsWith('android-usb-'));
     return {
-      dsp: {
-        ...DEFAULT_DSP_SETTINGS,
-        ...parsed.dsp,
-        mseb: { ...DEFAULT_DSP_SETTINGS.mseb, ...parsed.dsp?.mseb },
-        parametricBands: Array.isArray(parsed.dsp?.parametricBands)
-          ? parsed.dsp.parametricBands
-          : DEFAULT_PARAMETRIC_BANDS,
-      },
+      dsp: sanitizeDspSettings(parsed.dsp, DEFAULT_DSP_SETTINGS),
       eqPresets:
         Array.isArray(parsed.eqPresets) && parsed.eqPresets.length > 0
           ? [
@@ -389,14 +412,7 @@ export function parseLocalBackup(
     const merged: PersistedState = {
       ...currentState,
       dsp: payload.dsp
-        ? {
-            ...DEFAULT_DSP_SETTINGS,
-            ...payload.dsp,
-            mseb: { ...DEFAULT_DSP_SETTINGS.mseb, ...payload.dsp.mseb },
-            parametricBands: Array.isArray(payload.dsp.parametricBands)
-              ? payload.dsp.parametricBands
-              : currentState.dsp.parametricBands,
-          }
+        ? sanitizeDspSettings(payload.dsp, currentState.dsp)
         : currentState.dsp,
       eqPresets:
         Array.isArray(payload.eqPresets) && payload.eqPresets.length > 0

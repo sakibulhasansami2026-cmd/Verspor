@@ -47,25 +47,28 @@ export function SignalChainMeter({
     peakLeftDb: number;
     peakRightDb: number;
     clippingRisk: boolean;
+    metered: boolean;
   }>({
     leftDb: -60,
     rightDb: -60,
     peakLeftDb: -60,
     peakRightDb: -60,
     clippingRisk: false,
+    metered: false,
   });
 
-  const peakHoldRef = useRef({ l: -60, r: -60, lTs: 0, rTs: 0, clipTs: 0 });
+  const peakHoldRef = useRef({ l: -60, r: -60, barL: -60, barR: -60, lTs: 0, rTs: 0, clipTs: 0 });
 
   useEffect(() => {
     if (!isPlaying) {
-      peakHoldRef.current = { l: -60, r: -60, lTs: 0, rTs: 0, clipTs: 0 };
+      peakHoldRef.current = { l: -60, r: -60, barL: -60, barR: -60, lTs: 0, rTs: 0, clipTs: 0 };
       setLevels({
         leftDb: -60,
         rightDb: -60,
         peakLeftDb: -60,
         peakRightDb: -60,
         clippingRisk: false,
+        metered: false,
       });
       return;
     }
@@ -75,25 +78,30 @@ export function SignalChainMeter({
 
     const tick = (now: number) => {
       const stereo = vesperAudio.getStereoLevels();
-      const leftDb = linearToDb(stereo.left);
-      const rightDb = linearToDb(stereo.right);
+      const rawLeftDb = linearToDb(stereo.left);
+      const rawRightDb = linearToDb(stereo.right);
+      const rawPeakLeftDb = linearToDb(stereo.peakLeft);
+      const rawPeakRightDb = linearToDb(stereo.peakRight);
       const holder = peakHoldRef.current;
 
-      if (leftDb >= holder.l || now - holder.lTs > 1400) {
-        holder.l = leftDb;
+      holder.barL = rawLeftDb >= holder.barL ? rawLeftDb : Math.max(rawLeftDb, holder.barL - 0.85);
+      holder.barR = rawRightDb >= holder.barR ? rawRightDb : Math.max(rawRightDb, holder.barR - 0.85);
+
+      if (rawPeakLeftDb >= holder.l || now - holder.lTs > 1400) {
+        holder.l = rawPeakLeftDb;
         holder.lTs = now;
       } else {
-        holder.l = Math.max(leftDb, holder.l - 0.35);
+        holder.l = Math.max(rawPeakLeftDb, holder.l - 0.45);
       }
 
-      if (rightDb >= holder.r || now - holder.rTs > 1400) {
-        holder.r = rightDb;
+      if (rawPeakRightDb >= holder.r || now - holder.rTs > 1400) {
+        holder.r = rawPeakRightDb;
         holder.rTs = now;
       } else {
-        holder.r = Math.max(rightDb, holder.r - 0.35);
+        holder.r = Math.max(rawPeakRightDb, holder.r - 0.45);
       }
 
-      if (leftDb > -0.6 || rightDb > -0.6) {
+      if (rawPeakLeftDb > -0.35 || rawPeakRightDb > -0.35) {
         holder.clipTs = now;
       }
       const clippingRisk = now - holder.clipTs < 1800 && holder.clipTs > 0;
@@ -101,11 +109,12 @@ export function SignalChainMeter({
       if (now - lastUiUpdate >= 45) {
         lastUiUpdate = now;
         setLevels({
-          leftDb,
-          rightDb,
+          leftDb: holder.barL,
+          rightDb: holder.barR,
           peakLeftDb: holder.l,
           peakRightDb: holder.r,
           clippingRisk,
+          metered: stereo.metered,
         });
       }
       rafId = window.requestAnimationFrame(tick);
@@ -251,6 +260,11 @@ export function SignalChainMeter({
 
       {/* Live Stereo dBFS Meter */}
       <div className="rounded-xl border border-slate-200/80 dark:border-white/[0.08] bg-slate-100/70 dark:bg-black/30 p-3 space-y-2.5">
+        {isPlaying && !levels.metered && (
+          <div className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
+            Direct OS Bypass active (play a local device track or turn off Pure Mode to tap live PCM dBFS)
+          </div>
+        )}
         {renderChannelBar('CH-L', levels.leftDb, levels.peakLeftDb)}
         {renderChannelBar('CH-R', levels.rightDb, levels.peakRightDb)}
       </div>

@@ -70,7 +70,7 @@ export const TopBar = memo(function TopBar({
     ? 'border-b-2 border-[var(--theme-border)] bg-[var(--theme-surface)]'
     : isMatcha
     ? 'border-[var(--theme-border)] bg-[var(--theme-surface)] backdrop-blur-xl'
-    : 'vesper-glass vesper-glass-topbar';
+    : 'vesper-glass vesper-glass-floating vesper-glass-topbar';
 
   const playingBtnRounded = isObsidian || isWalkman ? 'rounded-lg' : isNordic ? 'rounded-xl' : 'rounded-full';
 
@@ -344,7 +344,7 @@ export const TopBar = memo(function TopBar({
       ) : (
         <nav
           aria-label="Mobile navigation"
-          className={`vesper-glass fixed bottom-2.5 left-3 right-3 z-40 grid h-[60px] grid-cols-4 items-center gap-1 ${
+          className={`vesper-glass vesper-glass-floating fixed bottom-2.5 left-3 right-3 z-40 grid h-[60px] grid-cols-4 items-center gap-1 ${
             isMatcha ? 'rounded-[28px]' : 'rounded-full'
           } px-1.5 py-1 md:hidden`}
         >

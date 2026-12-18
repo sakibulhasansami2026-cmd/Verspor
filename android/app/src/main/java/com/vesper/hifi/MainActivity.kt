@@ -239,7 +239,6 @@ class MainActivity : AppCompatActivity() {
       isVerticalScrollBarEnabled = false
       isHorizontalScrollBarEnabled = false
       isHapticFeedbackEnabled = true
-      setLayerType(View.LAYER_TYPE_HARDWARE, null)
       setBackgroundColor(Color.parseColor("#090A0F"))
     }
     setContentView(webView)

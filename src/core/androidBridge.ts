@@ -53,6 +53,8 @@ export interface NativePlaybackSnapshot {
   mixerModeLabel?: string | null;
   rmsL?: number;
   rmsR?: number;
+  peakL?: number;
+  peakR?: number;
 }
 
 export interface NativeUsbHardwareStatus {

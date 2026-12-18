@@ -47,7 +47,7 @@ import {
   volumeStepToDb,
 } from './libraryEngine';
 import { DEFAULT_EQ_PRESETS, DEFAULT_EXCLUDED_FOLDERS, DEFAULT_PARAMETRIC_BANDS, SEED_DAC_DEVICES, SEED_TRACKS } from './seedLibrary';
-import { DEFAULT_DSP_SETTINGS, DEFAULT_LIBRARY_SETTINGS, parseLocalBackup, type PersistedState } from './persistence';
+import { DEFAULT_DSP_SETTINGS, DEFAULT_LIBRARY_SETTINGS, loadPersistedState, parseLocalBackup, sanitizeDspSettings, type PersistedState } from './persistence';
 import { inferDacCapabilities, isLikelyExternalUsbAudioLabel } from './usbDetector';
 import { mergeScannedTracks } from './localScanner';
 import { resolveAbsoluteArtworkUrl } from '../playback/mediaSession';
@@ -464,8 +464,8 @@ test('computeGlassSurfaceTokens scales transparency monotonically from frosted 0
 
   assert.ok(frostedAmoled.surfaceAlpha > balancedAmoled.surfaceAlpha);
   assert.ok(balancedAmoled.surfaceAlpha > clearAmoled.surfaceAlpha);
-  assert.equal(clearAmoled.surfaceAlpha, 0.22);
-  assert.ok(clearAmoled.blurPx >= 14 && clearAmoled.subtleBlurPx >= 10 && clearAmoled.outlineAlpha >= 0.16);
+  assert.equal(clearAmoled.surfaceAlpha, 0.52);
+  assert.ok(clearAmoled.blurPx >= 18 && clearAmoled.subtleBlurPx >= 12 && clearAmoled.outlineAlpha >= 0.18);
 
   const clearLight = computeGlassSurfaceTokens({
     clarityPct: 100,
@@ -480,7 +480,7 @@ test('computeGlassSurfaceTokens scales transparency monotonically from frosted 0
     glassOutlines: false,
   });
   assert.ok(frostedLight.surfaceAlpha > clearLight.surfaceAlpha);
-  assert.equal(clearLight.surfaceAlpha, 0.24);
+  assert.equal(clearLight.surfaceAlpha, 0.62);
   assert.equal(frostedLight.outlineAlpha, 0);
 
   const noBlurTinted = computeGlassSurfaceTokens({
@@ -937,4 +937,56 @@ test('Phone EQ Only bypasses app EQ/MSEB/spatial and parseLocalBackup preserves 
   }
 });
 
+test('sanitizeDspSettings and parseLocalBackup keep invalid playbackSpeed/pitchSemitones safe at 1.0x / 0', () => {
+  const fallback = loadPersistedState();
+  assert.equal(fallback.dsp.playbackSpeed, 1.0);
+  assert.equal(fallback.dsp.pitchSemitones, 0);
 
+  const zeroOrNaN = sanitizeDspSettings({
+    playbackSpeed: 0,
+    pitchSemitones: Number.NaN,
+  });
+  assert.equal(zeroOrNaN.playbackSpeed, 1.0);
+  assert.equal(zeroOrNaN.pitchSemitones, 0);
+
+  const tooHigh = sanitizeDspSettings({
+    playbackSpeed: 8.5,
+    pitchSemitones: 30,
+  });
+  assert.equal(tooHigh.playbackSpeed, 2.0);
+  assert.equal(tooHigh.pitchSemitones, 12);
+
+  const tooLow = sanitizeDspSettings({
+    playbackSpeed: 0.1,
+    pitchSemitones: -25,
+  });
+  assert.equal(tooLow.playbackSpeed, 0.5);
+  assert.equal(tooLow.pitchSemitones, -12);
+
+  const valid = sanitizeDspSettings({
+    playbackSpeed: 1.25,
+    pitchSemitones: -2,
+  });
+  assert.equal(valid.playbackSpeed, 1.25);
+  assert.equal(valid.pitchSemitones, -2);
+
+  const restored = parseLocalBackup(
+    JSON.stringify({
+      format: 'verspor-local-backup',
+      version: 1,
+      payload: {
+        dsp: {
+          ...DEFAULT_DSP_SETTINGS,
+          playbackSpeed: 99,
+          pitchSemitones: -40,
+        },
+      },
+    }),
+    fallback
+  );
+  assert.equal(restored.ok, true);
+  if (restored.ok) {
+    assert.equal(restored.state.dsp.playbackSpeed, 2.0);
+    assert.equal(restored.state.dsp.pitchSemitones, -12);
+  }
+});
