@@ -1,4 +1,6 @@
-import { ArrowLeft, CheckCircle2, Download, ExternalLink, RefreshCw, ShieldCheck } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowLeft, CheckCircle2, Download, ExternalLink, Laptop, RefreshCw, ShieldCheck } from 'lucide-react';
+import { usePWAInstall } from '../../hooks/usePWAInstall';
 import {
   isNewerAppVersion,
   isValidHttpsApkUrl,
@@ -24,6 +26,7 @@ interface UpdatesSettingsPageProps {
   accentInkColor: string;
   onCheckUpdates: () => void;
   onInstallUpdate: () => void;
+  onOpenAdminConsole?: () => void;
   onBack: () => void;
 }
 
@@ -38,6 +41,7 @@ export function UpdatesSettingsPage({
   accentInkColor,
   onCheckUpdates,
   onInstallUpdate,
+  onOpenAdminConsole,
   onBack,
 }: UpdatesSettingsPageProps) {
   const hasUpdate = isNewerAppVersion(
@@ -48,6 +52,8 @@ export function UpdatesSettingsPage({
   );
   const hasValidApkLink =
     Boolean(remoteConfig.apkDownloadUrl.trim()) && isValidHttpsApkUrl(remoteConfig.apkDownloadUrl);
+  const { isInstallable, isStandalone, isIOS, install } = usePWAInstall();
+  const [showIOSGuide, setShowIOSGuide] = useState(false);
 
   return (
     <section className="mx-auto max-w-3xl space-y-6 min-w-0">
@@ -95,6 +101,49 @@ export function UpdatesSettingsPage({
       {checkError && (
         <div className="rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-400">
           {checkError}
+        </div>
+      )}
+
+      {/* Standalone Desktop / Mobile App Installation */}
+      {!installedVersion.isNativeApk && !isStandalone && (isInstallable || isIOS) && (
+        <div className="vesper-glass rounded-3xl p-5 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-start gap-3 min-w-0">
+            <div
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl"
+              style={{ backgroundColor: `${accentColor}22`, color: accentColor }}
+            >
+              <Laptop className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <div className="min-w-0 space-y-0.5">
+              <div className="text-sm font-semibold text-slate-900 dark:text-zinc-50">
+                Install as Standalone App
+              </div>
+              <div className="text-xs text-slate-500 dark:text-zinc-400">
+                Launch Verspor in its own frameless window without browser address bars or tabs.
+              </div>
+              {showIOSGuide && (
+                <div className="pt-1.5 text-xs text-slate-700 dark:text-zinc-200">
+                  On iPhone/iPad: tap Share in Safari, then choose <strong>Add to Home Screen</strong>.
+                </div>
+              )}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (isInstallable) {
+                void install();
+              } else {
+                setShowIOSGuide((v) => !v);
+              }
+            }}
+            style={{ backgroundColor: accentColor, color: accentInkColor }}
+            className="inline-flex min-h-[42px] items-center gap-2 rounded-full px-5 text-xs font-semibold hover:opacity-92 whitespace-nowrap shrink-0"
+          >
+            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{isInstallable ? 'Install App' : 'How to Install'}</span>
+          </button>
         </div>
       )}
 
@@ -194,6 +243,17 @@ export function UpdatesSettingsPage({
               <ShieldCheck className="h-4 w-4 text-emerald-500" aria-hidden="true" />
               <span>You are running the latest Verspor Hi-Fi release.</span>
             </div>
+          )}
+
+          {onOpenAdminConsole && (
+            <button
+              type="button"
+              onClick={onOpenAdminConsole}
+              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full border border-slate-200 dark:border-white/[0.12] px-4 text-xs font-medium text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Open Admin Studio</span>
+            </button>
           )}
         </div>
       </div>

@@ -80,7 +80,7 @@ export const TopBar = memo(function TopBar({
   return (
     <>
       {/* Desktop 3-Zone Top Navigation Bar */}
-      <header className={`hidden md:block sticky top-0 z-30 h-16 border-b ${headerClass}`}>
+      <header className={`hidden md:block sticky top-0 z-30 h-[calc(4rem+env(safe-area-inset-top,0px))] pt-[env(safe-area-inset-top,0px)] border-b ${headerClass}`}>
         <div className="mx-auto flex h-full max-w-7xl items-center justify-between gap-8 px-8">
           <button
             type="button"
@@ -93,16 +93,6 @@ export const TopBar = memo(function TopBar({
               className={`h-7 w-7 object-cover shrink-0 ${isObsidian || isWalkman ? 'rounded-md' : 'rounded-lg'}`}
             />
             <span>Verspor</span>
-            {isObsidian && !minimalUi && (
-              <span className="ml-1 rounded px-1.5 py-0.5 font-mono text-[10px] tracking-widest uppercase border border-[var(--theme-border)] text-slate-500 dark:text-zinc-400">
-                STUDIO
-              </span>
-            )}
-            {isWalkman && !minimalUi && (
-              <span className="ml-1 rounded px-1.5 py-0.5 font-mono text-[10px] tracking-widest uppercase border border-[var(--theme-border)] text-slate-500 dark:text-zinc-300">
-                DECK
-              </span>
-            )}
           </button>
 
           <nav aria-label="Primary navigation" className="flex items-center gap-6">
@@ -178,7 +168,7 @@ export const TopBar = memo(function TopBar({
       {isMaterial ? (
         <nav
           aria-label="Mobile navigation"
-          className="fixed bottom-0 left-0 right-0 z-40 grid h-[68px] grid-cols-4 items-center border-t border-[var(--mat-border)] bg-[var(--mat-card)] px-2 md:hidden"
+          className="fixed bottom-0 left-0 right-0 z-40 grid h-[calc(68px+env(safe-area-inset-bottom,0px))] grid-cols-4 items-center border-t border-[var(--mat-border)] bg-[var(--mat-card)] px-2 pb-[env(safe-area-inset-bottom,0px)] md:hidden"
         >
           {PRIMARY_TABS.map((item) => {
             const Icon = item.icon;
@@ -217,7 +207,7 @@ export const TopBar = memo(function TopBar({
         <nav
           aria-label="Mobile navigation"
           style={{ backgroundColor: 'var(--theme-surface)', borderColor: 'var(--theme-border-strong)' }}
-          className="fixed bottom-0 left-0 right-0 z-40 grid h-[68px] grid-cols-4 items-center border-t px-2 md:hidden"
+          className="fixed bottom-0 left-0 right-0 z-40 grid h-[calc(68px+env(safe-area-inset-bottom,0px))] grid-cols-4 items-center border-t px-2 pb-[env(safe-area-inset-bottom,0px)] md:hidden"
         >
           {PRIMARY_TABS.map((item) => {
             const Icon = item.icon;
@@ -238,7 +228,7 @@ export const TopBar = memo(function TopBar({
                 {active && (
                   <span
                     aria-hidden="true"
-                    className="absolute bottom-1 h-1 w-7 rounded-full"
+                    className="absolute bottom-[calc(0.25rem+env(safe-area-inset-bottom,0px))] h-1 w-7 rounded-full"
                     style={{
                       backgroundColor: accentColor,
                       boxShadow: `0 0 10px ${accentColor}`,
@@ -253,7 +243,7 @@ export const TopBar = memo(function TopBar({
         <nav
           aria-label="Mobile navigation"
           style={{ backgroundColor: 'var(--theme-bg)', borderColor: 'var(--theme-border)' }}
-          className="fixed bottom-0 left-0 right-0 z-40 grid h-[64px] grid-cols-4 items-center gap-1 border-t px-2 py-1.5 md:hidden"
+          className="fixed bottom-0 left-0 right-0 z-40 grid h-[calc(64px+env(safe-area-inset-bottom,0px))] grid-cols-4 items-center gap-1 border-t px-2 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom,0px))] md:hidden"
         >
           {PRIMARY_TABS.map((item) => {
             const Icon = item.icon;
@@ -289,7 +279,7 @@ export const TopBar = memo(function TopBar({
         <nav
           aria-label="Mobile navigation"
           style={{ backgroundColor: 'var(--theme-bg)', borderColor: 'var(--theme-border)' }}
-          className="fixed bottom-0 left-0 right-0 z-40 grid h-[64px] grid-cols-4 items-center border-t px-2 md:hidden"
+          className="fixed bottom-0 left-0 right-0 z-40 grid h-[calc(64px+env(safe-area-inset-bottom,0px))] grid-cols-4 items-center border-t px-2 pb-[env(safe-area-inset-bottom,0px)] md:hidden"
         >
           {PRIMARY_TABS.map((item) => {
             const Icon = item.icon;
@@ -322,7 +312,7 @@ export const TopBar = memo(function TopBar({
         <nav
           aria-label="Mobile navigation"
           style={{ backgroundColor: 'var(--theme-surface)', borderColor: 'var(--theme-border)' }}
-          className="fixed bottom-0 left-0 right-0 z-40 grid h-[66px] grid-cols-4 items-center gap-1.5 border-t-2 px-2.5 py-1.5 md:hidden"
+          className="fixed bottom-0 left-0 right-0 z-40 grid h-[calc(66px+env(safe-area-inset-bottom,0px))] grid-cols-4 items-center gap-1.5 border-t-2 px-2.5 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom,0px))] md:hidden"
         >
           {PRIMARY_TABS.map((item) => {
             const Icon = item.icon;
@@ -355,7 +345,7 @@ export const TopBar = memo(function TopBar({
       ) : (
         <nav
           aria-label="Mobile navigation"
-          className={`vesper-glass vesper-glass-floating fixed bottom-2.5 left-3 right-3 z-40 grid h-[60px] grid-cols-4 items-center gap-1 ${
+          className={`vesper-glass vesper-glass-floating fixed bottom-[calc(0.625rem+env(safe-area-inset-bottom,0px))] left-3 right-3 z-40 grid h-[60px] grid-cols-4 items-center gap-1 ${
             isMatcha ? 'rounded-[28px]' : 'rounded-full'
           } px-1.5 py-1 md:hidden`}
         >

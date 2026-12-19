@@ -1,0 +1,22 @@
+{
+  "id": "/",
+  "name": "Verspor Hi-Fi",
+  "short_name": "Verspor",
+  "description": "FLAC-first lossless Hi-Fi music player with bit-perfect USB DAC routing, 10-band EQ, MSEB, synced lyrics, and folder-aware offline library scanning.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["window-controls-overlay", "standalone", "minimal-ui"],
+  "orientation": "any",
+  "theme_color": "#090A0F",
+  "background_color": "#090A0F",
+  "categories": ["music", "audio", "entertainment"],
+  "icons": [
+    {
+      "src": "/assets/aistudio/Verspor_Hi-Fi_67aded97.png",
+      "sizes": "1254x1254",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

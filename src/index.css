@@ -41,13 +41,17 @@
   html {
     font-size: var(--vesper-ui-scale, 100%);
     overflow-x: clip;
-    overscroll-behavior-x: none;
+    overscroll-behavior: none;
     -webkit-tap-highlight-color: transparent;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(148, 163, 184, 0.28) transparent;
   }
 
   html, body {
     font-family: var(--font-sans);
     max-width: 100%;
+    cursor: default;
+    overscroll-behavior: none;
     -webkit-touch-callout: none;
     -webkit-user-select: none;
     user-select: none;
@@ -67,10 +71,25 @@
     -webkit-user-select: text;
     user-select: text;
     -webkit-touch-callout: default;
+    cursor: text;
   }
 
-  button, a, [role="button"] {
+  select {
+    cursor: pointer;
+  }
+
+  button, a, [role="button"], summary {
     touch-action: manipulation;
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--vesper-accent, #3b82f6);
+    outline-offset: 2px;
   }
 
   img, svg {
@@ -86,6 +105,14 @@
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
   }
+}
+
+.vesper-safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.vesper-safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
 .tabular-nums {

@@ -55,6 +55,7 @@ import {
 import {
   DEFAULT_REMOTE_CONFIG,
   DEFAULT_WEB_VERSION,
+  isAdminRouteLocation,
   isNewerAppVersion,
   isValidHttpsApkUrl,
   sanitizeRemoteConfig,
@@ -151,8 +152,7 @@ const HANDLED_UPDATE_VERSION_KEY = 'vesper_handled_update_version_code_v1';
 
 function detectIsAdminRoute(): boolean {
   if (typeof window === 'undefined') return false;
-  const cleanPath = window.location.pathname.replace(/\/+$/, '');
-  return cleanPath === '/admin' || cleanPath.endsWith('/admin') || window.location.hash === '#/admin';
+  return isAdminRouteLocation(window.location);
 }
 
 function loadCachedRemoteConfig(): AppRemoteConfig {
@@ -2105,6 +2105,23 @@ export default function App() {
       } else if (e.key === '-' || e.key === '_') {
         e.preventDefault();
         handleStepHardwareVolume(-2);
+      } else if (e.altKey && !e.ctrlKey && !e.metaKey) {
+        if (e.key === '1') {
+          e.preventDefault();
+          setActiveSection('home');
+        } else if (e.key === '2') {
+          e.preventDefault();
+          setActiveSection('library');
+        } else if (e.key === '3') {
+          e.preventDefault();
+          setActiveSection('search');
+        } else if (e.key === '4') {
+          e.preventDefault();
+          setActiveSection('settings');
+        }
+      } else if ((e.key === 'm' || e.key === 'M') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        handleStepHardwareVolume(activeDacRef.current.volumeStep > 0 ? -activeDacRef.current.volumeStep : 50);
       }
     };
 
@@ -2971,7 +2988,19 @@ export default function App() {
         }}
         onExitAdmin={() => {
           if (typeof window !== 'undefined') {
-            window.history.pushState({}, '', '/');
+            const url = new URL(window.location.href);
+            url.searchParams.delete('admin');
+            if (url.searchParams.get('route')?.toLowerCase() === 'admin') {
+              url.searchParams.delete('route');
+            }
+            const cleanPath = url.pathname.replace(/\/+$/, '');
+            if (cleanPath.toLowerCase() === '/admin' || cleanPath.toLowerCase().endsWith('/admin')) {
+              url.pathname = cleanPath.slice(0, -6) || '/';
+            }
+            if (isAdminRouteLocation({ pathname: '', hash: url.hash, search: '' })) {
+              url.hash = '';
+            }
+            window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
           }
           setIsAdminRoute(false);
         }}
@@ -3078,7 +3107,7 @@ export default function App() {
           className={
             activeSection === 'playing'
               ? 'w-full min-w-0 flex-1 flex flex-col overflow-x-clip'
-              : 'mx-auto w-full min-w-0 max-w-7xl flex-1 overflow-x-clip px-4 md:px-8 pt-6 pb-40 md:pb-32'
+              : 'mx-auto w-full min-w-0 max-w-7xl flex-1 overflow-x-clip px-4 md:px-8 pt-[calc(1.5rem+env(safe-area-inset-top,0px))] md:pt-6 pb-[calc(10rem+env(safe-area-inset-bottom,0px))] md:pb-32'
           }
         >
           {/* Admin Announcement Banner */}
@@ -3470,6 +3499,15 @@ export default function App() {
               isPlaying={isPlaying}
               onOpenAbxTest={() => setAbxOpen(true)}
               onOpenEarBalanceTest={() => setEarBalanceOpen(true)}
+              onOpenAdminConsole={() => {
+                setSplashVisible(false);
+                if (typeof window !== 'undefined') {
+                  const url = new URL(window.location.href);
+                  url.hash = '#/admin';
+                  window.history.pushState({}, '', `${url.pathname}${url.search}${url.hash}`);
+                }
+                setIsAdminRoute(true);
+              }}
               onOpenDrScanner={(tracksToScan, scopeTitle) =>
                 setDrScannerTarget({ tracks: tracksToScan, scopeTitle })
               }

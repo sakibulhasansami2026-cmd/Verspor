@@ -15,6 +15,7 @@ import {
   Palette,
   RotateCcw,
   Search,
+  ShieldCheck,
   Sliders,
   Smartphone,
   Terminal,
@@ -113,6 +114,7 @@ interface SettingsViewProps {
   isPlaying: boolean;
   onOpenAbxTest: () => void;
   onOpenEarBalanceTest: () => void;
+  onOpenAdminConsole: () => void;
   onOpenDrScanner: (tracks: Track[], scopeTitle: string) => void;
   onUnhideAllTracks?: () => void;
 }
@@ -162,6 +164,7 @@ export const SettingsView = memo(function SettingsView({
   isPlaying,
   onOpenAbxTest,
   onOpenEarBalanceTest,
+  onOpenAdminConsole,
   onOpenDrScanner,
   onUnhideAllTracks,
 }: SettingsViewProps) {
@@ -310,6 +313,15 @@ export const SettingsView = memo(function SettingsView({
         icon: Code2,
         onClick: () => setDevCreditOpen(true),
       },
+      {
+        id: 'admin-console',
+        group: 'system' as SettingsGroupId,
+        title: 'Admin Studio',
+        subtitle: 'Owner sign-in · Publish APK updates, feature flags & developer card',
+        keywords: 'admin console studio owner firebase login apk release publish flags update',
+        icon: ShieldCheck,
+        onClick: onOpenAdminConsole,
+      },
     ],
     [
       isMaterial,
@@ -333,6 +345,7 @@ export const SettingsView = memo(function SettingsView({
       hiddenTrackCount,
       onOpenEqualizer,
       onOpenDac,
+      onOpenAdminConsole,
     ]
   );
 
@@ -427,6 +440,7 @@ export const SettingsView = memo(function SettingsView({
         accentInkColor={accentInkColor}
         onCheckUpdates={onCheckUpdates}
         onInstallUpdate={onInstallUpdate}
+        onOpenAdminConsole={onOpenAdminConsole}
         onBack={() => setSubPage('hub')}
       />
     );

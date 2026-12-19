@@ -104,6 +104,39 @@ export function subscribeFirebaseAuth(callback: (user: User | null) => void): Un
   return onAuthStateChanged(auth, callback);
 }
 
+export function formatFirebaseAuthError(error: unknown): string {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code ?? '')
+      : '';
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  const host = typeof window !== 'undefined' ? window.location.hostname : '';
+
+  if (code === 'auth/popup-blocked' || message.includes('auth/popup-blocked')) {
+    return 'Google Sign-In popup was blocked by your browser or embedded view. Allow popups or copy the Admin link into Chrome/Safari.';
+  }
+  if (
+    code === 'auth/popup-closed-by-user' ||
+    code === 'auth/cancelled-popup-request' ||
+    message.includes('auth/popup-closed-by-user')
+  ) {
+    return 'Sign-in window was closed before completing login. Tap Continue with Google to try again.';
+  }
+  if (code === 'auth/unauthorized-domain' || message.includes('auth/unauthorized-domain')) {
+    return `This domain (${host || 'current host'}) is not allowlisted in Firebase Auth Authorized Domains yet. Add it in Firebase Console or open from an authorized URL.`;
+  }
+  if (
+    code === 'auth/operation-not-supported-in-this-environment' ||
+    message.includes('auth/operation-not-supported-in-this-environment')
+  ) {
+    return 'Google Sign-In popup is not supported inside this embedded WebView. Copy the Admin link and open it in a regular browser.';
+  }
+  if (code === 'auth/network-request-failed' || message.includes('auth/network-request-failed')) {
+    return 'Network error while reaching Google Sign-In. Check your internet connection and try again.';
+  }
+  return message || 'Google Sign-In could not be completed. Please try again.';
+}
+
 export async function signInOwnerWithGoogle(): Promise<User> {
   const result = await signInWithPopup(auth, googleProvider);
   return result.user;
@@ -145,6 +178,7 @@ export async function publishPublicAppConfig(
     throw new Error(`Only verified owner (${APP_OWNER_EMAIL}) may publish remote settings.`);
   }
   const clean = sanitizeRemoteConfig(draft);
+  const safeAppStyle = clean.defaultAppStyle === 'material' ? 'material' : 'mornye';
   const payload = {
     latestVersionName: clean.latestVersionName,
     latestVersionCode: clean.latestVersionCode,
@@ -157,7 +191,7 @@ export async function publishPublicAppConfig(
     enableUpdatePrompt: clean.enableUpdatePrompt,
     announcementBanner: clean.announcementBanner,
     defaultThemeMode: clean.defaultThemeMode,
-    defaultAppStyle: clean.defaultAppStyle,
+    defaultAppStyle: safeAppStyle,
     defaultGlassClarityPct: clean.defaultGlassClarityPct,
     defaultAccentColor: clean.defaultAccentColor,
     devName: clean.devName,
@@ -180,6 +214,7 @@ export async function publishPublicAppConfig(
     await setDoc(doc(db, 'appConfig', 'public'), payload);
     return {
       ...clean,
+      defaultAppStyle: safeAppStyle,
       updatedByEmail: user.email ?? APP_OWNER_EMAIL,
       updatedAtIso: new Date().toISOString(),
     };

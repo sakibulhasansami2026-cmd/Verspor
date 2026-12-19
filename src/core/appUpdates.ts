@@ -181,6 +181,31 @@ export function isOwnerAdminEmail(
   return email.trim().toLowerCase() === APP_OWNER_EMAIL.toLowerCase();
 }
 
+export function isAdminRouteLocation(loc: {
+  pathname: string;
+  hash?: string;
+  search?: string;
+}): boolean {
+  const cleanPath = (loc.pathname || '').replace(/\/+$/, '').toLowerCase();
+  if (cleanPath === '/admin' || cleanPath.endsWith('/admin')) {
+    return true;
+  }
+  const cleanHash = (loc.hash || '').replace(/\/+$/, '').toLowerCase();
+  if (cleanHash === '#/admin' || cleanHash === '#admin' || cleanHash.startsWith('#/admin?')) {
+    return true;
+  }
+  const rawSearch = (loc.search || '').trim();
+  if (rawSearch) {
+    const params = new URLSearchParams(rawSearch.startsWith('?') ? rawSearch.slice(1) : rawSearch);
+    const adminParam = params.get('admin')?.toLowerCase();
+    const routeParam = params.get('route')?.toLowerCase();
+    if (adminParam === '1' || adminParam === 'true' || routeParam === 'admin') {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function sanitizeRemoteConfig(
   raw: Partial<AppRemoteConfig> | Record<string, unknown> | null | undefined
 ): AppRemoteConfig {

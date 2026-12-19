@@ -47,7 +47,7 @@ import {
 } from './libraryEngine';
 import { computeReplayGainFromSamples } from './replayGainScanner';
 import { encodeTrimmedWav } from './audioCutter';
-import { sanitizeRemoteConfig } from './appUpdates';
+import { isAdminRouteLocation, sanitizeRemoteConfig } from './appUpdates';
 import {
   getAppStyleDescriptor,
   isOtherAppStyle,
@@ -947,6 +947,22 @@ test('persistence round-trips skipSilence enabled flag cleanly', () => {
   if (parsed.ok) {
     assert.equal(parsed.state.librarySettings.skipSilence, true);
   }
+});
+
+test('isAdminRouteLocation matches path, hash, and query admin routes without false positives', () => {
+  assert.equal(isAdminRouteLocation({ pathname: '/admin', hash: '', search: '' }), true);
+  assert.equal(isAdminRouteLocation({ pathname: '/admin/', hash: '', search: '' }), true);
+  assert.equal(isAdminRouteLocation({ pathname: '/preview/admin', hash: '', search: '' }), true);
+  assert.equal(isAdminRouteLocation({ pathname: '/', hash: '#/admin', search: '' }), true);
+  assert.equal(isAdminRouteLocation({ pathname: '/', hash: '#/admin/', search: '' }), true);
+  assert.equal(isAdminRouteLocation({ pathname: '/', hash: '#admin', search: '' }), true);
+  assert.equal(isAdminRouteLocation({ pathname: '/', hash: '', search: '?admin=1' }), true);
+  assert.equal(isAdminRouteLocation({ pathname: '/', hash: '', search: '?route=admin' }), true);
+
+  assert.equal(isAdminRouteLocation({ pathname: '/', hash: '', search: '' }), false);
+  assert.equal(isAdminRouteLocation({ pathname: '/administrator', hash: '', search: '' }), false);
+  assert.equal(isAdminRouteLocation({ pathname: '/settings', hash: '#playback', search: '' }), false);
+  assert.equal(isAdminRouteLocation({ pathname: '/', hash: '', search: '?admin=0' }), false);
 });
 
 
