@@ -115,6 +115,9 @@ export const DEFAULT_DSP_SETTINGS: DspSettings = {
   analogWarmthMode: 'off',
   vocalRemoverEnabled: false,
   activeAutoEqProfileId: null,
+  nightListeningEnabled: false,
+  pcmDitherMode: 'off',
+  smoothPlayPauseFade: true,
 };
 
 export const DEFAULT_LIBRARY_SETTINGS: LibrarySettings = {
@@ -146,7 +149,9 @@ export const DEFAULT_LIBRARY_SETTINGS: LibrarySettings = {
     meshBrightnessPct: 100,
     meshSensitivityPct: 55,
     meshSyncOffsetMs: 0,
+    meshVividColors: true,
     flatLayout: false,
+    minimalUi: false,
     animationSpeedPct: 100,
     interfaceScalePct: 100,
     backgroundStyle: 'ambient',
@@ -204,7 +209,8 @@ export const DEFAULT_LIBRARY_SETTINGS: LibrarySettings = {
   ignoreAudioFocus: true,
   otherAppAudioMode: 'ignore',
   ambientSoundMode: 'off',
-  ambientSoundVolumePct: 28,
+  ambientSoundVolumePct: 42,
+  ambientSoundClarity: 'crisp',
   shakeToSkipEnabled: false,
   shakeSensitivityPct: 45,
 };
@@ -243,6 +249,9 @@ export function sanitizeDspSettings(
       ? src.parametricBands.map((b) => ({ ...b }))
       : base.parametricBands.map((b) => ({ ...b })),
     mseb: { ...base.mseb, ...src.mseb },
+    nightListeningEnabled: Boolean(src.nightListeningEnabled ?? base.nightListeningEnabled),
+    pcmDitherMode: src.pcmDitherMode === 'tpdf' ? 'tpdf' : 'off',
+    smoothPlayPauseFade: src.smoothPlayPauseFade ?? base.smoothPlayPauseFade ?? true,
   };
 }
 
@@ -332,6 +341,12 @@ export function loadPersistedState(): PersistedState {
         theme: {
           ...DEFAULT_LIBRARY_SETTINGS.theme,
           ...parsed.librarySettings?.theme,
+          backgroundStyle:
+            parsed.librarySettings?.theme?.backgroundStyle === 'wallpaper'
+              ? 'wallpaper'
+              : parsed.librarySettings?.theme?.backgroundStyle === 'mesh-wave'
+              ? 'mesh-wave'
+              : 'ambient',
           meshBeatPulse: parsed.librarySettings?.theme?.meshBeatPulse ?? true,
           meshBrightnessPct: Math.max(
             20,
@@ -344,7 +359,9 @@ export function loadPersistedState(): PersistedState {
           meshSyncOffsetMs: sanitizeMeshSyncOffsetMs(
             parsed.librarySettings?.theme?.meshSyncOffsetMs
           ),
+          meshVividColors: parsed.librarySettings?.theme?.meshVividColors ?? true,
           flatLayout: Boolean(parsed.librarySettings?.theme?.flatLayout),
+          minimalUi: Boolean(parsed.librarySettings?.theme?.minimalUi),
         },
       },
       repeatMode: parsed.repeatMode || 'folder',
@@ -461,6 +478,21 @@ export function parseLocalBackup(
               ...payload.librarySettings,
               otherAppAudioMode: resolvedFocusMode,
               ignoreAudioFocus: resolvedFocusMode === 'ignore',
+              ambientSoundVolumePct: Math.max(
+                0,
+                Math.min(
+                  100,
+                  Number.isFinite(Number(payload.librarySettings.ambientSoundVolumePct))
+                    ? Number(payload.librarySettings.ambientSoundVolumePct)
+                    : DEFAULT_LIBRARY_SETTINGS.ambientSoundVolumePct!
+                )
+              ),
+              ambientSoundClarity:
+                payload.librarySettings.ambientSoundClarity === 'warm' ||
+                payload.librarySettings.ambientSoundClarity === 'balanced' ||
+                payload.librarySettings.ambientSoundClarity === 'crisp'
+                  ? payload.librarySettings.ambientSoundClarity
+                  : DEFAULT_LIBRARY_SETTINGS.ambientSoundClarity,
               shakeSensitivityPct: Math.max(
                 10,
                 Math.min(100, Number(payload.librarySettings.shakeSensitivityPct) || DEFAULT_LIBRARY_SETTINGS.shakeSensitivityPct!)
@@ -468,6 +500,12 @@ export function parseLocalBackup(
               theme: {
                 ...DEFAULT_LIBRARY_SETTINGS.theme,
                 ...payload.librarySettings.theme,
+                backgroundStyle:
+                  payload.librarySettings.theme?.backgroundStyle === 'wallpaper'
+                    ? 'wallpaper'
+                    : payload.librarySettings.theme?.backgroundStyle === 'mesh-wave'
+                    ? 'mesh-wave'
+                    : 'ambient',
                 meshBeatPulse:
                   payload.librarySettings.theme?.meshBeatPulse ??
                   DEFAULT_LIBRARY_SETTINGS.theme.meshBeatPulse,
@@ -482,7 +520,9 @@ export function parseLocalBackup(
                 meshSyncOffsetMs: sanitizeMeshSyncOffsetMs(
                   payload.librarySettings.theme?.meshSyncOffsetMs
                 ),
+                meshVividColors: payload.librarySettings.theme?.meshVividColors ?? true,
                 flatLayout: Boolean(payload.librarySettings.theme?.flatLayout),
+                minimalUi: Boolean(payload.librarySettings.theme?.minimalUi),
               },
             };
           })()

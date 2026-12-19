@@ -17,6 +17,7 @@ import {
   Search,
   Sliders,
   Smartphone,
+  Terminal,
   Trash2,
   Upload,
   Usb,
@@ -41,6 +42,7 @@ import { getAppStyleDescriptor } from '../core/themeStyles';
 import { DeveloperCreditModal } from './DeveloperCreditModal';
 import { ListeningStatsView } from './ListeningStatsView';
 import { AppearanceSettingsPage } from './settings/AppearanceSettingsPage';
+import { DeveloperOptionsPage } from './settings/DeveloperOptionsPage';
 import { PlaybackSettingsPage } from './settings/PlaybackSettingsPage';
 import {
   UpdatesSettingsPage,
@@ -54,7 +56,8 @@ export type SettingsSubPage =
   | 'storage'
   | 'stats'
   | 'updates'
-  | 'backup';
+  | 'backup'
+  | 'developer';
 
 type SettingsGroupId = 'personalize' | 'audio' | 'library' | 'system';
 
@@ -106,6 +109,11 @@ interface SettingsViewProps {
   backupStatusMessage?: string | null;
   hiddenTrackCount?: number;
   usbDacConnected?: boolean;
+  currentTrack: Track | null;
+  isPlaying: boolean;
+  onOpenAbxTest: () => void;
+  onOpenEarBalanceTest: () => void;
+  onOpenDrScanner: (tracks: Track[], scopeTitle: string) => void;
   onUnhideAllTracks?: () => void;
 }
 
@@ -150,6 +158,11 @@ export const SettingsView = memo(function SettingsView({
   backupStatusMessage = null,
   hiddenTrackCount = 0,
   usbDacConnected = false,
+  currentTrack,
+  isPlaying,
+  onOpenAbxTest,
+  onOpenEarBalanceTest,
+  onOpenDrScanner,
   onUnhideAllTracks,
 }: SettingsViewProps) {
   const [internalSubPage, setInternalSubPage] = useState<SettingsSubPage>('hub');
@@ -193,10 +206,10 @@ export const SettingsView = memo(function SettingsView({
         group: 'personalize' as SettingsGroupId,
         title: 'Appearance',
         subtitle: isMaterial
-          ? 'Material You palettes, light/dark, wallpaper & player layouts'
-          : `${getAppStyleDescriptor(settings.theme.appStyle).label} · Glass blur, Live Mesh & layouts`,
+          ? 'Material You palettes, light/dark, wallpaper & minimal mode'
+          : `${getAppStyleDescriptor(settings.theme.appStyle).label} · Glass blur, Live Mesh & minimal UI`,
         keywords:
-          'theme light dark amoled blur glass frosted transparent clear accent color live mesh wallpaper pulse font language layout home visualizer',
+          'theme light dark amoled blur glass frosted transparent clear minimal ui flat accent color live mesh wallpaper pulse font language layout home visualizer',
         icon: Palette,
         onClick: () => setSubPage('appearance'),
       },
@@ -279,6 +292,16 @@ export const SettingsView = memo(function SettingsView({
         onClick: () => setSubPage('updates'),
       },
       {
+        id: 'developer',
+        group: 'system' as SettingsGroupId,
+        title: 'Developer Options',
+        subtitle: `MSEB tuner, ${dsp.resamplerQuality} resampler, USB DAC buffers & ABX lab`,
+        keywords:
+          'developer options mseb tuning resampler lanczos sox warmth preamp crossfeed limiter dsd filter usb buffer abx dr scanner logs latency offset audio focus',
+        icon: Terminal,
+        onClick: () => setSubPage('developer'),
+      },
+      {
         id: 'developer-credit',
         group: 'system' as SettingsGroupId,
         title: 'Developer Credit',
@@ -302,6 +325,7 @@ export const SettingsView = memo(function SettingsView({
       installedVersion.versionName,
       installedVersion.versionCode,
       dsp.pureMode,
+      dsp.resamplerQuality,
       activeDac.name,
       activeDac.volumeStep,
       activeDac.currentDb,
@@ -362,6 +386,34 @@ export const SettingsView = memo(function SettingsView({
     );
   }
 
+  if (subPage === 'developer') {
+    return (
+      <DeveloperOptionsPage
+        dsp={dsp}
+        activeDac={activeDac}
+        librarySettings={settings}
+        currentTrack={currentTrack}
+        isPlaying={isPlaying}
+        tracks={activeTracks}
+        usbDacConnected={usbDacConnected}
+        diagnosticLogs={diagnosticLogs}
+        accentColor={accentColor}
+        accentInkColor={accentInkColor}
+        onUpdateDsp={onUpdateDsp}
+        onUpdateDac={onUpdateDac}
+        onUpdateLibrarySettings={onUpdateSettings}
+        onUpdateTheme={onUpdateTheme}
+        onOpenEqualizer={onOpenEqualizer}
+        onOpenDac={onOpenDac}
+        onOpenAbxTest={onOpenAbxTest}
+        onOpenEarBalanceTest={onOpenEarBalanceTest}
+        onOpenDrScanner={onOpenDrScanner}
+        onExportDiagnostics={onExportDiagnostics}
+        onBack={() => setSubPage('hub')}
+      />
+    );
+  }
+
   if (subPage === 'updates') {
     return (
       <UpdatesSettingsPage
@@ -395,6 +447,7 @@ export const SettingsView = memo(function SettingsView({
         onUpdateDac={onUpdateDac}
         onOpenEqualizer={onOpenEqualizer}
         onOpenDac={onOpenDac}
+        onOpenEarBalanceTest={onOpenEarBalanceTest}
         onOpenStats={() => setSubPage('stats')}
         onBack={() => setSubPage('hub')}
       />
@@ -881,7 +934,7 @@ export const SettingsView = memo(function SettingsView({
       {/* Universal Settings Search */}
       <div className="relative">
         <Search
-          className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-zinc-400"
+          className="pointer-events-none absolute left-4 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-zinc-400"
           aria-hidden="true"
         />
         <input
@@ -902,7 +955,7 @@ export const SettingsView = memo(function SettingsView({
             type="button"
             aria-label="Clear settings search"
             onClick={() => setSettingsQuery('')}
-            className="absolute right-2.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-slate-400 hover:text-slate-700 dark:hover:text-white"
+            className="absolute right-2.5 top-1/2 z-10 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full text-slate-400 hover:text-slate-700 dark:hover:text-white"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>

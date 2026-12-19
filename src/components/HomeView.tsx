@@ -81,6 +81,7 @@ export const HomeView = memo(function HomeView({
   const appStyle = settings.theme.appStyle;
   const isMaterial = appStyle === 'material';
   const isCustomOther = isOtherAppStyle(appStyle);
+  const isMinimalUi = Boolean(settings.theme.minimalUi);
 
   const albums = useMemo(() => {
     const map = new Map<
@@ -234,7 +235,7 @@ export const HomeView = memo(function HomeView({
           }`}
         >
           <div className="min-w-0 space-y-1">
-            {(isObsidian || isWalkman || isWarmTube) && (
+            {!isMinimalUi && (isObsidian || isWalkman || isWarmTube) && (
               <div className="font-mono text-[11px] uppercase tracking-widest text-slate-500 dark:text-zinc-400">
                 <span style={{ color: accentColor }}>{tracks.length} TRACKS</span> · {hiResCount} HI-RES
               </div>
@@ -571,7 +572,7 @@ export const HomeView = memo(function HomeView({
         )}
 
         {/* Smart Daily Mixes styled for active Others layout */}
-        {smartDailyMixes.length > 0 && (
+        {!isMinimalUi && smartDailyMixes.length > 0 && (
           <div className="space-y-3">
             <div className="flex items-center justify-between">
               <div className="inline-flex items-center gap-1.5 font-display text-lg font-semibold text-slate-900 dark:text-zinc-100">
@@ -884,6 +885,7 @@ export const HomeView = memo(function HomeView({
         )}
 
         {/* Shortcuts 2x2 Material Tonal Tiles */}
+        {!isMinimalUi && (
         <div className="space-y-2.5">
           <div className="text-base font-semibold text-slate-900 dark:text-zinc-100">
             Shortcuts
@@ -1012,9 +1014,10 @@ export const HomeView = memo(function HomeView({
             )}
           </div>
         </div>
+        )}
 
         {/* Smart Daily Mixes (Material You) */}
-        {smartDailyMixes.length > 0 && (
+        {!isMinimalUi && smartDailyMixes.length > 0 && (
           <div className="space-y-2.5">
             <div className="flex items-center gap-1.5 text-base font-semibold text-slate-900 dark:text-zinc-100">
               <Sparkles className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
@@ -1209,33 +1212,48 @@ export const HomeView = memo(function HomeView({
     if (sectionId === 'continue') {
       if (!settings.showContinueListening || !currentTrack) return null;
       return (
-        <div key="continue" className="vesper-glass overflow-hidden rounded-3xl p-4 sm:p-5">
-          <div className="flex items-center gap-4">
+        <div
+          key="continue"
+          className="vesper-glass relative overflow-hidden rounded-[28px] p-4 sm:p-5"
+        >
+          {!isMinimalUi && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -left-10 -top-12 h-44 w-56 rounded-full opacity-25 dark:opacity-35 blur-3xl transition-colors duration-700"
+              style={{ backgroundColor: currentTrack.dominantColor || accentColor }}
+            />
+          )}
+          <div className="relative flex items-center gap-4">
             <button
               type="button"
               onClick={onOpenNowPlaying}
               aria-label={`Open ${currentTrack.title} in Now Playing`}
-              className="shrink-0"
+              className="vesper-press shrink-0"
             >
               <AlbumCover
                 artUrl={currentTrack.artUrl}
                 title={currentTrack.album}
                 dominantColor={currentTrack.dominantColor}
                 size="md"
-                className="h-20 w-20 sm:h-24 sm:w-24 rounded-2xl shadow-lg"
+                className="h-20 w-20 sm:h-24 sm:w-24 rounded-2xl shadow-xl shadow-black/25 dark:shadow-black/50 ring-1 ring-black/5 dark:ring-white/15"
               />
             </button>
 
             <div className="min-w-0 flex-1 space-y-2">
-              <div className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">
-                Continue listening
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">
+                  Continue listening
+                </span>
+                <span className="hidden sm:inline font-mono text-[11px] tabular-nums text-slate-500 dark:text-zinc-400">
+                  {currentTrack.codec} · {formatSampleRate(currentTrack.sampleRateHz)}
+                </span>
               </div>
               <button
                 type="button"
                 onClick={onOpenNowPlaying}
                 className="block w-full text-left"
               >
-                <h2 className="font-display text-lg sm:text-xl font-semibold tracking-tight text-slate-900 dark:text-zinc-50 truncate">
+                <h2 className="font-display text-lg sm:text-xl font-bold tracking-tight text-slate-900 dark:text-zinc-50 truncate">
                   {currentTrack.title}
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-600 dark:text-zinc-300 truncate">
@@ -1243,11 +1261,15 @@ export const HomeView = memo(function HomeView({
                 </p>
               </button>
 
-              <div className="space-y-1">
-                <div className="h-1 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-white/[0.12]">
+              <div className="space-y-1.5">
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-900/10 dark:bg-white/[0.12]">
                   <div
                     className="h-full rounded-full transition-all duration-300"
-                    style={{ width: `${progressPct}%`, backgroundColor: accentColor }}
+                    style={{
+                      width: `${progressPct}%`,
+                      backgroundColor: accentColor,
+                      boxShadow: isMinimalUi ? undefined : `0 0 10px ${accentColor}80`,
+                    }}
                   />
                 </div>
                 <div className="flex items-center justify-between font-mono text-[11px] tabular-nums text-slate-500 dark:text-zinc-400">
@@ -1261,8 +1283,12 @@ export const HomeView = memo(function HomeView({
               type="button"
               onClick={onTogglePlay}
               aria-label={isPlaying ? 'Pause' : 'Resume'}
-              style={{ backgroundColor: accentColor, color: accentInkColor }}
-              className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full shadow-md transition-transform hover:opacity-95 active:scale-95"
+              style={{
+                backgroundColor: accentColor,
+                color: accentInkColor,
+                boxShadow: isMinimalUi ? undefined : `0 8px 22px -6px ${accentColor}99`,
+              }}
+              className="vesper-press flex h-12 w-12 sm:h-13 sm:w-13 shrink-0 items-center justify-center rounded-full hover:opacity-95"
             >
               {isPlaying ? (
                 <Pause className="h-5 w-5 fill-current" aria-hidden="true" />
@@ -1296,7 +1322,7 @@ export const HomeView = memo(function HomeView({
                 type="button"
                 onClick={() => onPlayAlbum(alb.tracks)}
                 aria-label={`Play ${alb.album} by ${alb.artist}`}
-                className="group relative w-[136px] sm:w-[152px] md:w-auto shrink-0 aspect-square overflow-hidden rounded-2xl text-left shadow-md transition-transform hover:-translate-y-0.5 focus-visible:outline-2"
+                className="vesper-press group relative w-[140px] sm:w-[156px] md:w-auto shrink-0 aspect-square overflow-hidden rounded-[22px] text-left shadow-lg shadow-black/20 dark:shadow-black/45 ring-1 ring-black/5 dark:ring-white/10 focus-visible:outline-2"
                 style={{ backgroundColor: alb.dominantColor }}
               >
                 <AlbumCover
@@ -1304,20 +1330,20 @@ export const HomeView = memo(function HomeView({
                   title={alb.album}
                   dominantColor={alb.dominantColor}
                   size="md"
-                  className="h-full w-full rounded-none"
+                  className="h-full w-full rounded-none transition-transform duration-500 ease-out group-hover:scale-[1.06]"
                 />
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-x-0 bottom-0 h-[58%]"
+                  className="pointer-events-none absolute inset-x-0 bottom-0 h-[62%]"
                   style={{
-                    background: `linear-gradient(to top, rgba(8,10,16,0.92) 0%, ${alb.dominantColor}bd 55%, transparent 100%)`,
+                    background: `linear-gradient(to top, rgba(8,10,16,0.92) 0%, ${alb.dominantColor}c4 50%, transparent 100%)`,
                   }}
                 />
-                <div className="absolute inset-x-0 bottom-0 p-2.5 space-y-0.5 text-white">
+                <div className="absolute inset-x-0 bottom-0 p-3 space-y-0.5 text-white">
                   <div className="font-display text-[13px] font-semibold leading-tight truncate text-white">
                     {alb.album}
                   </div>
-                  <div className="truncate text-[11px] text-white/75">
+                  <div className="truncate text-[11px] text-white/80">
                     {alb.artist}
                   </div>
                 </div>
@@ -1549,7 +1575,7 @@ export const HomeView = memo(function HomeView({
       )}
 
       {/* Smart Daily Mixes (Mornye) */}
-      {smartDailyMixes.length > 0 && (
+      {!isMinimalUi && smartDailyMixes.length > 0 && (
         <div className="space-y-3.5">
           <div className="inline-flex items-center gap-1.5 font-display text-lg sm:text-xl font-semibold text-slate-900 dark:text-zinc-100">
             <Sparkles className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
@@ -1563,24 +1589,33 @@ export const HomeView = memo(function HomeView({
                   key={mix.id}
                   type="button"
                   onClick={() => lead && onPlayTrack(lead, mix.tracks)}
-                  className="vesper-glass group flex flex-col justify-between gap-3 rounded-2xl p-3.5 text-left transition-transform hover:-translate-y-0.5 active:scale-[0.98]"
+                  className="vesper-glass vesper-press group relative overflow-hidden flex flex-col justify-between gap-3.5 rounded-[22px] p-3.5 text-left"
                 >
-                  <div className="flex items-center justify-between gap-2">
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -right-8 -top-8 h-24 w-24 rounded-full opacity-20 dark:opacity-30 blur-2xl"
+                    style={{ backgroundColor: mix.accentTint }}
+                  />
+                  <div className="relative flex items-center justify-between gap-2">
                     <AlbumCover
                       artUrl={lead?.artUrl ?? null}
                       title={lead?.album ?? mix.title}
                       dominantColor={mix.accentTint}
                       size="sm"
-                      className="h-12 w-12 rounded-xl shrink-0"
+                      className="h-12 w-12 rounded-xl shrink-0 shadow-md ring-1 ring-black/5 dark:ring-white/15"
                     />
                     <span
-                      className="flex h-9 w-9 items-center justify-center rounded-full shadow-sm shrink-0"
-                      style={{ backgroundColor: accentColor, color: accentInkColor }}
+                      className="flex h-9 w-9 items-center justify-center rounded-full shadow-md shrink-0 transition-transform duration-200 group-hover:scale-105"
+                      style={{
+                        backgroundColor: accentColor,
+                        color: accentInkColor,
+                        boxShadow: `0 6px 16px -4px ${accentColor}88`,
+                      }}
                     >
                       <Play className="h-4 w-4 fill-current ml-0.5" aria-hidden="true" />
                     </span>
                   </div>
-                  <div className="min-w-0 space-y-0.5">
+                  <div className="relative min-w-0 space-y-0.5">
                     <div className="truncate font-display text-sm font-semibold text-slate-900 dark:text-zinc-100">
                       {mix.title}
                     </div>

@@ -185,6 +185,9 @@ export interface DspSettings {
   vocalRemoverEnabled?: boolean;
   equalizerEngine?: 'studio' | 'system';
   activeAutoEqProfileId?: string | null;
+  nightListeningEnabled?: boolean;
+  pcmDitherMode?: 'off' | 'tpdf';
+  smoothPlayPauseFade?: boolean;
 }
 
 export interface OutputAudioProfile {
@@ -235,7 +238,15 @@ export type LyricsAnimationStyle =
 export type HeadphoneAutoPlayMode = 'off' | 'reconnect' | 'always';
 export type OtherAppAudioMode = 'pause' | 'duck' | 'ignore';
 export type AppLanguage = 'system' | 'en' | 'bn';
-export type AmbientSoundMode = 'off' | 'rain' | 'vinyl' | 'cafe' | 'brown-noise';
+export type AmbientSoundMode =
+  | 'off'
+  | 'rain'
+  | 'ocean'
+  | 'stream'
+  | 'vinyl'
+  | 'cafe'
+  | 'brown-noise';
+export type AmbientSoundClarity = 'warm' | 'balanced' | 'crisp';
 
 export type BackgroundStyle = 'ambient' | 'mesh-wave' | 'wallpaper';
 
@@ -266,7 +277,9 @@ export interface ThemeSettings {
   meshBrightnessPct?: number; // 20..160
   meshSensitivityPct?: number; // 10..100
   meshSyncOffsetMs?: number; // -150..350
+  meshVividColors?: boolean;
   flatLayout?: boolean;
+  minimalUi?: boolean;
   animationSpeedPct: number; // 50..150
   interfaceScalePct: number; // 85..110
   backgroundStyle?: BackgroundStyle;
@@ -337,7 +350,8 @@ export interface LibrarySettings {
   ignoreAudioFocus: boolean;
   otherAppAudioMode?: OtherAppAudioMode;
   ambientSoundMode?: AmbientSoundMode;
-  ambientSoundVolumePct?: number; // 0..80
+  ambientSoundVolumePct?: number; // 0..100
+  ambientSoundClarity?: AmbientSoundClarity;
   shakeToSkipEnabled?: boolean;
   shakeSensitivityPct?: number; // 10..100
 }

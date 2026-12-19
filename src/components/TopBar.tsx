@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, type CSSProperties } from 'react';
 import { Disc3, Home, Library, Search, Settings } from 'lucide-react';
 import type { AppLanguage, AppSection, AppStyle } from '../core/types';
 
@@ -8,6 +8,7 @@ interface TopBarProps {
   accentColor: string;
   accentInkColor: string;
   language: AppLanguage;
+  minimalUi?: boolean;
   onNavigate: (section: AppSection) => void;
 }
 
@@ -41,6 +42,7 @@ export const TopBar = memo(function TopBar({
   accentColor,
   accentInkColor,
   language,
+  minimalUi = false,
   onNavigate,
 }: TopBarProps) {
   const t = LABELS[language] ?? LABELS.en;
@@ -57,6 +59,7 @@ export const TopBar = memo(function TopBar({
   const isNordic = appStyle === 'nordic-paper';
   const isMatcha = appStyle === 'midnight-matcha';
   const isWalkman = appStyle === 'walkman-retro';
+  const isGlassTheme = appStyle === 'mornye' || isMatcha;
 
   const headerClass = isMaterial
     ? 'border-[var(--mat-border)] bg-[var(--mat-card)]'
@@ -90,12 +93,12 @@ export const TopBar = memo(function TopBar({
               className={`h-7 w-7 object-cover shrink-0 ${isObsidian || isWalkman ? 'rounded-md' : 'rounded-lg'}`}
             />
             <span>Verspor</span>
-            {isObsidian && (
+            {isObsidian && !minimalUi && (
               <span className="ml-1 rounded px-1.5 py-0.5 font-mono text-[10px] tracking-widest uppercase border border-[var(--theme-border)] text-slate-500 dark:text-zinc-400">
                 STUDIO
               </span>
             )}
-            {isWalkman && (
+            {isWalkman && !minimalUi && (
               <span className="ml-1 rounded px-1.5 py-0.5 font-mono text-[10px] tracking-widest uppercase border border-[var(--theme-border)] text-slate-500 dark:text-zinc-300">
                 DECK
               </span>
@@ -150,10 +153,18 @@ export const TopBar = memo(function TopBar({
               style={
                 isMaterial
                   ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
+                  : isGlassTheme
+                  ? ({ '--vesper-btn-tint': accentColor, color: accentInkColor } as CSSProperties)
                   : { backgroundColor: accentColor, color: accentInkColor }
               }
               className={`inline-flex min-h-[40px] items-center gap-2 ${playingBtnRounded} px-4 py-2 text-sm font-semibold whitespace-nowrap shrink-0 transition-opacity duration-150 hover:opacity-90 active:scale-[0.98] ${
-                isMaterial || isObsidian || isNordic ? 'border border-[var(--theme-border)]' : 'shadow-md'
+                isMaterial || isObsidian || isNordic
+                  ? 'border border-[var(--theme-border)]'
+                  : isGlassTheme
+                  ? 'vesper-liquid-btn-accent'
+                  : minimalUi
+                  ? ''
+                  : 'shadow-md'
               }`}
             >
               <Disc3 className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -369,8 +380,8 @@ export const TopBar = memo(function TopBar({
                 } text-[11px] font-medium whitespace-nowrap transition-all ${
                   active
                     ? isMatcha
-                      ? 'font-semibold'
-                      : 'bg-slate-900/[0.08] dark:bg-white/[0.12] shadow-sm'
+                      ? 'vesper-liquid-pill font-semibold'
+                      : 'vesper-liquid-pill font-semibold'
                     : 'text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >

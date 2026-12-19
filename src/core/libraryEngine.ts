@@ -18,6 +18,7 @@ import type {
   PlayHistoryEntry,
   PlayerLayout,
   RepeatMode,
+  ResamplerQuality,
   ReverbPreset,
   SmartDailyMix,
   SortField,
@@ -563,6 +564,8 @@ export interface EffectiveDspChain {
   msebFilters: MsebBiquadBand[];
   channelSwap: boolean;
   monoMode: boolean;
+  nightListeningEnabled: boolean;
+  pcmDitherMode: 'off' | 'tpdf';
   isBitPerfectPath: boolean;
 }
 
@@ -594,6 +597,8 @@ export function resolveEffectiveDsp(
       msebFilters: [],
       channelSwap: false,
       monoMode: false,
+      nightListeningEnabled: false,
+      pcmDitherMode: 'off',
       isBitPerfectPath: true,
     };
   }
@@ -621,6 +626,8 @@ export function resolveEffectiveDsp(
       msebFilters: [],
       channelSwap: dsp.channelSwap,
       monoMode: dsp.monoMode,
+      nightListeningEnabled: Boolean(dsp.nightListeningEnabled),
+      pcmDitherMode: dsp.pcmDitherMode === 'tpdf' ? 'tpdf' : 'off',
       isBitPerfectPath: false,
     };
   }
@@ -663,6 +670,8 @@ export function resolveEffectiveDsp(
     msebFilters: computeMsebFilters(dsp.mseb),
     channelSwap: dsp.channelSwap,
     monoMode: dsp.monoMode,
+    nightListeningEnabled: Boolean(dsp.nightListeningEnabled),
+    pcmDitherMode: dsp.pcmDitherMode === 'tpdf' ? 'tpdf' : 'off',
     isBitPerfectPath: false,
   };
 }
@@ -704,6 +713,9 @@ export interface NativeDspPayload {
   maxVolumeBoostDb: number;
   dsdMode: DacDeviceProfile['dsdMode'];
   digitalFilter: DacDeviceProfile['digitalFilter'];
+  resamplerQuality: ResamplerQuality;
+  nightListeningEnabled?: boolean;
+  pcmDitherMode?: 'off' | 'tpdf';
   gaplessPlayback?: boolean;
   skipSilence?: boolean;
   repeatMode?: string;
@@ -779,6 +791,9 @@ export function buildNativeDspPayload(params: {
     maxVolumeBoostDb: dac.maxVolumeBoostDb,
     dsdMode: dac.dsdMode,
     digitalFilter: dac.digitalFilter,
+    resamplerQuality: dsp.resamplerQuality ?? 'sox-high',
+    nightListeningEnabled: effective.nightListeningEnabled,
+    pcmDitherMode: effective.pcmDitherMode,
     ...(gaplessPlayback !== undefined ? { gaplessPlayback } : {}),
     ...(skipSilence !== undefined ? { skipSilence } : {}),
     ...(repeatMode ? { repeatMode } : {}),
@@ -786,6 +801,48 @@ export function buildNativeDspPayload(params: {
     ignoreAudioFocus: resolvedFocusMode === 'ignore',
     otherAppAudioMode: resolvedFocusMode,
   };
+}
+
+export function buildQuickSearchQueries(tracks: Track[], maxCount = 5): string[] {
+  if (!tracks || tracks.length === 0) {
+    return ['FLAC', '24bit', 'WAV', 'MP3'];
+  }
+  const picks: string[] = [];
+  const seen = new Set<string>();
+  const add = (val: string | undefined | null) => {
+    const clean = (val ?? '').trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    picks.push(clean);
+  };
+
+  const codecCounts = new Map<string, number>();
+  const artistCounts = new Map<string, number>();
+  let has24Bit = false;
+  let has96kOrHigher = false;
+  for (const t of tracks) {
+    codecCounts.set(t.codec, (codecCounts.get(t.codec) ?? 0) + 1);
+    if (t.artist && t.artist.toLowerCase() !== 'unknown artist') {
+      artistCounts.set(t.artist, (artistCounts.get(t.artist) ?? 0) + 1);
+    }
+    if (t.bitDepth >= 24) has24Bit = true;
+    if (t.sampleRateHz >= 96000) has96kOrHigher = true;
+  }
+
+  for (const [codec] of Array.from(codecCounts.entries()).sort((a, b) => b[1] - a[1]).slice(0, 2)) {
+    add(codec);
+  }
+  if (has96kOrHigher) add('96');
+  else if (has24Bit) add('24bit');
+
+  for (const [artist] of Array.from(artistCounts.entries()).sort((a, b) => b[1] - a[1])) {
+    if (picks.length >= maxCount) break;
+    add(artist);
+  }
+
+  return picks.slice(0, maxCount);
 }
 
 export function parseLrc(lrcContent: string | undefined | null, offsetMs = 0): LyricLine[] {
@@ -1260,21 +1317,21 @@ export function computeGlassSurfaceTokens(params: {
   const clamped = Math.max(0, Math.min(100, Number.isFinite(params.clarityPct) ? params.clarityPct : 48));
   const clarity = clamped / 100;
   const tint = 1 - clarity;
-  const blurPx = params.alwaysUseBlur ? Math.round(28 - clarity * 10) : 0;
-  const subtleBlurPx = params.alwaysUseBlur ? Math.max(12, Math.round(blurPx * 0.85)) : 0;
+  const blurPx = params.alwaysUseBlur ? Math.round(38 - clarity * 14) : 0;
+  const subtleBlurPx = params.alwaysUseBlur ? Math.max(18, Math.round(blurPx * 0.85)) : 0;
 
   if (params.mode === 'light') {
     const surfaceAlpha = params.alwaysUseBlur
-      ? Math.round((0.62 + 0.30 * Math.pow(tint, 1.05)) * 1000) / 1000
+      ? Math.round((0.28 + 0.42 * Math.pow(tint, 1.15)) * 1000) / 1000
       : Math.round(0.46 * Math.pow(tint, 1.35) * 1000) / 1000;
-    const midAlpha = Math.round(surfaceAlpha * (params.alwaysUseBlur ? 0.92 : 0.84) * 1000) / 1000;
-    const botAlpha = Math.round(surfaceAlpha * 0.96 * 1000) / 1000;
-    const subtleAlpha = Math.round((surfaceAlpha * 0.86 + (params.alwaysUseBlur ? 0.04 : 0)) * 1000) / 1000;
-    const barAlpha = params.alwaysUseBlur ? Math.max(surfaceAlpha, 0.84) : surfaceAlpha;
-    const barMidAlpha = Math.round(barAlpha * (params.alwaysUseBlur ? 0.94 : 0.84) * 1000) / 1000;
-    const barBotAlpha = Math.round(barAlpha * 0.97 * 1000) / 1000;
+    const midAlpha = Math.round(surfaceAlpha * (params.alwaysUseBlur ? 0.72 : 0.84) * 1000) / 1000;
+    const botAlpha = Math.round(surfaceAlpha * (params.alwaysUseBlur ? 0.88 : 0.96) * 1000) / 1000;
+    const subtleAlpha = Math.round((surfaceAlpha * (params.alwaysUseBlur ? 0.78 : 0.86) + (params.alwaysUseBlur ? 0.03 : 0)) * 1000) / 1000;
+    const barAlpha = params.alwaysUseBlur ? Math.max(surfaceAlpha, 0.36) : surfaceAlpha;
+    const barMidAlpha = Math.round(barAlpha * (params.alwaysUseBlur ? 0.74 : 0.84) * 1000) / 1000;
+    const barBotAlpha = Math.round(barAlpha * (params.alwaysUseBlur ? 0.88 : 0.97) * 1000) / 1000;
     const outlineAlpha = params.glassOutlines
-      ? Math.round(((params.alwaysUseBlur ? 0.16 : 0.20) + clarity * 0.10) * 1000) / 1000
+      ? Math.round(((params.alwaysUseBlur ? 0.24 : 0.20) + clarity * (params.alwaysUseBlur ? 0.14 : 0.10)) * 1000) / 1000
       : 0;
 
     return {
@@ -1292,24 +1349,23 @@ export function computeGlassSurfaceTokens(params: {
     };
   }
 
-  // Dark & AMOLED:
-  // Frosted Glass mode maintains genuine frosted matte opacity (0.90 down to 0.52) + strong backdrop blur
-  // so scrolled content softly diffuses without colliding with cards/floating bars on Android WebView or Desktop.
-  // Pure Transparent mode drops blur to 0 and scales smoothly down to 0.000 crystal clear.
-  const r = params.alwaysUseBlur ? Math.round(28 + 30 * tint) : Math.round(12 + 24 * tint);
-  const g = params.alwaysUseBlur ? Math.round(33 + 35 * tint) : Math.round(15 + 29 * tint);
-  const b = params.alwaysUseBlur ? Math.round(48 + 44 * tint) : Math.round(22 + 40 * tint);
+  // Dark & AMOLED iOS 26 Liquid Glass:
+  // Crystal translucent smoked optical body (0.14..0.52) with saturated backdrop refraction
+  // so underlying artwork and Live Mesh glow vibrantly through every surface & button.
+  const r = params.alwaysUseBlur ? Math.round(18 + 26 * tint) : Math.round(12 + 24 * tint);
+  const g = params.alwaysUseBlur ? Math.round(22 + 30 * tint) : Math.round(15 + 29 * tint);
+  const b = params.alwaysUseBlur ? Math.round(32 + 40 * tint) : Math.round(22 + 40 * tint);
   const surfaceAlpha = params.alwaysUseBlur
-    ? Math.round((0.52 + 0.38 * Math.pow(tint, 1.05)) * 1000) / 1000
-    : Math.round(0.42 * Math.pow(tint, 1.35) * 1000) / 1000;
-  const midAlpha = Math.round(surfaceAlpha * (params.alwaysUseBlur ? 0.92 : 0.86) * 1000) / 1000;
-  const botAlpha = Math.round(surfaceAlpha * 0.96 * 1000) / 1000;
-  const subtleAlpha = Math.round((surfaceAlpha * 0.86 + (params.alwaysUseBlur ? 0.04 : 0)) * 1000) / 1000;
-  const barAlpha = params.alwaysUseBlur ? Math.max(surfaceAlpha, 0.82) : surfaceAlpha;
-  const barMidAlpha = Math.round(barAlpha * (params.alwaysUseBlur ? 0.94 : 0.86) * 1000) / 1000;
-  const barBotAlpha = Math.round(barAlpha * 0.97 * 1000) / 1000;
+    ? Math.round((0.14 + 0.38 * Math.pow(tint, 1.15)) * 1000) / 1000
+    : Math.round(0.40 * Math.pow(tint, 1.35) * 1000) / 1000;
+  const midAlpha = Math.round(surfaceAlpha * (params.alwaysUseBlur ? 0.68 : 0.86) * 1000) / 1000;
+  const botAlpha = Math.round(surfaceAlpha * (params.alwaysUseBlur ? 0.86 : 0.96) * 1000) / 1000;
+  const subtleAlpha = Math.round((surfaceAlpha * (params.alwaysUseBlur ? 0.74 : 0.86) + (params.alwaysUseBlur ? 0.02 : 0)) * 1000) / 1000;
+  const barAlpha = params.alwaysUseBlur ? Math.max(surfaceAlpha, 0.24) : surfaceAlpha;
+  const barMidAlpha = Math.round(barAlpha * (params.alwaysUseBlur ? 0.72 : 0.86) * 1000) / 1000;
+  const barBotAlpha = Math.round(barAlpha * (params.alwaysUseBlur ? 0.88 : 0.97) * 1000) / 1000;
   const outlineAlpha = params.glassOutlines
-    ? Math.round(((params.alwaysUseBlur ? 0.18 : 0.22) + clarity * 0.12) * 1000) / 1000
+    ? Math.round(((params.alwaysUseBlur ? 0.26 : 0.22) + clarity * (params.alwaysUseBlur ? 0.16 : 0.12)) * 1000) / 1000
     : 0;
 
   return {

@@ -1,0 +1,1189 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  Activity,
+  ArrowLeft,
+  ChevronDown,
+  ChevronUp,
+  Cpu,
+  Download,
+  FlaskConical,
+  Gauge,
+  Headphones,
+  RotateCcw,
+  Sliders,
+  Sparkles,
+  Terminal,
+  Usb,
+} from 'lucide-react';
+import type {
+  AnalogWarmthMode,
+  DacDeviceProfile,
+  DacDigitalFilter,
+  DacGainMode,
+  DiagnosticLogEntry,
+  DsdOutputMode,
+  DspSettings,
+  LibrarySettings,
+  MsebSettings,
+  OtherAppAudioMode,
+  ReplayGainMode,
+  ResamplerQuality,
+  ThemeSettings,
+  Track,
+} from '../../core/types';
+import { BeatSyncTracker } from '../../core/beatSyncEngine';
+import { vesperAudio } from '../../playback/audioEngine';
+import { SignalChainMeter } from '../SignalChainMeter';
+
+interface DeveloperOptionsPageProps {
+  dsp: DspSettings;
+  activeDac: DacDeviceProfile;
+  librarySettings: LibrarySettings;
+  currentTrack: Track | null;
+  isPlaying: boolean;
+  tracks: Track[];
+  usbDacConnected: boolean;
+  diagnosticLogs: DiagnosticLogEntry[];
+  accentColor: string;
+  accentInkColor: string;
+  onUpdateDsp: (patch: Partial<DspSettings>) => void;
+  onUpdateDac: (id: string, patch: Partial<DacDeviceProfile>) => void;
+  onUpdateLibrarySettings: (patch: Partial<LibrarySettings>) => void;
+  onUpdateTheme: (patch: Partial<ThemeSettings>) => void;
+  onOpenEqualizer: () => void;
+  onOpenDac: () => void;
+  onOpenAbxTest: () => void;
+  onOpenEarBalanceTest?: () => void;
+  onOpenDrScanner: (tracks: Track[], scopeTitle: string) => void;
+  onExportDiagnostics: () => void;
+  onBack: () => void;
+}
+
+const DEFAULT_MSEB: MsebSettings = {
+  enabled: false,
+  overallTemp: 0,
+  bass: 0,
+  bassTexture: 0,
+  warmth: 0,
+  vocal: 0,
+  femaleOvertones: 0,
+  sibilanceLf: 0,
+  sibilance: 0,
+  air: 0,
+  soundstage: 0,
+};
+
+const MSEB_SLIDERS: {
+  key: Exclude<keyof MsebSettings, 'enabled'>;
+  label: string;
+  low: string;
+  high: string;
+  min: number;
+  max: number;
+  unit?: string;
+}[] = [
+  { key: 'overallTemp', label: 'Overall Temperature', low: 'Cool', high: 'Warm', min: -10, max: 10 },
+  { key: 'bass', label: 'Bass Extension', low: 'Light', high: 'Deep', min: -10, max: 10 },
+  { key: 'bassTexture', label: 'Bass Texture', low: 'Fast', high: 'Lush', min: -10, max: 10 },
+  { key: 'warmth', label: 'Note Thickness', low: 'Thin', high: 'Thick', min: -10, max: 10 },
+  { key: 'vocal', label: 'Voice Presence (1.45 kHz)', low: 'Recessed', high: 'Forward', min: -10, max: 10 },
+  { key: 'femaleOvertones', label: 'Female Overtones (3.4 kHz)', low: 'Dry', high: 'Bright', min: -10, max: 10 },
+  { key: 'sibilanceLf', label: 'Sibilance LF (5.2 kHz)', low: 'Soft', high: 'Crisp', min: -10, max: 10 },
+  { key: 'sibilance', label: 'Sibilance HF (7.8 kHz)', low: 'Soft', high: 'Crisp', min: -10, max: 10 },
+  { key: 'air', label: 'Air & HF Impulse (13 kHz)', low: 'Dark', high: 'Airy', min: -10, max: 10 },
+  { key: 'soundstage', label: 'Spatial Soundstage', low: 'Intimate', high: 'Wide', min: 0, max: 100, unit: '%' },
+];
+
+const RESAMPLER_OPTIONS: { id: ResamplerQuality; label: string; detail: string }[] = [
+  { id: 'standard', label: 'Standard Linear', detail: '2-tap fast linear interpolation' },
+  { id: 'sox-high', label: 'SoX Hermite-4', detail: '4-tap cubic Hermite spline' },
+  { id: 'ultra-64bit', label: 'Ultra 64-bit Lanczos-3', detail: '6-tap windowed sinc kernel' },
+];
+
+const WARMTH_OPTIONS: { id: AnalogWarmthMode; label: string }[] = [
+  { id: 'off', label: 'Off' },
+  { id: 'tube', label: 'Class-A Tube' },
+  { id: 'tape', label: 'Reel Tape' },
+];
+
+const REPLAY_GAIN_OPTIONS: { id: ReplayGainMode; label: string }[] = [
+  { id: 'off', label: 'Off' },
+  { id: 'track', label: 'Track' },
+  { id: 'album', label: 'Album' },
+];
+
+const DRIVER_PATHS: DacDeviceProfile['driverPath'][] = [
+  'Path A (Android 14+ Bit-Perfect Mixer)',
+  'Path B (Custom NDK libusb UAC2)',
+  'Android AudioTrack',
+];
+
+const DSD_MODES: { id: DsdOutputMode; label: string }[] = [
+  { id: 'native', label: 'Native DSD' },
+  { id: 'dop', label: 'DoP v1.1' },
+  { id: 'pcm', label: 'DSD -> PCM' },
+];
+
+const DIGITAL_FILTERS: { id: DacDigitalFilter; label: string }[] = [
+  { id: 'fast-linear', label: 'Fast Linear' },
+  { id: 'slow-linear', label: 'Slow Linear' },
+  { id: 'minimum-phase', label: 'Min Phase' },
+  { id: 'nos', label: 'NOS Bypass' },
+];
+
+const BUFFER_SIZES: (10 | 20 | 40 | 80)[] = [10, 20, 40, 80];
+
+const AUDIO_FOCUS_OPTIONS: { id: OtherAppAudioMode; label: string }[] = [
+  { id: 'pause', label: 'Pause' },
+  { id: 'duck', label: 'Duck Volume' },
+  { id: 'ignore', label: 'Mix / Ignore' },
+];
+
+function DevSwitch({
+  checked,
+  label,
+  disabled = false,
+  onToggle,
+}: {
+  checked: boolean;
+  label: string;
+  disabled?: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      disabled={disabled}
+      onClick={onToggle}
+      className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full p-0.5 transition-colors duration-200 disabled:opacity-45 ${
+        checked ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-zinc-700'
+      }`}
+    >
+      <span
+        className={`inline-block h-6 w-6 rounded-full bg-white shadow transition-transform duration-200 ${
+          checked ? 'translate-x-5' : 'translate-x-0'
+        }`}
+      />
+    </button>
+  );
+}
+
+function LiveBeatTelemetryPanel({
+  isPlaying,
+  pureMode,
+  sensitivityPct,
+  accentColor,
+}: {
+  isPlaying: boolean;
+  pureMode: boolean;
+  sensitivityPct: number;
+  accentColor: string;
+}) {
+  const trackerRef = useRef<BeatSyncTracker>(new BeatSyncTracker());
+  const [telemetry, setTelemetry] = useState({
+    kick: 0,
+    bassSustain: 0,
+    vocal: 0,
+    highs: 0,
+    kickLock: false,
+    latencyMs: 0,
+  });
+
+  useEffect(() => {
+    if (!isPlaying) {
+      trackerRef.current.reset();
+      setTelemetry({
+        kick: 0,
+        bassSustain: 0,
+        vocal: 0,
+        highs: 0,
+        kickLock: false,
+        latencyMs: Math.round(vesperAudio.getDetectedOutputLatencyMs()),
+      });
+      return;
+    }
+
+    let rafId = 0;
+    let lastTimeMs = performance.now();
+    let lastPublishMs = 0;
+
+    const tick = (nowMs: number) => {
+      const dtSec = Math.max(0.004, Math.min(0.08, (nowMs - lastTimeMs) / 1000));
+      lastTimeMs = nowMs;
+
+      const levels = vesperAudio.getReactiveBeatLevels(nowMs);
+      const isLiveTap = !levels.isPureFallback;
+      const state = trackerRef.current.update({
+        sample: {
+          bass: levels.bass,
+          bassPeak: levels.bassPeak,
+          vocal: levels.vocal,
+          highs: levels.highs,
+          left: levels.left,
+          right: levels.right,
+          isLiveTap,
+        },
+        dtSec,
+        nowMs,
+        sensitivityPct,
+      });
+
+      if (nowMs - lastPublishMs >= 33) {
+        lastPublishMs = nowMs;
+        setTelemetry({
+          kick: state.kickPulse,
+          bassSustain: state.bassSustain,
+          vocal: state.vocalBloom,
+          highs: state.highShimmer,
+          kickLock: state.kickTriggered || state.kickPulse > 0.35,
+          latencyMs: Math.round(vesperAudio.getDetectedOutputLatencyMs()),
+        });
+      }
+
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+    };
+  }, [isPlaying, sensitivityPct]);
+
+  const subKickLevel = Math.max(telemetry.kick, telemetry.bassSustain * 0.85);
+  const meters = [
+    { label: 'Sub-Bass / Kick (28-115 Hz)', value: subKickLevel, color: accentColor },
+    { label: 'Vocal Formants (320-3k Hz)', value: telemetry.vocal, color: '#38bdf8' },
+    { label: 'Highs / Air (4.5-12 kHz)', value: telemetry.highs, color: '#c084fc' },
+  ];
+
+  return (
+    <div className="vesper-glass rounded-3xl p-5 space-y-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <div className="text-xs font-semibold text-slate-900 dark:text-zinc-100">
+            Multi-Band Beat-Sync &amp; Tap Telemetry
+          </div>
+          <div className="text-[11px] text-slate-500 dark:text-zinc-400">
+            {isPlaying
+              ? pureMode
+                ? 'Passive side-chain analyzer active (zero FLAC/PCM alteration)'
+                : 'Real-time sub-bass onset & vocal formant envelope tracking'
+              : 'Play any track to inspect real-time kick onset and vocal energy'}
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[10px] font-semibold transition-all duration-100 ${
+              telemetry.kickLock && isPlaying
+                ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.35)]'
+                : 'border-slate-200 dark:border-white/[0.1] text-slate-500 dark:text-zinc-400'
+            }`}
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                telemetry.kickLock && isPlaying ? 'bg-emerald-400' : 'bg-slate-400 dark:bg-zinc-600'
+              }`}
+            />
+            KICK LOCK
+          </span>
+          <span className="rounded-full border border-slate-200 dark:border-white/[0.1] px-2.5 py-1 font-mono text-[10px] tabular-nums text-slate-600 dark:text-zinc-300">
+            {telemetry.latencyMs > 0 ? `${telemetry.latencyMs} ms tap` : '0 ms direct'}
+          </span>
+        </div>
+      </div>
+
+      <div className="space-y-2.5">
+        {meters.map((meter) => {
+          const pct = Math.round(Math.max(0, Math.min(1, meter.value)) * 100);
+          return (
+            <div key={meter.label} className="space-y-1">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="font-medium text-slate-700 dark:text-zinc-300">{meter.label}</span>
+                <span className="font-mono tabular-nums text-slate-500 dark:text-zinc-400">{pct}%</span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200/80 dark:bg-white/[0.08]">
+                <div
+                  className="h-full rounded-full transition-[width] duration-75 ease-out"
+                  style={{
+                    width: `${pct}%`,
+                    backgroundColor: meter.color,
+                  }}
+                />
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+export function DeveloperOptionsPage({
+  dsp,
+  activeDac,
+  librarySettings,
+  currentTrack,
+  isPlaying,
+  tracks,
+  usbDacConnected,
+  diagnosticLogs,
+  accentColor,
+  accentInkColor,
+  onUpdateDsp,
+  onUpdateDac,
+  onUpdateLibrarySettings,
+  onUpdateTheme,
+  onOpenEqualizer,
+  onOpenDac,
+  onOpenAbxTest,
+  onOpenEarBalanceTest,
+  onOpenDrScanner,
+  onExportDiagnostics,
+  onBack,
+}: DeveloperOptionsPageProps) {
+  const [logsExpanded, setLogsExpanded] = useState(false);
+
+  const mseb = dsp.mseb ?? DEFAULT_MSEB;
+  const theme = librarySettings.theme;
+  const meshSyncOffsetMs = theme.meshSyncOffsetMs ?? 0;
+  const focusMode: OtherAppAudioMode =
+    librarySettings.otherAppAudioMode ?? (librarySettings.ignoreAudioFocus ? 'ignore' : 'pause');
+
+  const updateMsebField = (
+    key: Exclude<keyof MsebSettings, 'enabled'>,
+    value: number
+  ) => {
+    onUpdateDsp({
+      pureMode: false,
+      mseb: {
+        ...mseb,
+        enabled: true,
+        [key]: value,
+      },
+    });
+  };
+
+  const resetMseb = () => {
+    onUpdateDsp({
+      mseb: {
+        ...DEFAULT_MSEB,
+        enabled: mseb.enabled,
+      },
+    });
+  };
+
+  return (
+    <section className="mx-auto max-w-3xl space-y-6 min-w-0">
+      <div className="space-y-2">
+        <button
+          type="button"
+          onClick={onBack}
+          className="inline-flex min-h-[44px] items-center gap-1 rounded-full pr-3 text-sm font-medium hover:opacity-80"
+          style={{ color: accentColor }}
+        >
+          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+          <span>Settings</span>
+        </button>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="font-display text-3xl font-bold tracking-tight text-slate-900 dark:text-zinc-50">
+              Developer Options
+            </h1>
+            <p className="text-xs text-slate-500 dark:text-zinc-400">
+              Advanced DSP, MageSound 8-Ball (MSEB), 64-bit resampling, USB DAC hardware &amp; audio diagnostics.
+            </p>
+          </div>
+          <span
+            className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 dark:border-white/[0.1] px-3 py-1 font-mono text-[11px] font-semibold"
+            style={{ color: accentColor }}
+          >
+            <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>PRO ENGINE</span>
+          </span>
+        </div>
+      </div>
+
+      {/* 1. Engine Architecture & Pure Mode */}
+      <div className="space-y-2.5">
+        <div className="flex items-center gap-1.5 px-1.5 text-xs font-semibold text-slate-500 dark:text-zinc-400">
+          <Cpu className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
+          <span>Engine Architecture &amp; Pure Mode</span>
+        </div>
+        <div className="vesper-glass rounded-3xl p-5 divide-y divide-slate-200/70 dark:divide-white/[0.06]">
+          <div className="flex items-center justify-between gap-3 pb-3.5">
+            <div className="min-w-0">
+              <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                Pure Bit-Perfect Bypass
+              </div>
+              <div className="text-xs text-slate-500 dark:text-zinc-400">
+                Bypasses all EQ, MSEB, warmth, and resampler coloration for raw source PCM output.
+              </div>
+            </div>
+            <DevSwitch
+              checked={dsp.pureMode}
+              label="Pure Bit-Perfect Bypass"
+              onToggle={() => onUpdateDsp({ pureMode: !dsp.pureMode })}
+            />
+          </div>
+
+          <div className="pt-3.5 space-y-2">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                  Equalizer Engine Path
+                </div>
+                <div className="text-xs text-slate-500 dark:text-zinc-400">
+                  Choose Verspor 64-bit Studio DSP or delegate to Android System AudioEffects.
+                </div>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              {(
+                [
+                  { id: 'studio', label: 'Studio 64-bit DSP' },
+                  { id: 'system', label: 'Android System Effects' },
+                ] as const
+              ).map((opt) => {
+                const active = (dsp.equalizerEngine ?? 'studio') === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => onUpdateDsp({ equalizerEngine: opt.id })}
+                    style={active ? { backgroundColor: accentColor, color: accentInkColor } : undefined}
+                    className={`min-h-[40px] rounded-xl px-3 text-xs font-semibold transition-colors ${
+                      active
+                        ? ''
+                        : 'border border-slate-200 dark:border-white/[0.1] bg-slate-100/70 dark:bg-white/[0.06] text-slate-700 dark:text-zinc-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* 2. MageSound 8-Ball (MSEB) Pro Tuner */}
+      <div className="space-y-2.5">
+        <div className="flex items-center justify-between px-1.5">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-zinc-400">
+            <Sparkles className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
+            <span>MageSound 8-Ball (MSEB) Pro Tuner</span>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenEqualizer}
+            className="text-xs font-semibold hover:underline"
+            style={{ color: accentColor }}
+          >
+            Open Full EQ &amp; PEQ
+          </button>
+        </div>
+        <div className="vesper-glass rounded-3xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                Enable MSEB Mastering Stage
+              </div>
+              <div className="text-xs text-slate-500 dark:text-zinc-400">
+                {dsp.pureMode
+                  ? 'Currently bypassed by Pure Mode (moving any slider enables Studio DSP).'
+                  : 'HiBy-grade psychoacoustic tonal temperature, sibilance & soundstage shaping.'}
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={resetMseb}
+                aria-label="Reset MSEB sliders"
+                className="inline-flex min-h-[34px] items-center gap-1 rounded-full border border-slate-200 dark:border-white/[0.1] px-3 text-xs font-medium text-slate-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-white/[0.08]"
+              >
+                <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                <span>Reset</span>
+              </button>
+              <DevSwitch
+                checked={mseb.enabled && !dsp.pureMode}
+                label="Enable MSEB Mastering Stage"
+                onToggle={() =>
+                  onUpdateDsp({
+                    pureMode: mseb.enabled ? dsp.pureMode : false,
+                    mseb: { ...mseb, enabled: !mseb.enabled },
+                  })
+                }
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-5 gap-y-3.5 pt-1">
+            {MSEB_SLIDERS.map((s) => {
+              const val = mseb[s.key];
+              const displayVal = s.unit ? `${val}${s.unit}` : val > 0 ? `+${val}` : `${val}`;
+              return (
+                <div key={s.key} className="space-y-1">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-medium text-slate-800 dark:text-zinc-200 truncate">
+                      {s.label}
+                    </span>
+                    <span className="font-mono text-[11px] tabular-nums font-semibold" style={{ color: accentColor }}>
+                      {displayVal}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label={s.label}
+                    min={s.min}
+                    max={s.max}
+                    step={s.key === 'soundstage' ? 5 : 1}
+                    value={val}
+                    onChange={(e) => updateMsebField(s.key, Number(e.target.value))}
+                    className="w-full accent-current"
+                    style={{ color: accentColor }}
+                  />
+                  <div className="flex items-center justify-between text-[10px] text-slate-400 dark:text-zinc-500">
+                    <span>{s.low}</span>
+                    <span>{s.high}</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {/* 3. DSP Pipeline & Resampling */}
+      <div className="space-y-2.5">
+        <div className="flex items-center gap-1.5 px-1.5 text-xs font-semibold text-slate-500 dark:text-zinc-400">
+          <Sliders className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
+          <span>DSP Pipeline &amp; 64-bit Resampling</span>
+        </div>
+        <div className="vesper-glass rounded-3xl p-5 space-y-5">
+          {/* Resampler Quality */}
+          <div className="space-y-2">
+            <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+              Native Kotlin PCM Resampler Kernel
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {RESAMPLER_OPTIONS.map((opt) => {
+                const active = dsp.resamplerQuality === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => onUpdateDsp({ resamplerQuality: opt.id })}
+                    style={active ? { borderColor: accentColor, backgroundColor: `${accentColor}1a` } : undefined}
+                    className={`rounded-2xl border p-3 text-left transition-colors ${
+                      active
+                        ? 'border-current'
+                        : 'border-slate-200 dark:border-white/[0.08] bg-slate-50/70 dark:bg-black/25'
+                    }`}
+                  >
+                    <div
+                      className="text-xs font-semibold"
+                      style={active ? { color: accentColor } : undefined}
+                    >
+                      {opt.label}
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5">
+                      {opt.detail}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Analog Warmth & ReplayGain */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1 border-t border-slate-200/70 dark:border-white/[0.06]">
+            <div className="space-y-2">
+              <div className="text-xs font-semibold text-slate-700 dark:text-zinc-300">
+                Analog Harmonic Stage
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {WARMTH_OPTIONS.map((opt) => {
+                  const active = (dsp.analogWarmthMode ?? 'off') === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onUpdateDsp({ pureMode: false, analogWarmthMode: opt.id })}
+                      style={active ? { backgroundColor: accentColor, color: accentInkColor } : undefined}
+                      className={`min-h-[36px] rounded-xl px-2 text-[11px] font-semibold ${
+                        active
+                          ? ''
+                          : 'border border-slate-200 dark:border-white/[0.08] text-slate-600 dark:text-zinc-300'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="text-xs font-semibold text-slate-700 dark:text-zinc-300">
+                ReplayGain Target
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {REPLAY_GAIN_OPTIONS.map((opt) => {
+                  const active = dsp.replayGainMode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onUpdateDsp({ replayGainMode: opt.id })}
+                      style={active ? { backgroundColor: accentColor, color: accentInkColor } : undefined}
+                      className={`min-h-[36px] rounded-xl px-2 text-[11px] font-semibold ${
+                        active
+                          ? ''
+                          : 'border border-slate-200 dark:border-white/[0.08] text-slate-600 dark:text-zinc-300'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Sliders: Preamp, Crossfeed, Virtualizer, Balance */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-5 gap-y-3.5 pt-2 border-t border-slate-200/70 dark:border-white/[0.06]">
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-slate-800 dark:text-zinc-200">Manual Preamp</span>
+                <span className="font-mono text-[11px] tabular-nums" style={{ color: accentColor }}>
+                  {dsp.preampDb > 0 ? `+${dsp.preampDb.toFixed(1)}` : dsp.preampDb.toFixed(1)} dB
+                </span>
+              </div>
+              <input
+                type="range"
+                aria-label="Manual Preamp"
+                min={-12}
+                max={6}
+                step={0.5}
+                value={dsp.preampDb}
+                onChange={(e) => onUpdateDsp({ pureMode: false, preampDb: Number(e.target.value) })}
+                className="w-full"
+                style={{ color: accentColor }}
+              />
+            </div>
+
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-slate-800 dark:text-zinc-200">Headphone Crossfeed</span>
+                <span className="font-mono text-[11px] tabular-nums" style={{ color: accentColor }}>
+                  {dsp.crossfeedPct}%
+                </span>
+              </div>
+              <input
+                type="range"
+                aria-label="Headphone Crossfeed"
+                min={0}
+                max={100}
+                step={5}
+                value={dsp.crossfeedPct}
+                onChange={(e) => onUpdateDsp({ pureMode: false, crossfeedPct: Number(e.target.value) })}
+                className="w-full"
+                style={{ color: accentColor }}
+              />
+            </div>
+
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-slate-800 dark:text-zinc-200">Stereo Spatial Width</span>
+                <span className="font-mono text-[11px] tabular-nums" style={{ color: accentColor }}>
+                  {dsp.virtualizerPct}%
+                </span>
+              </div>
+              <input
+                type="range"
+                aria-label="Stereo Spatial Width"
+                min={0}
+                max={100}
+                step={5}
+                value={dsp.virtualizerPct}
+                onChange={(e) => onUpdateDsp({ pureMode: false, virtualizerPct: Number(e.target.value) })}
+                className="w-full"
+                style={{ color: accentColor }}
+              />
+            </div>
+
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-slate-800 dark:text-zinc-200">L / R Channel Balance</span>
+                <span className="font-mono text-[11px] tabular-nums" style={{ color: accentColor }}>
+                  {dsp.balance === 0 ? 'Center' : dsp.balance < 0 ? `L ${Math.round(Math.abs(dsp.balance) * 100)}%` : `R ${Math.round(dsp.balance * 100)}%`}
+                </span>
+              </div>
+              <input
+                type="range"
+                aria-label="L R Channel Balance"
+                min={-1}
+                max={1}
+                step={0.05}
+                value={dsp.balance}
+                onChange={(e) => onUpdateDsp({ balance: Number(e.target.value) })}
+                className="w-full"
+                style={{ color: accentColor }}
+              />
+            </div>
+          </div>
+
+          {/* Toggles: Limiter, Auto-Preamp, Mono, Channel Swap */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-200/70 dark:border-white/[0.06]">
+            {[
+              {
+                label: 'True-Peak Limiter',
+                hint: 'Prevents digital inter-sample clipping',
+                checked: dsp.limiterEnabled,
+                onToggle: () => onUpdateDsp({ limiterEnabled: !dsp.limiterEnabled }),
+              },
+              {
+                label: 'Auto-Preamp Headroom',
+                hint: 'Offsets EQ positive peaks automatically',
+                checked: dsp.autoPreamp,
+                onToggle: () => onUpdateDsp({ autoPreamp: !dsp.autoPreamp }),
+              },
+              {
+                label: 'Stereo -> Mono Fold',
+                hint: 'Sums L+R channels for single-ear monitoring',
+                checked: dsp.monoMode,
+                onToggle: () => onUpdateDsp({ pureMode: false, monoMode: !dsp.monoMode }),
+              },
+              {
+                label: 'Swap L / R Channels',
+                hint: 'Invert stereo phase orientation',
+                checked: dsp.channelSwap,
+                onToggle: () => onUpdateDsp({ pureMode: false, channelSwap: !dsp.channelSwap }),
+              },
+              {
+                label: 'Night Listening Compressor',
+                hint: 'Tames loud peaks & lifts soft vocals (off in Pure Mode)',
+                checked: Boolean(dsp.nightListeningEnabled),
+                onToggle: () =>
+                  onUpdateDsp(
+                    !dsp.nightListeningEnabled
+                      ? { pureMode: false, nightListeningEnabled: true }
+                      : { nightListeningEnabled: false }
+                  ),
+              },
+              {
+                label: '16-bit TPDF Audiophile Dither',
+                hint: 'Masks quantization noise on 16-bit DACs (off in Pure Mode)',
+                checked: dsp.pcmDitherMode === 'tpdf',
+                onToggle: () =>
+                  onUpdateDsp(
+                    dsp.pcmDitherMode !== 'tpdf'
+                      ? { pureMode: false, pcmDitherMode: 'tpdf' }
+                      : { pcmDitherMode: 'off' }
+                  ),
+              },
+              {
+                label: 'Clickless Play/Pause Fade',
+                hint: 'Smooth 85ms DSP ramp on pause & resume (Web DSP)',
+                checked: dsp.smoothPlayPauseFade !== false,
+                onToggle: () =>
+                  onUpdateDsp({ smoothPlayPauseFade: dsp.smoothPlayPauseFade === false }),
+              },
+            ].map((item) => (
+              <div
+                key={item.label}
+                className="flex items-center justify-between gap-2 rounded-2xl border border-slate-200/70 dark:border-white/[0.07] px-3.5 py-2.5"
+              >
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-slate-900 dark:text-zinc-100">
+                    {item.label}
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-zinc-400 truncate">
+                    {item.hint}
+                  </div>
+                </div>
+                <DevSwitch checked={item.checked} label={item.label} onToggle={item.onToggle} />
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* 4. USB DAC & Hardware Output Engineering */}
+      <div className="space-y-2.5">
+        <div className="flex items-center justify-between px-1.5">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-zinc-400">
+            <Usb className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
+            <span>USB DAC &amp; Hardware Output ({activeDac.name})</span>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenDac}
+            className="text-xs font-semibold hover:underline"
+            style={{ color: accentColor }}
+          >
+            Open DAC Studio
+          </button>
+        </div>
+        <div className="vesper-glass rounded-3xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-mono text-slate-500 dark:text-zinc-400">
+              {usbDacConnected ? 'USB-C OTG Active' : activeDac.connectionType} · {activeDac.chipset}
+            </span>
+            <span className="font-mono font-semibold" style={{ color: accentColor }}>
+              Step {activeDac.volumeStep}/100 ({activeDac.currentDb} dB)
+            </span>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="text-xs font-semibold text-slate-700 dark:text-zinc-300">
+              Hardware Driver Route
+            </div>
+            <div className="grid grid-cols-1 gap-1.5">
+              {DRIVER_PATHS.map((path) => {
+                const active = activeDac.driverPath === path;
+                return (
+                  <button
+                    key={path}
+                    type="button"
+                    onClick={() => onUpdateDac(activeDac.id, { driverPath: path })}
+                    style={active ? { backgroundColor: accentColor, color: accentInkColor } : undefined}
+                    className={`min-h-[38px] rounded-xl px-3 text-left text-xs font-semibold ${
+                      active
+                        ? ''
+                        : 'border border-slate-200 dark:border-white/[0.08] text-slate-700 dark:text-zinc-300'
+                    }`}
+                  >
+                    {path}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="space-y-1.5">
+              <div className="text-xs font-semibold text-slate-700 dark:text-zinc-300">
+                USB Isochronous Buffer
+              </div>
+              <div className="grid grid-cols-4 gap-1.5">
+                {BUFFER_SIZES.map((ms) => {
+                  const active = activeDac.usbBufferMs === ms;
+                  return (
+                    <button
+                      key={ms}
+                      type="button"
+                      onClick={() => onUpdateDac(activeDac.id, { usbBufferMs: ms })}
+                      style={active ? { backgroundColor: accentColor, color: accentInkColor } : undefined}
+                      className={`min-h-[36px] rounded-xl font-mono text-xs font-semibold ${
+                        active
+                          ? ''
+                          : 'border border-slate-200 dark:border-white/[0.08] text-slate-600 dark:text-zinc-300'
+                      }`}
+                    >
+                      {ms}ms
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="text-xs font-semibold text-slate-700 dark:text-zinc-300">
+                DSD Transport Mode
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {DSD_MODES.map((m) => {
+                  const active = activeDac.dsdMode === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => onUpdateDac(activeDac.id, { dsdMode: m.id })}
+                      style={active ? { backgroundColor: accentColor, color: accentInkColor } : undefined}
+                      className={`min-h-[36px] rounded-xl text-[11px] font-semibold ${
+                        active
+                          ? ''
+                          : 'border border-slate-200 dark:border-white/[0.08] text-slate-600 dark:text-zinc-300'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="space-y-1.5">
+              <div className="text-xs font-semibold text-slate-700 dark:text-zinc-300">
+                DAC Oversampling Filter
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {DIGITAL_FILTERS.map((f) => {
+                  const active = activeDac.digitalFilter === f.id;
+                  return (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => onUpdateDac(activeDac.id, { digitalFilter: f.id })}
+                      style={active ? { backgroundColor: accentColor, color: accentInkColor } : undefined}
+                      className={`min-h-[34px] rounded-xl px-2 text-[11px] font-semibold ${
+                        active
+                          ? ''
+                          : 'border border-slate-200 dark:border-white/[0.08] text-slate-600 dark:text-zinc-300'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              <div className="space-y-1.5">
+                <div className="text-xs font-semibold text-slate-700 dark:text-zinc-300">
+                  Amp Gain Stage
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(['low', 'high'] as DacGainMode[]).map((g) => {
+                    const active = activeDac.gainMode === g;
+                    return (
+                      <button
+                        key={g}
+                        type="button"
+                        onClick={() => onUpdateDac(activeDac.id, { gainMode: g })}
+                        style={active ? { backgroundColor: accentColor, color: accentInkColor } : undefined}
+                        className={`min-h-[34px] rounded-xl text-xs font-semibold uppercase ${
+                          active
+                            ? ''
+                            : 'border border-slate-200 dark:border-white/[0.08] text-slate-600 dark:text-zinc-300'
+                        }`}
+                      >
+                        {g} Gain
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-slate-800 dark:text-zinc-200">Max Boost Headroom</span>
+                  <span className="font-mono text-[11px] tabular-nums" style={{ color: accentColor }}>
+                    +{activeDac.maxVolumeBoostDb} dB
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Max Boost Headroom"
+                  min={0}
+                  max={6}
+                  step={1}
+                  value={activeDac.maxVolumeBoostDb}
+                  onChange={(e) =>
+                    onUpdateDac(activeDac.id, { maxVolumeBoostDb: Number(e.target.value) })
+                  }
+                  className="w-full"
+                  style={{ color: accentColor }}
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-slate-200/70 dark:border-white/[0.06]">
+            {[
+              {
+                label: 'USB Exclusive',
+                checked: activeDac.usbExclusiveMode,
+                onToggle: () =>
+                  onUpdateDac(activeDac.id, { usbExclusiveMode: !activeDac.usbExclusiveMode }),
+              },
+              {
+                label: 'Bit-Perfect Flag',
+                checked: activeDac.bitPerfectEnabled,
+                onToggle: () =>
+                  onUpdateDac(activeDac.id, { bitPerfectEnabled: !activeDac.bitPerfectEnabled }),
+              },
+              {
+                label: 'Auto Sample Rate',
+                checked: activeDac.sampleRateAutoSwitch,
+                onToggle: () =>
+                  onUpdateDac(activeDac.id, {
+                    sampleRateAutoSwitch: !activeDac.sampleRateAutoSwitch,
+                  }),
+              },
+            ].map((item) => (
+              <div
+                key={item.label}
+                className="flex items-center justify-between gap-2 rounded-2xl border border-slate-200/70 dark:border-white/[0.07] px-3 py-2.5"
+              >
+                <span className="text-xs font-semibold text-slate-800 dark:text-zinc-200">
+                  {item.label}
+                </span>
+                <DevSwitch checked={item.checked} label={item.label} onToggle={item.onToggle} />
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* 5. Audio Lab, Calibration & Telemetry Diagnostics */}
+      <div className="space-y-2.5">
+        <div className="flex items-center gap-1.5 px-1.5 text-xs font-semibold text-slate-500 dark:text-zinc-400">
+          <FlaskConical className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
+          <span>Audio Lab, Calibration &amp; Diagnostics</span>
+        </div>
+
+        <SignalChainMeter
+          track={currentTrack}
+          activeDac={activeDac}
+          dsp={dsp}
+          isPlaying={isPlaying}
+          accentColor={accentColor}
+          compact
+        />
+
+        <LiveBeatTelemetryPanel
+          isPlaying={isPlaying}
+          pureMode={dsp.pureMode}
+          sensitivityPct={theme.meshSensitivityPct ?? 55}
+          accentColor={accentColor}
+        />
+
+        <div className="vesper-glass rounded-3xl p-5 space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={onOpenAbxTest}
+              style={{ backgroundColor: accentColor, color: accentInkColor }}
+              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-2xl px-4 text-xs font-semibold hover:opacity-90"
+            >
+              <Gauge className="h-4 w-4" aria-hidden="true" />
+              <span>Launch ABX Lossless Blind Test</span>
+            </button>
+            <button
+              type="button"
+              disabled={tracks.length === 0}
+              onClick={() => onOpenDrScanner(tracks, 'Full Library DR & True-Peak')}
+              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-2xl border border-slate-200 dark:border-white/[0.12] bg-slate-100/70 dark:bg-white/[0.06] px-4 text-xs font-semibold text-slate-800 dark:text-zinc-100 hover:opacity-90 disabled:opacity-45"
+            >
+              <Activity className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
+              <span>DR &amp; True-Peak Scanner ({tracks.length})</span>
+            </button>
+            {onOpenEarBalanceTest && (
+              <button
+                type="button"
+                onClick={onOpenEarBalanceTest}
+                className="sm:col-span-2 inline-flex min-h-[44px] items-center justify-center gap-2 rounded-2xl border border-slate-200 dark:border-white/[0.12] bg-slate-100/70 dark:bg-white/[0.06] px-4 text-xs font-semibold text-slate-800 dark:text-zinc-100 hover:opacity-90"
+              >
+                <Headphones className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
+                <span>20s Ear Balance &amp; Treble Hearing Test</span>
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-200/70 dark:border-white/[0.06]">
+            <div className="space-y-1.5">
+              <div className="text-xs font-semibold text-slate-700 dark:text-zinc-300">
+                Other App Audio Focus Policy
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {AUDIO_FOCUS_OPTIONS.map((opt) => {
+                  const active = focusMode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() =>
+                        onUpdateLibrarySettings({
+                          otherAppAudioMode: opt.id,
+                          ignoreAudioFocus: opt.id === 'ignore',
+                        })
+                      }
+                      style={active ? { backgroundColor: accentColor, color: accentInkColor } : undefined}
+                      className={`min-h-[36px] rounded-xl px-2 text-[11px] font-semibold ${
+                        active
+                          ? ''
+                          : 'border border-slate-200 dark:border-white/[0.08] text-slate-600 dark:text-zinc-300'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-slate-700 dark:text-zinc-300">
+                  Live Mesh Sync Timing Offset
+                </span>
+                <span className="font-mono text-[11px] tabular-nums" style={{ color: accentColor }}>
+                  {meshSyncOffsetMs > 0 ? `+${meshSyncOffsetMs}` : meshSyncOffsetMs} ms
+                </span>
+              </div>
+              <input
+                type="range"
+                aria-label="Live Mesh Sync Timing Offset"
+                min={-150}
+                max={350}
+                step={10}
+                value={meshSyncOffsetMs}
+                onChange={(e) => onUpdateTheme({ meshSyncOffsetMs: Number(e.target.value) })}
+                className="w-full"
+                style={{ color: accentColor }}
+              />
+              <div className="flex items-center justify-between text-[10px] text-slate-400 dark:text-zinc-500">
+                <span>Earlier (-150 ms)</span>
+                <span>Bluetooth/DAC Delay (+350 ms)</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Diagnostic Logs */}
+          <div className="pt-2 border-t border-slate-200/70 dark:border-white/[0.06] space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setLogsExpanded((v) => !v)}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-zinc-200"
+              >
+                {logsExpanded ? (
+                  <ChevronUp className="h-4 w-4" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                )}
+                <span>Live Audio Engine Logs ({diagnosticLogs.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={onExportDiagnostics}
+                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-slate-200 dark:border-white/[0.1] px-3 text-xs font-medium text-slate-700 dark:text-zinc-200"
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Export Log</span>
+              </button>
+            </div>
+
+            {logsExpanded && (
+              <div className="max-h-60 overflow-y-auto rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-black/40 p-3 space-y-1 font-mono text-[11px] text-slate-600 dark:text-zinc-400">
+                {diagnosticLogs.slice(-30).reverse().map((log, i) => (
+                  <div key={`${log.timestamp}-${i}`} className="leading-snug break-all">
+                    <span style={{ color: accentColor }}>[{log.category}]</span> {log.message}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}

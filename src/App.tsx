@@ -6,6 +6,7 @@ import { AmbientBackdrop } from './components/AmbientBackdrop';
 import { BatchEnrichModal } from './components/BatchEnrichModal';
 import { BatchTagFixModal } from './components/BatchTagFixModal';
 import { DrScannerModal } from './components/DrScannerModal';
+import { EarBalanceTestModal } from './components/EarBalanceTestModal';
 import { EqualizerView } from './components/EqualizerView';
 import { FullLyricsModal } from './components/FullLyricsModal';
 import { GlassVolumeOverlay } from './components/GlassVolumeOverlay';
@@ -65,6 +66,7 @@ import {
   fetchPublicAppConfig,
   testFirestoreConnection,
 } from './core/firebaseClient';
+import { SilenceTrimmerTracker } from './core/silenceTrimmer';
 import type { ProposedTagFix } from './core/tagCleaner';
 import {
   clearSavedDirectoryHandle,
@@ -239,6 +241,7 @@ export default function App() {
   const [editingTrack, setEditingTrack] = useState<Track | null>(null);
   const [batchTagFixOpen, setBatchTagFixOpen] = useState(false);
   const [abxOpen, setAbxOpen] = useState(false);
+  const [earBalanceOpen, setEarBalanceOpen] = useState(false);
   const [ringtoneTrack, setRingtoneTrack] = useState<Track | null>(null);
   const [drScannerTarget, setDrScannerTarget] = useState<{ tracks: Track[]; scopeTitle: string } | null>(null);
   const [batchEnrichOpen, setBatchEnrichOpen] = useState(false);
@@ -496,6 +499,7 @@ export default function App() {
     root.dataset.appStyle = theme.appStyle;
     root.dataset.noBlur = theme.alwaysUseBlur ? 'false' : 'true';
     root.dataset.flatLayout = theme.flatLayout ? 'true' : 'false';
+    root.dataset.minimalUi = theme.minimalUi ? 'true' : 'false';
     vesperAudio.setMeshSyncOffsetMs(theme.meshSyncOffsetMs ?? 0);
     root.style.setProperty('--vesper-accent', effectiveAccent);
 
@@ -620,6 +624,7 @@ export default function App() {
     theme.glassOutlines,
     theme.alwaysUseBlur,
     theme.flatLayout,
+    theme.minimalUi,
     theme.meshSyncOffsetMs,
     theme.useSystemFont,
     theme.customFontDataUrl,
@@ -1203,6 +1208,7 @@ export default function App() {
       persisted.librarySettings.gaplessPlayback,
       persisted.librarySettings.skipSilence,
       persisted.librarySettings.ignoreAudioFocus,
+      persisted.librarySettings.otherAppAudioMode,
     ]
   );
 
@@ -1338,6 +1344,10 @@ export default function App() {
     nestedFolderRoot,
     persisted.dsp,
     activeDac,
+    persisted.librarySettings.gaplessPlayback,
+    persisted.librarySettings.skipSilence,
+    persisted.librarySettings.ignoreAudioFocus,
+    persisted.librarySettings.otherAppAudioMode,
     handlePlayTrack,
     appendLog,
   ]);
@@ -1616,6 +1626,10 @@ export default function App() {
         setAbxOpen(false);
         return true;
       }
+      if (earBalanceOpen) {
+        setEarBalanceOpen(false);
+        return true;
+      }
       if (ringtoneTrack !== null) {
         setRingtoneTrack(null);
         return true;
@@ -1684,6 +1698,7 @@ export default function App() {
     pocketGuardOpen,
     pendingLoudStep,
     abxOpen,
+    earBalanceOpen,
     ringtoneTrack,
     drScannerTarget,
     batchEnrichOpen,
@@ -1807,18 +1822,66 @@ export default function App() {
     persisted.librarySettings.hapticsStrengthPct,
   ]);
 
-  // Offline procedural ambient soundscape layer (Rain / Vinyl / Cafe / Deep Brown Noise)
+  // Offline procedural ambient soundscape layer (Rain / Ocean / Stream / Vinyl / Cafe / Velvet Noise)
   useEffect(() => {
     ambientNoiseEngine.sync(
       persisted.librarySettings.ambientSoundMode ?? 'off',
-      persisted.librarySettings.ambientSoundVolumePct ?? 28,
-      isPlaying
+      persisted.librarySettings.ambientSoundVolumePct ?? 42,
+      isPlaying,
+      persisted.librarySettings.ambientSoundClarity ?? 'crisp'
     );
   }, [
     persisted.librarySettings.ambientSoundMode,
     persisted.librarySettings.ambientSoundVolumePct,
+    persisted.librarySettings.ambientSoundClarity,
     isPlaying,
   ]);
+
+  // Real-time zero-decode Skip Dead Air (Smart Silence Trimmer)
+  const silenceTrackerRef = useRef<SilenceTrimmerTracker | null>(null);
+
+  useEffect(() => {
+    if (!silenceTrackerRef.current) {
+      silenceTrackerRef.current = new SilenceTrimmerTracker();
+    }
+    const tracker = silenceTrackerRef.current;
+    if (!isPlaying || !currentTrack || !persisted.librarySettings.skipSilence) {
+      tracker.reset();
+      return;
+    }
+
+    const trackId = currentTrack.id;
+    const fallbackDuration = currentTrack.durationSec;
+
+    const timer = window.setInterval(() => {
+      const levels = vesperAudio.getStereoLevels();
+      const durationSec = vesperAudio.getMediaDurationSec() ?? fallbackDuration;
+      const levelLinear = Math.max(
+        levels.left,
+        levels.right,
+        levels.peakLeft * 0.5,
+        levels.peakRight * 0.5
+      );
+      const action = tracker.update({
+        trackId,
+        currentTimeSec: currentTimeRef.current,
+        durationSec,
+        nowMs: performance.now(),
+        levelLinear,
+        metered: levels.metered,
+        isPlaying: true,
+      });
+      if (action.type === 'seek-intro') {
+        handleSeekRef.current(action.targetSec);
+      } else if (action.type === 'skip-outro') {
+        handleNextRef.current();
+      }
+    }, 120);
+
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [isPlaying, currentTrack?.id, currentTrack?.durationSec, persisted.librarySettings.skipSilence]);
 
   // Accelerometer Shake-to-Skip listener (gravity-compensated, 2-spike confirmation, configurable sensitivity)
   useEffect(() => {
@@ -2378,10 +2441,21 @@ export default function App() {
   };
 
   const handleUpdateDsp = (patch: Partial<DspSettings>) => {
-    setPersisted((prev) => ({
-      ...prev,
-      dsp: { ...prev.dsp, ...patch },
-    }));
+    setPersisted((prev) => {
+      const nextSpeed = patch.playbackSpeed;
+      const shouldExitPure =
+        patch.pureMode === undefined &&
+        typeof nextSpeed === 'number' &&
+        Math.abs(nextSpeed - 1) > 0.01;
+      return {
+        ...prev,
+        dsp: {
+          ...prev.dsp,
+          ...patch,
+          ...(shouldExitPure ? { pureMode: false } : {}),
+        },
+      };
+    });
   };
 
   const handleSelectEqPreset = (preset: EqPreset) => {
@@ -2963,6 +3037,7 @@ export default function App() {
         meshBrightnessPct={theme.meshBrightnessPct ?? 100}
         meshSensitivityPct={theme.meshSensitivityPct ?? 55}
         meshSyncOffsetMs={theme.meshSyncOffsetMs ?? 0}
+        meshVividColors={theme.meshVividColors !== false}
       />
 
       {/* Hidden zero-upload local folder input (Desktop/Browser directory scan) */}
@@ -2994,6 +3069,7 @@ export default function App() {
             accentColor={effectiveAccent}
             accentInkColor={accentInkColor}
             language={persisted.librarySettings.language}
+            minimalUi={Boolean(theme.minimalUi)}
             onNavigate={handleNavigateSection}
           />
         )}
@@ -3297,7 +3373,8 @@ export default function App() {
               onClearFolderPreset={handleClearFolderPreset}
               onOpenAbxTest={() => setAbxOpen(true)}
               ambientSoundMode={persisted.librarySettings.ambientSoundMode ?? 'off'}
-              ambientSoundVolumePct={persisted.librarySettings.ambientSoundVolumePct ?? 28}
+              ambientSoundVolumePct={persisted.librarySettings.ambientSoundVolumePct ?? 42}
+              ambientSoundClarity={persisted.librarySettings.ambientSoundClarity ?? 'crisp'}
               onChangeAmbientSound={(patch) => handleUpdateLibrarySettings(patch)}
               accentColor={effectiveAccent}
               accentInkColor={accentInkColor}
@@ -3389,6 +3466,13 @@ export default function App() {
               hiddenTrackCount={(persisted.hiddenTrackIds ?? []).length}
               onUnhideAllTracks={handleUnhideAllTracks}
               usbDacConnected={isUsbDacConnected}
+              currentTrack={currentTrack}
+              isPlaying={isPlaying}
+              onOpenAbxTest={() => setAbxOpen(true)}
+              onOpenEarBalanceTest={() => setEarBalanceOpen(true)}
+              onOpenDrScanner={(tracksToScan, scopeTitle) =>
+                setDrScannerTarget({ tracks: tracksToScan, scopeTitle })
+              }
             />
           )}
         </main>
@@ -3404,6 +3488,7 @@ export default function App() {
             accentColor={effectiveAccent}
             accentInkColor={accentInkColor}
             usbDacConnected={isUsbDacConnected}
+            minimalUi={Boolean(theme.minimalUi)}
             onOpenNowPlaying={() => setActiveSection('playing')}
             onTogglePlay={handleTogglePlay}
             onNext={handleNext}
@@ -3642,6 +3727,19 @@ export default function App() {
               if (isPlaying) handleTogglePlay();
             }}
             onClose={() => setAbxOpen(false)}
+          />
+        )}
+
+        {earBalanceOpen && (
+          <EarBalanceTestModal
+            dsp={persisted.dsp}
+            accentColor={effectiveAccent}
+            accentInkColor={accentInkColor}
+            onPauseMainPlayer={() => {
+              if (isPlaying) handleTogglePlay();
+            }}
+            onApplyDsp={handleUpdateDsp}
+            onClose={() => setEarBalanceOpen(false)}
           />
         )}
 

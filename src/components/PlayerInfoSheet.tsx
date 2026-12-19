@@ -54,6 +54,7 @@ import {
 } from '../core/spectrogramAnalyzer';
 import { formatTrackToLrcDocument, getLrcDownloadFilename } from '../core/tagCleaner';
 import type {
+  AmbientSoundClarity,
   AmbientSoundMode,
   DacDeviceProfile,
   DspSettings,
@@ -159,7 +160,10 @@ interface PlayerInfoSheetProps {
   onToggleVocalRemover?: () => void;
   onOpenPocketGuard?: () => void;
   onUpdateAmbientSound?: (
-    patch: Pick<Partial<LibrarySettings>, 'ambientSoundMode' | 'ambientSoundVolumePct'>
+    patch: Pick<
+      Partial<LibrarySettings>,
+      'ambientSoundMode' | 'ambientSoundVolumePct' | 'ambientSoundClarity'
+    >
   ) => void;
 }
 
@@ -984,7 +988,7 @@ export function PlayerInfoSheet({
                     </span>
                     <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-zinc-400">
                       {librarySettings.ambientSoundMode && librarySettings.ambientSoundMode !== 'off'
-                        ? `${librarySettings.ambientSoundMode} · ${librarySettings.ambientSoundVolumePct ?? 28}%`
+                        ? `${librarySettings.ambientSoundMode === 'brown-noise' ? 'velvet' : librarySettings.ambientSoundMode} · ${librarySettings.ambientSoundVolumePct ?? 42}%`
                         : 'Off'}
                     </span>
                   </div>
@@ -993,9 +997,11 @@ export function PlayerInfoSheet({
                       [
                         { id: 'off', label: 'Off' },
                         { id: 'rain', label: 'Rain' },
+                        { id: 'ocean', label: 'Ocean' },
+                        { id: 'stream', label: 'Stream' },
                         { id: 'vinyl', label: 'Vinyl' },
                         { id: 'cafe', label: 'Cafe' },
-                        { id: 'brown-noise', label: 'Deep' },
+                        { id: 'brown-noise', label: 'Velvet' },
                       ] as { id: AmbientSoundMode; label: string }[]
                     ).map((opt) => {
                       const active = (librarySettings.ambientSoundMode ?? 'off') === opt.id;
@@ -1023,22 +1029,59 @@ export function PlayerInfoSheet({
                     })}
                   </div>
                   {librarySettings.ambientSoundMode && librarySettings.ambientSoundMode !== 'off' && (
-                    <div className="flex items-center gap-3 pt-1">
-                      <span className="text-[11px] text-slate-500 dark:text-zinc-400 shrink-0">Mix</span>
-                      <input
-                        type="range"
-                        aria-label="Ambient soundscape volume"
-                        min={5}
-                        max={80}
-                        value={librarySettings.ambientSoundVolumePct ?? 28}
-                        onChange={(e) =>
-                          onUpdateAmbientSound({ ambientSoundVolumePct: Number(e.target.value) })
-                        }
-                        className="vesper-slider flex-1 min-w-0"
-                      />
-                      <span className="font-mono text-xs tabular-nums text-slate-700 dark:text-zinc-300 w-10 text-right">
-                        {librarySettings.ambientSoundVolumePct ?? 28}%
-                      </span>
+                    <div className="space-y-2.5 pt-1">
+                      <div className="flex items-center gap-3">
+                        <span className="text-[11px] text-slate-500 dark:text-zinc-400 shrink-0">Mix</span>
+                        <input
+                          type="range"
+                          aria-label="Ambient soundscape volume"
+                          min={5}
+                          max={100}
+                          value={librarySettings.ambientSoundVolumePct ?? 42}
+                          onChange={(e) =>
+                            onUpdateAmbientSound({ ambientSoundVolumePct: Number(e.target.value) })
+                          }
+                          className="vesper-slider flex-1 min-w-0"
+                        />
+                        <span className="font-mono text-xs tabular-nums text-slate-700 dark:text-zinc-300 w-10 text-right">
+                          {librarySettings.ambientSoundVolumePct ?? 42}%
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] text-slate-500 dark:text-zinc-400 shrink-0">Presence</span>
+                        <div className="flex items-center gap-1">
+                          {(
+                            [
+                              { id: 'warm', label: 'Warm' },
+                              { id: 'balanced', label: 'Balanced' },
+                              { id: 'crisp', label: 'Crisp Air' },
+                            ] as { id: AmbientSoundClarity; label: string }[]
+                          ).map((tone) => {
+                            const active = (librarySettings.ambientSoundClarity ?? 'crisp') === tone.id;
+                            return (
+                              <button
+                                key={tone.id}
+                                type="button"
+                                onClick={() => onUpdateAmbientSound({ ambientSoundClarity: tone.id })}
+                                style={
+                                  active
+                                    ? isMaterial
+                                      ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
+                                      : { backgroundColor: accentColor, color: accentInkColor }
+                                    : undefined
+                                }
+                                className={`min-h-[28px] rounded-lg px-2 text-[10px] font-semibold ${
+                                  active
+                                    ? ''
+                                    : 'bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] text-slate-700 dark:text-zinc-300 border border-slate-200/80 dark:border-white/[0.08]'
+                                }`}
+                              >
+                                {tone.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
                     </div>
                   )}
                 </div>

@@ -5,4 +5,12 @@
   <string name="playback_channel_desc">Controls for currently playing FLAC and lossless tracks</string>
   <string name="pocket_guard_admin_label">Verspor Pocket Guard Screen Lock</string>
   <string name="pocket_guard_admin_desc">Allows Verspor Pocket Guard to lock your phone screen when activated from the player.</string>
+  <string name="widget_compact_desc">Compact playback bar with artwork, track info, and controls.</string>
+  <string name="widget_card_desc">Album cover card with progress bar, audio format, and playback controls.</string>
+  <string name="widget_idle_title">Ready to play</string>
+  <string name="widget_idle_subtitle">Tap to open Verspor Hi-Fi</string>
+  <string name="widget_art_desc">Album cover artwork</string>
+  <string name="widget_prev_desc">Previous track</string>
+  <string name="widget_play_pause_desc">Play or pause</string>
+  <string name="widget_next_desc">Next track</string>
 </resources>

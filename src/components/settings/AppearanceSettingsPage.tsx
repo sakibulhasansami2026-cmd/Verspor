@@ -797,7 +797,7 @@ export function AppearanceSettingsPage({
                       Glass Finish &amp; Clarity
                     </div>
                     <p className="text-xs text-slate-500 dark:text-zinc-400">
-                      Choose blurred Frosted Glass or zero-blur Pure Transparent crystal glass.
+                      Choose iPhone-style Liquid Glass blur or zero-blur Pure Transparent crystal glass.
                     </p>
                   </div>
                   <span
@@ -820,7 +820,7 @@ export function AppearanceSettingsPage({
                         : 'text-slate-600 dark:text-zinc-300 hover:bg-white/40 dark:hover:bg-white/[0.06]'
                     }`}
                   >
-                    Frosted Glass (Blur)
+                    Liquid Glass (Blur)
                   </button>
                   <button
                     type="button"
@@ -844,30 +844,39 @@ export function AppearanceSettingsPage({
                 >
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute -right-4 -top-5 h-16 w-16 rounded-full bg-white/40"
+                    className="pointer-events-none absolute -right-4 -top-5 h-16 w-16 rounded-full bg-white/45"
                   />
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute left-10 bottom-0 h-10 w-24 rounded-full bg-amber-300/45"
+                    className="pointer-events-none absolute left-10 bottom-0 h-10 w-24 rounded-full bg-amber-300/50"
                   />
                   <div
                     className={`relative flex items-center justify-between rounded-xl px-4 py-3 ${
                       previewMode === 'light' ? 'text-slate-900' : 'text-white'
                     }`}
                     style={{
-                      background: `linear-gradient(145deg, ${glassPreviewTokens.topRgba} 0%, ${glassPreviewTokens.midRgba} 52%, ${glassPreviewTokens.bottomRgba} 100%)`,
+                      background: theme.alwaysUseBlur
+                        ? `linear-gradient(148deg, ${
+                            previewMode === 'light' ? 'rgba(255,255,255,0.42)' : 'rgba(255,255,255,0.18)'
+                          } 0%, rgba(255,255,255,0.03) 36%, rgba(255,255,255,0.09) 100%), linear-gradient(145deg, ${glassPreviewTokens.topRgba} 0%, ${glassPreviewTokens.midRgba} 50%, ${glassPreviewTokens.bottomRgba} 100%)`
+                        : `linear-gradient(145deg, ${glassPreviewTokens.topRgba} 0%, ${glassPreviewTokens.midRgba} 52%, ${glassPreviewTokens.bottomRgba} 100%)`,
                       border: theme.glassOutlines
                         ? `1px solid ${
                             previewMode === 'light'
-                              ? `rgba(15, 23, 42, ${glassPreviewTokens.outlineAlpha})`
+                              ? `rgba(255, 255, 255, ${Math.min(0.9, glassPreviewTokens.outlineAlpha + 0.32)})`
                               : `rgba(255, 255, 255, ${glassPreviewTokens.outlineAlpha})`
                           }`
                         : '1px solid transparent',
+                      boxShadow: theme.alwaysUseBlur
+                        ? previewMode === 'light'
+                          ? 'inset 0 1px 0 0 rgba(255,255,255,0.92), inset 0 -1px 0 0 rgba(255,255,255,0.38)'
+                          : 'inset 0 1px 0.5px 0 rgba(255,255,255,0.44), inset 0 -1px 0 0 rgba(255,255,255,0.10)'
+                        : undefined,
                       backdropFilter: theme.alwaysUseBlur
-                        ? `blur(${glassPreviewTokens.blurPx}px) saturate(185%)`
+                        ? `blur(${glassPreviewTokens.blurPx}px) saturate(215%) contrast(1.04) brightness(1.05)`
                         : 'none',
                       WebkitBackdropFilter: theme.alwaysUseBlur
-                        ? `blur(${glassPreviewTokens.blurPx}px) saturate(185%)`
+                        ? `blur(${glassPreviewTokens.blurPx}px) saturate(215%) contrast(1.04) brightness(1.05)`
                         : 'none',
                       transform: 'translateZ(0)',
                     }}
@@ -879,7 +888,7 @@ export function AppearanceSettingsPage({
                           : ''
                       }`}
                     >
-                      {theme.alwaysUseBlur ? `${styleDescriptor.label} · Frosted` : `${styleDescriptor.label} · Clear`}
+                      {theme.alwaysUseBlur ? `${styleDescriptor.label} · Liquid Glass` : `${styleDescriptor.label} · Clear`}
                     </span>
                     <span
                       className={`font-mono text-xs tabular-nums ${
@@ -907,7 +916,7 @@ export function AppearanceSettingsPage({
                   />
                   <div className="flex justify-between text-[11px] text-slate-500 dark:text-zinc-400">
                     <span>{theme.alwaysUseBlur ? 'Dense Frost (0%)' : 'Light Tint (0%)'}</span>
-                    <span>{theme.alwaysUseBlur ? 'Airy Frost (100%)' : '100% Crystal Clear'}</span>
+                    <span>{theme.alwaysUseBlur ? 'Sheer Liquid (100%)' : '100% Crystal Clear'}</span>
                   </div>
                 </div>
 
@@ -942,7 +951,13 @@ export function AppearanceSettingsPage({
                     { id: 'wallpaper', label: 'Wallpaper' },
                   ] as { id: BackgroundStyle; label: string }[]
                 ).map((bg) => {
-                  const active = (theme.backgroundStyle ?? 'ambient') === bg.id;
+                  const effectiveBg: BackgroundStyle =
+                    theme.backgroundStyle === 'wallpaper'
+                      ? 'wallpaper'
+                      : theme.backgroundStyle === 'mesh-wave'
+                      ? 'mesh-wave'
+                      : 'ambient';
+                  const active = effectiveBg === bg.id;
                   return (
                     <button
                       key={bg.id}
@@ -966,38 +981,50 @@ export function AppearanceSettingsPage({
               </div>
 
               <p className="text-xs text-slate-500 dark:text-zinc-400">
-                {(theme.backgroundStyle ?? 'ambient') === 'mesh-wave'
-                  ? theme.meshBeatPulse !== false
-                    ? 'Live Mesh: 4-orb liquid waves extracted from the active album cover, gliding smoothly and pulsing with beats.'
-                    : 'Live Mesh: 4-orb liquid waves extracted from the active album cover, gliding calmly without beat pulsing.'
-                  : (theme.backgroundStyle ?? 'ambient') === 'wallpaper'
+                {theme.backgroundStyle === 'wallpaper'
                   ? 'Wallpaper: Displays your custom background photo behind crystal glass surfaces.'
+                  : theme.backgroundStyle === 'mesh-wave'
+                  ? 'Live Mesh: Seamless feathered artwork glow synced to bass kicks and vocals without altering FLAC/PCM audio.'
                   : 'Ambient Glow: Soft atmospheric halo tinted cleanly from the active album artwork.'}
               </p>
 
-              {(theme.backgroundStyle ?? 'ambient') === 'mesh-wave' && (
+              {theme.backgroundStyle === 'mesh-wave' && (
                 <div className="space-y-4 border-t border-slate-200/70 dark:border-white/[0.06] pt-3.5">
                   <div className="flex items-center justify-between gap-3">
                     <div className="min-w-0">
                       <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
-                        Beat-reactive mesh pulse
+                        Beat &amp; Vocal Pulse
                       </div>
                       <div className="text-xs text-slate-500 dark:text-zinc-400">
-                        Turn off for calm motion without pulsing to audio beats
+                        React smoothly to drum kicks &amp; sustained vocals (passive tap)
                       </div>
                     </div>
                     <GreenSwitch
                       checked={theme.meshBeatPulse !== false}
-                      label="Beat-reactive mesh pulse"
-                      onToggle={() =>
-                        onUpdateTheme({ meshBeatPulse: !(theme.meshBeatPulse !== false) })
-                      }
+                      label="Beat & Vocal Pulse"
+                      onToggle={() => onUpdateTheme({ meshBeatPulse: theme.meshBeatPulse === false })}
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                        Vivid Mesh Palette
+                      </div>
+                      <div className="text-xs text-slate-500 dark:text-zinc-400">
+                        Boost rich aurora color saturation while keeping monochrome covers clean
+                      </div>
+                    </div>
+                    <GreenSwitch
+                      checked={theme.meshVividColors !== false}
+                      label="Vivid Mesh Palette"
+                      onToggle={() => onUpdateTheme({ meshVividColors: theme.meshVividColors === false })}
                     />
                   </div>
 
                   <div className="space-y-1.5">
-                    <div className="flex justify-between text-xs">
-                      <span className="text-slate-700 dark:text-zinc-300">Live Mesh brightness</span>
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-medium text-slate-900 dark:text-zinc-100">Mesh Brightness</span>
                       <span className="font-mono tabular-nums text-slate-500 dark:text-zinc-400">
                         {theme.meshBrightnessPct ?? 100}%
                       </span>
@@ -1012,49 +1039,37 @@ export function AppearanceSettingsPage({
                       onChange={(e) => onUpdateTheme({ meshBrightnessPct: Number(e.target.value) })}
                       className="vesper-slider w-full"
                     />
-                    <div className="flex justify-between text-[11px] text-slate-500 dark:text-zinc-400">
-                      <span>Subtle (20%)</span>
-                      <span>Vivid (160%)</span>
-                    </div>
                   </div>
 
-                  {theme.meshBeatPulse !== false && (
-                    <div className="space-y-1.5">
-                      <div className="flex justify-between text-xs">
-                        <span className="text-slate-700 dark:text-zinc-300">Live Mesh beat sensitivity</span>
-                        <span className="font-mono tabular-nums text-slate-500 dark:text-zinc-400">
-                          {theme.meshSensitivityPct ?? 55}%
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        aria-label="Live Mesh beat sensitivity"
-                        min={10}
-                        max={100}
-                        step={5}
-                        value={theme.meshSensitivityPct ?? 55}
-                        onChange={(e) => onUpdateTheme({ meshSensitivityPct: Number(e.target.value) })}
-                        className="vesper-slider w-full"
-                      />
-                      <div className="flex justify-between text-[11px] text-slate-500 dark:text-zinc-400">
-                        <span>Calm (heavy kicks)</span>
-                        <span>Very reactive</span>
-                      </div>
-                    </div>
-                  )}
-
                   <div className="space-y-1.5">
-                    <div className="flex justify-between text-xs">
-                      <span className="text-slate-700 dark:text-zinc-300">Visual Sync Offset</span>
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-medium text-slate-900 dark:text-zinc-100">Sensitivity</span>
                       <span className="font-mono tabular-nums text-slate-500 dark:text-zinc-400">
-                        {(theme.meshSyncOffsetMs ?? 0) === 0
-                          ? 'Auto (0ms)'
-                          : `${(theme.meshSyncOffsetMs ?? 0) > 0 ? '+' : ''}${theme.meshSyncOffsetMs ?? 0}ms`}
+                        {theme.meshSensitivityPct ?? 55}%
                       </span>
                     </div>
                     <input
                       type="range"
-                      aria-label="Visual Sync Offset"
+                      aria-label="Live Mesh sensitivity"
+                      min={10}
+                      max={100}
+                      step={5}
+                      value={theme.meshSensitivityPct ?? 55}
+                      onChange={(e) => onUpdateTheme({ meshSensitivityPct: Number(e.target.value) })}
+                      className="vesper-slider w-full"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-medium text-slate-900 dark:text-zinc-100">Sync Timing Offset</span>
+                      <span className="font-mono tabular-nums text-slate-500 dark:text-zinc-400">
+                        {(theme.meshSyncOffsetMs ?? 0) >= 0 ? `+${theme.meshSyncOffsetMs ?? 0}` : theme.meshSyncOffsetMs} ms
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="Live Mesh sync timing offset"
                       min={-150}
                       max={350}
                       step={10}
@@ -1062,16 +1077,25 @@ export function AppearanceSettingsPage({
                       onChange={(e) => onUpdateTheme({ meshSyncOffsetMs: Number(e.target.value) })}
                       className="vesper-slider w-full"
                     />
-                    <div className="flex justify-between text-[11px] text-slate-500 dark:text-zinc-400">
-                      <span>−150ms (earlier)</span>
-                      <span>+350ms (delay)</span>
-                    </div>
-                    <p className="text-[11px] text-slate-500 dark:text-zinc-400">
-                      Auto-detects Bluetooth/wired latency. Slide + if visuals hit early on TWS earbuds, or − if late.
-                    </p>
                   </div>
                 </div>
               )}
+
+              <div className="flex items-center justify-between gap-3 border-t border-slate-200/70 dark:border-white/[0.06] pt-3.5">
+                <div className="min-w-0">
+                  <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                    Minimal UI mode
+                  </div>
+                  <div className="text-xs text-slate-500 dark:text-zinc-400">
+                    Streamline Home &amp; Player into a calmer flat minimalist layout
+                  </div>
+                </div>
+                <GreenSwitch
+                  checked={Boolean(theme.minimalUi)}
+                  label="Minimal UI mode"
+                  onToggle={() => onUpdateTheme({ minimalUi: !theme.minimalUi })}
+                />
+              </div>
 
               <div className="flex items-center justify-between gap-3 border-t border-slate-200/70 dark:border-white/[0.06] pt-3.5">
                 <div className="min-w-0">
@@ -1255,7 +1279,7 @@ export function AppearanceSettingsPage({
                     [
                       { id: 'bars', label: 'Bars' },
                       { id: 'waveform', label: 'Waveform' },
-                      { id: 'wave-halo', label: 'Wave Halo' },
+                      { id: 'halo', label: 'Wave Halo' },
                       { id: 'vu', label: 'VU Meter' },
                     ] as { id: VisualizerMode; label: string }[]
                   ).map((viz) => {

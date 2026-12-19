@@ -464,8 +464,8 @@ test('computeGlassSurfaceTokens scales transparency monotonically from frosted 0
 
   assert.ok(frostedAmoled.surfaceAlpha > balancedAmoled.surfaceAlpha);
   assert.ok(balancedAmoled.surfaceAlpha > clearAmoled.surfaceAlpha);
-  assert.equal(clearAmoled.surfaceAlpha, 0.52);
-  assert.ok(clearAmoled.blurPx >= 18 && clearAmoled.subtleBlurPx >= 12 && clearAmoled.outlineAlpha >= 0.18);
+  assert.equal(clearAmoled.surfaceAlpha, 0.14);
+  assert.ok(clearAmoled.blurPx >= 24 && clearAmoled.subtleBlurPx >= 18 && clearAmoled.outlineAlpha >= 0.22);
 
   const clearLight = computeGlassSurfaceTokens({
     clarityPct: 100,
@@ -480,7 +480,7 @@ test('computeGlassSurfaceTokens scales transparency monotonically from frosted 0
     glassOutlines: false,
   });
   assert.ok(frostedLight.surfaceAlpha > clearLight.surfaceAlpha);
-  assert.equal(clearLight.surfaceAlpha, 0.62);
+  assert.equal(clearLight.surfaceAlpha, 0.28);
   assert.equal(frostedLight.outlineAlpha, 0);
 
   const noBlurTinted = computeGlassSurfaceTokens({

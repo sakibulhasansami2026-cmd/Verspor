@@ -22,7 +22,7 @@ const VIZ_MODES: { id: VisualizerMode; label: string }[] = [
 
 export function SpectrumCanvas({
   isPlaying,
-  currentTimeSec,
+  currentTimeSec: _currentTimeSec,
   accentColor,
   accentInkColor,
   isBitPerfect,
@@ -31,8 +31,6 @@ export function SpectrumCanvas({
   canvasHeightClass = 'h-24',
 }: SpectrumCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const timeRef = useRef(currentTimeSec);
-  timeRef.current = currentTimeSec;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -43,40 +41,81 @@ export function SpectrumCanvas({
     const fftBuffer = new Uint8Array(128);
     const waveBuffer = new Uint8Array(128);
     const peaks = new Float32Array(40);
-    let vuSmoothL = 0.08;
-    let vuSmoothR = 0.08;
-    let vuPeakHoldL = 0.08;
-    let vuPeakHoldR = 0.08;
+    const smoothedBands = new Float32Array(40);
+    let vuSmoothL = 0.02;
+    let vuSmoothR = 0.02;
+    let vuPeakHoldL = 0.02;
+    let vuPeakHoldR = 0.02;
     let rafId = 0;
-    let frameTick = 0;
+    let phaseAngle = 0;
 
-    const getSampleEnergy = (
-      idx: number,
-      total: number,
+    /**
+     * Derives genuine per-band spectrum levels from either WebAudio FFT bins
+     * or real native Android APK PCM telemetry (bass, bassPeak, vocal, L/R RMS).
+     * Never injects fake sine waves when playback is paused or untappable in web pure mode.
+     */
+    const updateBandTargets = (
       hasLive: boolean,
-      stereoAvg: number
-    ): number => {
-      if (!isPlaying) return 0.05;
-      if (hasLive) {
-        const bin = Math.min(fftBuffer.length - 1, Math.floor((idx / total) * 48));
-        return Math.max(0.08, Math.pow(fftBuffer[bin] / 255, 0.72));
+      beat: ReturnType<typeof vesperAudio.getReactiveBeatLevels>
+    ) => {
+      const total = smoothedBands.length;
+      if (!isPlaying || (!hasLive && beat.isPureFallback)) {
+        for (let i = 0; i < total; i++) {
+          smoothedBands[i] += (0.04 - smoothedBands[i]) * 0.22;
+        }
+        return;
       }
-      const levelBoost = stereoAvg > 0.02 ? 0.38 + stereoAvg * 0.72 : 0.62;
-      const t = timeRef.current + frameTick;
-      const bassTilt = Math.max(0.28, 1 - idx / (total * 1.15));
-      const wave1 = Math.abs(Math.sin(t * 2.4 + idx * 0.34));
-      const wave2 = Math.abs(Math.cos(t * 1.5 - idx * 0.52));
-      return Math.min(0.95, 0.1 + levelBoost * bassTilt * (0.48 * wave1 + 0.36 * wave2));
+
+      if (hasLive) {
+        for (let i = 0; i < total; i++) {
+          const bin = Math.min(fftBuffer.length - 1, Math.floor((i / total) * 48));
+          const target = Math.max(0.05, Math.pow(fftBuffer[bin] / 255, 0.72));
+          const rate = target > smoothedBands[i] ? 0.55 : 0.24;
+          smoothedBands[i] += (target - smoothedBands[i]) * rate;
+        }
+        return;
+      }
+
+      // Real native APK PCM telemetry envelope mapped by frequency zone (no synthetic oscillators)
+      const bassLevel = Math.min(1, beat.bassPeak * 0.65 + beat.bass * 0.45);
+      const vocalLevel = Math.min(1, beat.vocal * 1.18);
+      const stereoBody = Math.min(1, (beat.left + beat.right) * 0.5);
+      const stereoDiff = Math.min(0.35, Math.abs(beat.left - beat.right) * 1.5);
+
+      for (let i = 0; i < total; i++) {
+        const pos = i / (total - 1);
+        let zoneEnergy: number;
+        if (pos < 0.24) {
+          // 35–165 Hz Sub & Punch
+          const w = 1 - Math.abs(pos - 0.1) * 1.9;
+          zoneEnergy = bassLevel * Math.max(0.55, w);
+        } else if (pos < 0.42) {
+          // Low-mid crossover
+          const mix = (pos - 0.24) / 0.18;
+          zoneEnergy = bassLevel * (1 - mix) * 0.85 + vocalLevel * mix * 0.92;
+        } else if (pos < 0.72) {
+          // 300–3,200 Hz Vocal & Fundamental body
+          const arch = 1 - Math.abs(pos - 0.56) * 1.4;
+          zoneEnergy = vocalLevel * Math.max(0.65, arch) * 0.95 + stereoBody * 0.12;
+        } else {
+          // Upper presence & stereo shimmer from real L/R dynamics
+          const taper = 1 - (pos - 0.72) * 1.65;
+          zoneEnergy = (stereoBody * 0.68 + vocalLevel * 0.3 + stereoDiff * 0.4) * Math.max(0.28, taper);
+        }
+        const target = Math.max(0.05, Math.min(0.96, 0.05 + zoneEnergy * 0.9));
+        const rate = target > smoothedBands[i] ? 0.52 : 0.22;
+        smoothedBands[i] += (target - smoothedBands[i]) * rate;
+      }
     };
 
-    const drawBars = (width: number, height: number, hasLive: boolean, stereoAvg: number) => {
-      const barCount = 40;
+    const drawBars = (width: number, height: number) => {
+      const barCount = smoothedBands.length;
       const gap = 3;
       const barWidth = Math.max(2, (width - gap * (barCount - 1)) / barCount);
 
       for (let i = 0; i < barCount; i++) {
-        const norm = getSampleEnergy(i, barCount, hasLive, stereoAvg);
-        peaks[i] = Math.max(norm, peaks[i] - 0.015);
+        const norm = smoothedBands[i];
+        peaks[i] = Math.max(norm, peaks[i] - 0.014);
 
         const barHeight = Math.max(3, norm * (height - 10));
         const x = i * (barWidth + gap);
@@ -91,7 +130,7 @@ export function SpectrumCanvas({
         ctx.roundRect(x, y, barWidth, barHeight, 2);
         ctx.fill();
 
-        if (isPlaying) {
+        if (isPlaying && norm > 0.06) {
           const peakY = Math.max(2, height - peaks[i] * (height - 10) - 3);
           ctx.fillStyle = accentColor;
           ctx.fillRect(x, peakY, barWidth, 2);
@@ -99,7 +138,12 @@ export function SpectrumCanvas({
       }
     };
 
-    const drawWaveform = (width: number, height: number, hasLiveWave: boolean, stereoAvg: number) => {
+    const drawWaveform = (
+      width: number,
+      height: number,
+      hasLiveWave: boolean,
+      beat: ReturnType<typeof vesperAudio.getReactiveBeatLevels>
+    ) => {
       const midY = height / 2;
       const points = 96;
 
@@ -111,9 +155,9 @@ export function SpectrumCanvas({
       ctx.lineTo(width, midY);
       ctx.stroke();
 
-      const scaleFactor = stereoAvg > 0.02 ? 0.45 + stereoAvg * 0.65 : 1;
+      const hasNativeEnvelope = isPlaying && !hasLiveWave && !beat.isPureFallback;
 
-      // Primary stereo trace
+      // Primary waveform trace
       ctx.strokeStyle = isPlaying ? accentColor : 'rgba(148, 163, 184, 0.35)';
       ctx.lineWidth = 2;
       ctx.beginPath();
@@ -124,13 +168,11 @@ export function SpectrumCanvas({
           if (hasLiveWave) {
             const idx = Math.min(waveBuffer.length - 1, Math.floor((i / points) * waveBuffer.length));
             amp = ((waveBuffer[idx] - 128) / 128) * (height * 0.42);
-          } else {
-            const t = timeRef.current + frameTick;
+          } else if (hasNativeEnvelope) {
+            const bIdx = Math.min(smoothedBands.length - 1, Math.floor((i / points) * smoothedBands.length));
+            const polarity = i % 2 === 0 ? 1 : -1;
             const env = Math.sin((i / points) * Math.PI);
-            amp =
-              env *
-              (Math.sin(i * 0.35 + t * 5.2) * 0.5 + Math.cos(i * 0.18 - t * 3.4) * 0.4) *
-              (height * 0.36 * scaleFactor);
+            amp = polarity * env * smoothedBands[bIdx] * (height * 0.4);
           }
         }
         const y = midY + amp;
@@ -139,26 +181,25 @@ export function SpectrumCanvas({
       }
       ctx.stroke();
 
-      // Complementary mirror harmonic trace
-      ctx.strokeStyle = isPlaying ? 'rgba(244, 244, 245, 0.48)' : 'rgba(148, 163, 184, 0.2)';
-      ctx.lineWidth = 1.25;
-      ctx.beginPath();
-      for (let i = 0; i <= points; i++) {
-        const x = (i / points) * width;
-        let amp = 0;
-        if (isPlaying) {
-          const t = timeRef.current + frameTick;
+      // Stereo L/R RMS contour envelope
+      if (isPlaying && (hasLiveWave || hasNativeEnvelope)) {
+        ctx.strokeStyle = 'rgba(244, 244, 245, 0.42)';
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        const rmsScale = Math.min(1, (beat.left + beat.right) * 0.52 + beat.vocal * 0.35);
+        for (let i = 0; i <= points; i++) {
+          const x = (i / points) * width;
+          const bIdx = Math.min(smoothedBands.length - 1, Math.floor((i / points) * smoothedBands.length));
           const env = Math.sin((i / points) * Math.PI);
-          amp = -env * Math.sin(i * 0.24 - t * 4.1) * (height * 0.24 * scaleFactor);
+          const y = midY - env * (smoothedBands[bIdx] * 0.55 + rmsScale * 0.25) * (height * 0.36);
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
         }
-        const y = midY + amp;
-        if (i === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
+        ctx.stroke();
       }
-      ctx.stroke();
     };
 
-    const drawHalo = (width: number, height: number, hasLive: boolean, stereoAvg: number) => {
+    const drawHalo = (width: number, height: number) => {
       const cx = width / 2;
       const cy = height / 2;
       const baseRadius = Math.max(18, Math.min(width, height) * 0.28);
@@ -171,8 +212,9 @@ export function SpectrumCanvas({
       ctx.stroke();
 
       for (let i = 0; i < spokes; i++) {
-        const angle = (i / spokes) * Math.PI * 2 + (isPlaying ? frameTick * 0.25 : 0);
-        const norm = getSampleEnergy(i % 24, 24, hasLive, stereoAvg);
+        const angle = (i / spokes) * Math.PI * 2 + phaseAngle;
+        const bandIdx = Math.min(smoothedBands.length - 1, Math.floor(((i % 24) / 24) * smoothedBands.length));
+        const norm = smoothedBands[bandIdx];
         const len = isPlaying ? norm * (baseRadius * 0.72) : 3;
         const x1 = cx + Math.cos(angle) * baseRadius;
         const y1 = cy + Math.sin(angle) * baseRadius;
@@ -187,25 +229,16 @@ export function SpectrumCanvas({
         ctx.stroke();
       }
 
-      const bassEnergy = getSampleEnergy(1, 24, hasLive, stereoAvg);
+      const bassEnergy = (smoothedBands[0] + smoothedBands[1] + smoothedBands[2]) / 3;
       ctx.fillStyle = `${accentColor}44`;
       ctx.beginPath();
-      ctx.arc(cx, cy, baseRadius * (0.45 + (isPlaying ? bassEnergy * 0.3 : 0)), 0, Math.PI * 2);
+      ctx.arc(cx, cy, baseRadius * (0.42 + (isPlaying ? bassEnergy * 0.34 : 0)), 0, Math.PI * 2);
       ctx.fill();
     };
 
-    const drawVuMeter = (width: number, height: number, levels: { left: number; right: number }) => {
-      let targetL = levels.left;
-      let targetR = levels.right;
-
-      if (isPlaying && targetL < 0.025 && targetR < 0.025) {
-        const t = timeRef.current + frameTick;
-        targetL = Math.min(0.9, 0.32 + Math.abs(Math.sin(t * 2.8)) * 0.45);
-        targetR = Math.min(0.9, 0.3 + Math.abs(Math.cos(t * 2.5 + 0.4)) * 0.45);
-      } else if (!isPlaying) {
-        targetL = 0.02;
-        targetR = 0.02;
-      }
+    const drawVuMeter = (width: number, height: number, levels: { left: number; right: number; metered: boolean }) => {
+      const targetL = isPlaying && levels.metered ? levels.left : 0.02;
+      const targetR = isPlaying && levels.metered ? levels.right : 0.02;
 
       vuSmoothL += (targetL - vuSmoothL) * 0.24;
       vuSmoothR += (targetR - vuSmoothR) * 0.24;
@@ -313,13 +346,16 @@ export function SpectrumCanvas({
       const hasLiveFreq = vesperAudio.getSpectrumData(fftBuffer);
       const hasLiveWave = mode === 'waveform' ? vesperAudio.getTimeDomainData(waveBuffer) : false;
       const stereoLevels = vesperAudio.getStereoLevels();
-      const stereoAvg = (stereoLevels.left + stereoLevels.right) * 0.5;
+      const beat = vesperAudio.getReactiveBeatLevels();
 
-      frameTick += 0.06;
+      updateBandTargets(hasLiveFreq, beat);
+      if (isPlaying && !beat.isPureFallback) {
+        phaseAngle += 0.004 + (beat.bass + beat.vocal) * 0.015;
+      }
 
-      if (mode === 'bars') drawBars(width, height, hasLiveFreq, stereoAvg);
-      else if (mode === 'waveform') drawWaveform(width, height, hasLiveWave, stereoAvg);
-      else if (mode === 'halo') drawHalo(width, height, hasLiveFreq, stereoAvg);
+      if (mode === 'bars') drawBars(width, height);
+      else if (mode === 'waveform') drawWaveform(width, height, hasLiveWave, beat);
+      else if (mode === 'halo') drawHalo(width, height);
       else drawVuMeter(width, height, stereoLevels);
 
       if (isPlaying) {

@@ -12,6 +12,7 @@ import {
 import { computeAutoPreampDb, computeCumulativeHeadroomDb } from '../core/libraryEngine';
 import { EQ_FREQUENCIES } from '../core/types';
 import type {
+  AmbientSoundClarity,
   AmbientSoundMode,
   AnalogWarmthMode,
   DspSettings,
@@ -36,9 +37,11 @@ interface EqualizerViewProps {
   onOpenAbxTest?: () => void;
   ambientSoundMode?: AmbientSoundMode;
   ambientSoundVolumePct?: number;
+  ambientSoundClarity?: AmbientSoundClarity;
   onChangeAmbientSound?: (patch: {
     ambientSoundMode?: AmbientSoundMode;
     ambientSoundVolumePct?: number;
+    ambientSoundClarity?: AmbientSoundClarity;
   }) => void;
   accentColor: string;
   accentInkColor: string;
@@ -65,7 +68,8 @@ export const EqualizerView = memo(function EqualizerView({
   onClearFolderPreset,
   onOpenAbxTest,
   ambientSoundMode = 'off',
-  ambientSoundVolumePct = 28,
+  ambientSoundVolumePct = 42,
+  ambientSoundClarity = 'crisp',
   onChangeAmbientSound,
   accentColor,
   accentInkColor,
@@ -1701,7 +1705,7 @@ export const EqualizerView = memo(function EqualizerView({
                   Ambient Focus Soundscape
                 </h3>
                 <p className="text-[11px] text-slate-500 dark:text-zinc-400">
-                  Offline stereo rain, vinyl crackle, cafe murmur, or deep brown noise layered smoothly under playback
+                  Stereo Rain, Ocean, Stream, Vinyl, Cafe, or Velvet Noise tuned with airy separation above music
                 </p>
               </div>
             </div>
@@ -1710,14 +1714,16 @@ export const EqualizerView = memo(function EqualizerView({
             </span>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             {(
               [
                 { id: 'off', label: 'Off' },
-                { id: 'rain', label: 'Soft Rain' },
-                { id: 'vinyl', label: 'Vinyl Crackle' },
-                { id: 'cafe', label: 'Night Cafe' },
-                { id: 'brown-noise', label: 'Deep Noise' },
+                { id: 'rain', label: 'Crisp Rain' },
+                { id: 'ocean', label: 'Ocean' },
+                { id: 'stream', label: 'Stream' },
+                { id: 'vinyl', label: 'Warm Vinyl' },
+                { id: 'cafe', label: 'Cozy Cafe' },
+                { id: 'brown-noise', label: 'Velvet Noise' },
               ] as { id: AmbientSoundMode; label: string }[]
             ).map((opt) => {
               const active = ambientSoundMode === opt.id;
@@ -1740,23 +1746,56 @@ export const EqualizerView = memo(function EqualizerView({
           </div>
 
           {ambientSoundMode !== 'off' && (
-            <div className="flex items-center gap-3 pt-1">
-              <label htmlFor="ambient-mixer-vol" className="text-[11px] text-slate-500 dark:text-zinc-400 shrink-0">
-                Layer Level
-              </label>
-              <input
-                id="ambient-mixer-vol"
-                type="range"
-                min={5}
-                max={80}
-                step={2}
-                value={ambientSoundVolumePct}
-                onChange={(e) => onChangeAmbientSound({ ambientSoundVolumePct: Number(e.target.value) })}
-                className="vesper-slider flex-1 min-w-0"
-              />
-              <span className="font-mono text-xs tabular-nums text-slate-700 dark:text-zinc-200 w-10 text-right">
-                {ambientSoundVolumePct}%
-              </span>
+            <div className="space-y-2.5 pt-1">
+              <div className="flex items-center gap-3">
+                <label htmlFor="ambient-mixer-vol" className="text-[11px] text-slate-500 dark:text-zinc-400 shrink-0">
+                  Layer Level
+                </label>
+                <input
+                  id="ambient-mixer-vol"
+                  type="range"
+                  min={5}
+                  max={100}
+                  step={2}
+                  value={ambientSoundVolumePct}
+                  onChange={(e) => onChangeAmbientSound({ ambientSoundVolumePct: Number(e.target.value) })}
+                  className="vesper-slider flex-1 min-w-0"
+                />
+                <span className="font-mono text-xs tabular-nums text-slate-700 dark:text-zinc-200 w-10 text-right">
+                  {ambientSoundVolumePct}%
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] text-slate-500 dark:text-zinc-400">
+                  Frequency Presence
+                </span>
+                <div className="flex items-center gap-1.5">
+                  {(
+                    [
+                      { id: 'warm', label: 'Warm' },
+                      { id: 'balanced', label: 'Balanced' },
+                      { id: 'crisp', label: 'Crisp Air' },
+                    ] as { id: AmbientSoundClarity; label: string }[]
+                  ).map((tone) => {
+                    const active = ambientSoundClarity === tone.id;
+                    return (
+                      <button
+                        key={tone.id}
+                        type="button"
+                        onClick={() => onChangeAmbientSound({ ambientSoundClarity: tone.id })}
+                        style={active ? { backgroundColor: accentColor, color: accentInkColor } : undefined}
+                        className={`min-h-[32px] rounded-lg px-2.5 text-[11px] font-semibold transition-colors ${
+                          active
+                            ? ''
+                            : 'border border-slate-200/80 dark:border-white/[0.08] bg-slate-50/75 dark:bg-black/25 text-slate-700 dark:text-zinc-300'
+                        }`}
+                      >
+                        {tone.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
           )}
         </div>

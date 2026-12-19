@@ -1,0 +1,129 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:id="@+id/widget_card_root"
+  android:layout_width="match_parent"
+  android:layout_height="match_parent"
+  android:background="@drawable/widget_bg_dark"
+  android:gravity="center_vertical"
+  android:orientation="horizontal"
+  android:padding="14dp">
+
+  <ImageView
+    android:id="@+id/widget_card_art"
+    android:layout_width="86dp"
+    android:layout_height="86dp"
+    android:background="@drawable/widget_art_placeholder"
+    android:contentDescription="@string/widget_art_desc"
+    android:scaleType="centerCrop"
+    android:src="@drawable/ic_notification_music" />
+
+  <LinearLayout
+    android:layout_width="0dp"
+    android:layout_height="wrap_content"
+    android:layout_marginStart="14dp"
+    android:layout_weight="1"
+    android:orientation="vertical">
+
+    <LinearLayout
+      android:id="@+id/widget_card_text_area"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:orientation="vertical">
+
+      <TextView
+        android:id="@+id/widget_card_spec"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:text="Verspor Hi-Fi"
+        android:textColor="#FF93C5FD"
+        android:textSize="11sp"
+        android:textStyle="bold" />
+
+      <TextView
+        android:id="@+id/widget_card_title"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:text="@string/widget_idle_title"
+        android:textColor="#FFFFFFFF"
+        android:textSize="15sp"
+        android:textStyle="bold" />
+
+      <TextView
+        android:id="@+id/widget_card_artist"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="1dp"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:text="@string/widget_idle_subtitle"
+        android:textColor="#B8CBD5E1"
+        android:textSize="12sp" />
+    </LinearLayout>
+
+    <ProgressBar
+      android:id="@+id/widget_card_progress"
+      style="@android:style/Widget.ProgressBar.Horizontal"
+      android:layout_width="match_parent"
+      android:layout_height="4dp"
+      android:layout_marginTop="9dp"
+      android:max="1000"
+      android:progress="0"
+      android:progressDrawable="@drawable/widget_progress_bar" />
+
+    <LinearLayout
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:layout_marginTop="9dp"
+      android:gravity="center_vertical"
+      android:orientation="horizontal">
+
+      <TextView
+        android:id="@+id/widget_card_time"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:text="0:00"
+        android:textColor="#99CBD5E1"
+        android:textSize="11sp" />
+
+      <ImageButton
+        android:id="@+id/widget_card_prev"
+        android:layout_width="36dp"
+        android:layout_height="36dp"
+        android:background="@drawable/widget_btn_icon_bg"
+        android:contentDescription="@string/widget_prev_desc"
+        android:padding="8dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_widget_prev" />
+
+      <ImageButton
+        android:id="@+id/widget_card_play_pause"
+        android:layout_width="42dp"
+        android:layout_height="42dp"
+        android:layout_marginStart="8dp"
+        android:layout_marginEnd="8dp"
+        android:background="@drawable/widget_btn_play_bg"
+        android:contentDescription="@string/widget_play_pause_desc"
+        android:padding="10dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_widget_play" />
+
+      <ImageButton
+        android:id="@+id/widget_card_next"
+        android:layout_width="36dp"
+        android:layout_height="36dp"
+        android:background="@drawable/widget_btn_icon_bg"
+        android:contentDescription="@string/widget_next_desc"
+        android:padding="8dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_widget_next" />
+    </LinearLayout>
+  </LinearLayout>
+</LinearLayout>

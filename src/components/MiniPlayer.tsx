@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, type CSSProperties } from 'react';
 import { Pause, Play, SkipForward, Volume2 } from 'lucide-react';
 import { formatDuration, formatOutputRoute } from '../core/libraryEngine';
 import type { AppStyle, DacDeviceProfile, DspSettings, Track } from '../core/types';
@@ -15,6 +15,7 @@ interface MiniPlayerProps {
   accentColor: string;
   accentInkColor: string;
   usbDacConnected?: boolean;
+  minimalUi?: boolean;
   onOpenNowPlaying: () => void;
   onTogglePlay: () => void;
   onNext: () => void;
@@ -31,6 +32,7 @@ export const MiniPlayer = memo(function MiniPlayer({
   accentColor,
   accentInkColor,
   usbDacConnected = false,
+  minimalUi = false,
   onOpenNowPlaying,
   onTogglePlay,
   onNext,
@@ -45,6 +47,7 @@ export const MiniPlayer = memo(function MiniPlayer({
   const isNordic = appStyle === 'nordic-paper';
   const isMatcha = appStyle === 'midnight-matcha';
   const isWalkman = appStyle === 'walkman-retro';
+  const isGlassTheme = appStyle === 'mornye' || isMatcha;
 
   const containerClass = isMaterial
     ? 'fixed bottom-[74px] md:bottom-4 left-2.5 right-2.5 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 overflow-hidden rounded-[22px] border border-[var(--mat-border-strong)] bg-[var(--mat-card)] shadow-lg'
@@ -88,13 +91,13 @@ export const MiniPlayer = memo(function MiniPlayer({
     <aside aria-label="Mini player" className={containerClass}>
       <div className="overflow-hidden rounded-[inherit]">
         {/* Progress indicator hairline */}
-        <div className={`${isMaterial ? 'h-[3px]' : 'h-[2px]'} w-full bg-slate-200/70 dark:bg-white/[0.08]`}>
+        <div className={`${isMaterial ? 'h-[3px]' : 'h-[2.5px]'} w-full bg-slate-900/[0.08] dark:bg-white/[0.08]`}>
           <div
             className="h-full transition-all duration-300"
             style={{
               width: `${progressPct}%`,
               backgroundColor: accentColor,
-              boxShadow: isWarmTube ? `0 0 8px ${accentColor}` : undefined,
+              boxShadow: minimalUi ? undefined : `0 0 10px ${accentColor}99`,
             }}
           />
         </div>
@@ -110,7 +113,7 @@ export const MiniPlayer = memo(function MiniPlayer({
             title={track.album}
             dominantColor={track.dominantColor}
             size="sm"
-            className={`h-10 w-10 shrink-0 ${artShapeClass}`}
+            className={`h-10 w-10 shrink-0 shadow-md shadow-black/20 ring-1 ring-black/5 dark:ring-white/15 ${artShapeClass}`}
           />
           <div className="min-w-0 flex-1">
             <div className="truncate font-display text-xs md:text-sm font-semibold text-slate-900 dark:text-zinc-100">
@@ -118,34 +121,40 @@ export const MiniPlayer = memo(function MiniPlayer({
             </div>
             <div className="truncate text-[11px] md:text-xs text-slate-500 dark:text-zinc-400">
               {track.artist}
-              <span className="hidden md:inline font-mono">
-                {' '}· {formatOutputRoute(track, dac, dsp)}
-              </span>
+              {!minimalUi && (
+                <span className="hidden md:inline font-mono">
+                  {' '}· {formatOutputRoute(track, dac, dsp)}
+                </span>
+              )}
             </div>
           </div>
         </button>
 
         <div className="flex items-center gap-1.5 md:gap-2 shrink-0">
-          <UsbHqBadge
-            compact
-            dac={dac}
-            dsp={dsp}
-            track={track}
-            usbDacConnected={usbDacConnected}
-            accentColor={accentColor}
-            onClick={onOpenDac}
-          />
+          {!minimalUi && (
+            <UsbHqBadge
+              compact
+              dac={dac}
+              dsp={dsp}
+              track={track}
+              usbDacConnected={usbDacConnected}
+              accentColor={accentColor}
+              onClick={onOpenDac}
+            />
+          )}
 
-          <span
-            className={`${
-              isObsidian || isWalkman ? 'inline' : 'hidden sm:inline'
-            } font-mono text-[11px] sm:text-xs tabular-nums text-slate-500 dark:text-zinc-400 mr-0.5 sm:mr-1`}
-          >
-            {formatDuration(currentTimeSec)}
-            <span className="hidden sm:inline"> / {formatDuration(track.durationSec)}</span>
-          </span>
+          {!minimalUi && (
+            <span
+              className={`${
+                isObsidian || isWalkman ? 'inline' : 'hidden sm:inline'
+              } font-mono text-[11px] sm:text-xs tabular-nums text-slate-500 dark:text-zinc-400 mr-0.5 sm:mr-1`}
+            >
+              {formatDuration(currentTimeSec)}
+              <span className="hidden sm:inline"> / {formatDuration(track.durationSec)}</span>
+            </span>
+          )}
 
-          {usbDacConnected && (
+          {usbDacConnected && !minimalUi && (
             <button
               type="button"
               onClick={onOpenDac}
@@ -170,10 +179,20 @@ export const MiniPlayer = memo(function MiniPlayer({
             style={
               isMaterial
                 ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
-                : { backgroundColor: accentColor, color: accentInkColor }
+                : isGlassTheme
+                ? ({ '--vesper-btn-tint': accentColor, color: accentInkColor } as CSSProperties)
+                : {
+                    backgroundColor: accentColor,
+                    color: accentInkColor,
+                    boxShadow: minimalUi ? undefined : `0 6px 16px -6px ${accentColor}aa`,
+                  }
             }
-            className={`flex h-9 w-9 md:h-10 md:w-10 items-center justify-center ${playBtnShapeClass} transition-all duration-300 hover:opacity-90 ${
-              isMaterial ? 'border border-[var(--mat-border)]' : ''
+            className={`vesper-press flex h-10 w-10 items-center justify-center ${playBtnShapeClass} hover:opacity-95 ${
+              isMaterial
+                ? 'border border-[var(--mat-border)]'
+                : isGlassTheme
+                ? 'vesper-liquid-btn-accent'
+                : ''
             }`}
           >
             {isPlaying ? (
@@ -189,9 +208,11 @@ export const MiniPlayer = memo(function MiniPlayer({
             aria-label="Skip to next track"
             className={`flex h-9 w-9 md:h-10 md:w-10 items-center justify-center ${
               isObsidian || isWalkman
-                ? 'rounded-md border border-[var(--theme-border)] bg-[var(--theme-surface-alt)]'
-                : 'rounded-full'
-            } text-slate-700 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.08] transition-colors`}
+                ? 'rounded-md border border-[var(--theme-border)] bg-[var(--theme-surface-alt)] text-slate-700 dark:text-zinc-100'
+                : isGlassTheme
+                ? 'rounded-full vesper-liquid-btn text-slate-900 dark:text-white'
+                : 'rounded-full text-slate-700 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.08]'
+            } transition-colors`}
           >
             <SkipForward className="h-4 w-4 fill-current" aria-hidden="true" />
           </button>

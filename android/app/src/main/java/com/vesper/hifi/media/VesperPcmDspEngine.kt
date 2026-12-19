@@ -6,6 +6,7 @@ import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioMixerAttributes
+import android.media.AudioTimestamp
 import android.media.AudioTrack
 import android.media.MediaCodec
 import android.media.MediaExtractor
@@ -82,6 +83,9 @@ class VesperPcmDspEngine(
     val reverbWetPct: Double = 0.0,
     val analogWarmthMode: String = "off",
     val vocalRemoverEnabled: Boolean = false,
+    val resamplerQuality: String = "sox-high",
+    val nightListeningEnabled: Boolean = false,
+    val pcmDitherMode: String = "off",
     val ignoreAudioFocus: Boolean = true,
     val otherAppAudioMode: String = "ignore"
   )
@@ -240,7 +244,7 @@ class VesperPcmDspEngine(
   @Volatile private var liveRmsR: Double = 0.0
   @Volatile private var livePeakL: Double = 0.0
   @Volatile private var livePeakR: Double = 0.0
-  private val meterRingSize = 128
+  private val meterRingSize = 256
   private val meterStartFrame = LongArray(meterRingSize)
   private val meterEndFrame = LongArray(meterRingSize)
   private val meterRmsL = DoubleArray(meterRingSize)
@@ -258,6 +262,9 @@ class VesperPcmDspEngine(
   @Volatile private var meterVocalLp = 0.0
   @Volatile private var cachedOutputLatencyMs = 28
   @Volatile private var lastLatencyCheckMs = 0L
+  private val audioTimestampObj = AudioTimestamp()
+  @Volatile private var lastHeadFrame = 0L
+  @Volatile private var lastHeadChangeNs = 0L
   @Volatile private var hasAudibleStart = false
   @Volatile private var leadOutSilentFrames = 0L
   @Volatile private var leadOutSilenceReached = false
@@ -299,11 +306,15 @@ class VesperPcmDspEngine(
   private var cfLpfR = 0.0
   private var vocalLowL = 0.0
   private var vocalLowR = 0.0
+  private var nightCompEnv = 0.0
+  private var ditherSeed: Long = 0x5DEECE66DL
 
   // Resampler fractional phase accumulator when outputTrackSampleRate != decodedSampleRateHz
   private var resamplePhase = 0.0
   private var prevResampleL = 0.0
   private var prevResampleR = 0.0
+  private var prev2ResampleL = 0.0
+  private var prev2ResampleR = 0.0
 
   // Zero-allocation stereo Schroeder reverb tank (4 parallel damped combs + 2 series allpass per channel)
   private class SchroederReverbTank {
@@ -481,6 +492,12 @@ class VesperPcmDspEngine(
     meterBassLp2 = 0.0
     meterVocalHp = 0.0
     meterVocalLp = 0.0
+    lastHeadFrame = 0L
+    lastHeadChangeNs = 0L
+    prevResampleL = 0.0
+    prevResampleR = 0.0
+    prev2ResampleL = 0.0
+    prev2ResampleR = 0.0
   }
 
   private fun detectOutputLatencyMs(at: AudioTrack?): Int {
@@ -518,20 +535,59 @@ class VesperPcmDspEngine(
     if (count <= 0L) return -1
     val at = audioTrack
     val outRate = max(8000, audioTrackSampleRate)
-    val head = if (at != null && at.state == AudioTrack.STATE_INITIALIZED) {
-      try {
-        at.playbackHeadPosition.toLong() and 0xFFFFFFFFL
-      } catch (_: Exception) {
-        -1L
+    val nowNs = System.nanoTime()
+    var estHead = -1L
+    var usedTimestamp = false
+    if (at != null && at.state == AudioTrack.STATE_INITIALIZED) {
+      // Prefer AudioTimestamp for exact hardware presentation clock (avoids coarse AudioTrack head jumps)
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
+        try {
+          if (at.getTimestamp(audioTimestampObj) && audioTimestampObj.framePosition >= 0L) {
+            val deltaNs = (nowNs - audioTimestampObj.nanoTime).coerceIn(0L, 1_500_000_000L)
+            estHead = audioTimestampObj.framePosition + ((deltaNs * outRate.toLong()) / 1_000_000_000L)
+            usedTimestamp = true
+          }
+        } catch (_: Exception) {
+        }
       }
-    } else {
-      -1L
+      if (!usedTimestamp) {
+        val rawHead = try {
+          at.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+        } catch (_: Exception) {
+          -1L
+        }
+        if (rawHead >= 0L) {
+          if (rawHead != lastHeadFrame || lastHeadChangeNs == 0L) {
+            lastHeadFrame = rawHead
+            lastHeadChangeNs = nowNs
+            estHead = rawHead
+          } else {
+            // Smoothly interpolate between coarse Bluetooth/OEM playbackHeadPosition updates
+            val deltaNs = (nowNs - lastHeadChangeNs).coerceIn(0L, 160_000_000L)
+            estHead = rawHead + ((deltaNs * outRate.toLong()) / 1_000_000_000L)
+          }
+        }
+      }
     }
-    if (head >= 0L) {
+    if (estHead >= 0L) {
+      val writtenCap = totalOutputFramesWritten
+      if (writtenCap > 0L && estHead > writtenCap) {
+        estHead = writtenCap
+      }
       val autoLatMs = detectOutputLatencyMs(at)
-      val totalDelayMs = (autoLatMs + extraOffsetMs.coerceIn(-150, 350)).coerceAtLeast(0)
+      // When AudioTimestamp is active, Android already removes software mixer latency — keep a tighter Bluetooth/route residual
+      val baseLatMs = if (usedTimestamp) {
+        when {
+          autoLatMs >= 160 -> 140
+          autoLatMs >= 110 -> 95
+          else -> 16
+        }
+      } else {
+        autoLatMs
+      }
+      val totalDelayMs = (baseLatMs + extraOffsetMs.coerceIn(-150, 350)).coerceAtLeast(0)
       val delayFrames = (totalDelayMs.toLong() * outRate.toLong()) / 1000L
-      val targetFrame = max(0L, head - delayFrames)
+      val targetFrame = max(0L, estHead - delayFrames)
       val lookback = minOf(count, meterRingSize.toLong()).toInt()
       var bestIdx = -1
       var bestDist = Long.MAX_VALUE
@@ -977,6 +1033,10 @@ class VesperPcmDspEngine(
           leadOutSilentFrames = 0L
           leadOutSilenceReached = false
           resamplePhase = 0.0
+          prevResampleL = 0.0
+          prevResampleR = 0.0
+          prev2ResampleL = 0.0
+          prev2ResampleR = 0.0
           resetFilterHistory()
           // Never decode or emit frames while paused after a scrub/seek!
           if (paused) continue
@@ -1482,19 +1542,43 @@ class VesperPcmDspEngine(
     var sumSqR = 0.0
     var maxAbsL = 0.0
     var maxAbsR = 0.0
-    var bassSumSq = 0.0
-    var bassMaxAbs = 0.0
-    var vocalSumSq = 0.0
     val sr = max(8000, sourceSampleRate).toDouble()
-    val bassDcAlpha = (2.0 * PI * 38.0) / (2.0 * PI * 38.0 + sr)
-    val bassLpAlpha = (2.0 * PI * 145.0) / (2.0 * PI * 145.0 + sr)
-    val vocalHpAlpha = (2.0 * PI * 280.0) / (2.0 * PI * 280.0 + sr)
+    val bassDcAlpha = (2.0 * PI * 32.0) / (2.0 * PI * 32.0 + sr)
+    val bassLpAlpha = (2.0 * PI * 130.0) / (2.0 * PI * 130.0 + sr)
+    val vocalHpAlpha = (2.0 * PI * 300.0) / (2.0 * PI * 300.0 + sr)
     val vocalLpAlpha = (2.0 * PI * 3200.0) / (2.0 * PI * 3200.0 + sr)
+    val nightActive = !cfg.pureMode && !useSystemEq && cfg.nightListeningEnabled
+    val nightAtkAlpha = 1.0 - kotlin.math.exp(-1.0 / (0.012 * sr))
+    val nightRelAlpha = 1.0 - kotlin.math.exp(-1.0 / (0.220 * sr))
+    var nEnv = nightCompEnv
     var bDc = meterBassDc
     var bLp1 = meterBassLp1
     var bLp2 = meterBassLp2
     var vHp = meterVocalHp
     var vLp = meterVocalLp
+
+    // Sub-window (~16ms) resolution so FLAC/large codec buffers never smear kick drums into ~100ms averages
+    val subWindowFrames = (sourceSampleRate * 0.016).toInt().coerceIn(256, 1024)
+    val maxSubSlots = (frameCount + subWindowFrames - 1) / subWindowFrames
+    val subRmsL = DoubleArray(maxSubSlots)
+    val subRmsR = DoubleArray(maxSubSlots)
+    val subPeakL = DoubleArray(maxSubSlots)
+    val subPeakR = DoubleArray(maxSubSlots)
+    val subBass = DoubleArray(maxSubSlots)
+    val subBassPeak = DoubleArray(maxSubSlots)
+    val subVocal = DoubleArray(maxSubSlots)
+    val subStartIn = IntArray(maxSubSlots)
+    val subEndIn = IntArray(maxSubSlots)
+    var subSlotCount = 0
+    var winStart = 0
+    var winFrames = 0
+    var wSumSqL = 0.0
+    var wSumSqR = 0.0
+    var wMaxAbsL = 0.0
+    var wMaxAbsR = 0.0
+    var wBassSumSq = 0.0
+    var wBassMaxAbs = 0.0
+    var wVocalSumSq = 0.0
 
     for (f in 0 until frameCount) {
       var l = readSampleNormalized(buf, pcmEncoding)
@@ -1576,17 +1660,32 @@ class VesperPcmDspEngine(
           r = revR
         }
 
+        if (nightActive) {
+          val det = max(abs(l), abs(r))
+          val coeff = if (det > nEnv) nightAtkAlpha else nightRelAlpha
+          nEnv += (det - nEnv) * coeff
+          val threshold = 0.063 // ~-24 dBFS
+          val gainComp = if (nEnv > threshold) {
+            val ratioExp = (1.0 / 2.6) - 1.0
+            (nEnv / threshold).pow(ratioExp) * 1.32
+          } else {
+            1.32
+          }
+          l *= gainComp
+          r *= gainComp
+        }
+
         // Passive read-only side-chain tap BEFORE digital volume/ducking so beat & vocal stay crisp even at low volume
         val tapMono = 0.5 * (l + r)
         bDc += bassDcAlpha * (tapMono - bDc)
         bLp1 += bassLpAlpha * ((tapMono - bDc) - bLp1)
         bLp2 += bassLpAlpha * (bLp1 - bLp2)
         val absBass = abs(bLp2)
-        if (absBass > bassMaxAbs) bassMaxAbs = absBass
-        bassSumSq += bLp2 * bLp2
+        if (absBass > wBassMaxAbs) wBassMaxAbs = absBass
+        wBassSumSq += bLp2 * bLp2
         vHp += vocalHpAlpha * (tapMono - vHp)
         vLp += vocalLpAlpha * ((tapMono - vHp) - vLp)
-        vocalSumSq += vLp * vLp
+        wVocalSumSq += vLp * vLp
 
         l *= balGainL * digGain
         r *= balGainR * digGain
@@ -1605,11 +1704,11 @@ class VesperPcmDspEngine(
         bLp1 += bassLpAlpha * ((tapMono - bDc) - bLp1)
         bLp2 += bassLpAlpha * (bLp1 - bLp2)
         val absBass = abs(bLp2)
-        if (absBass > bassMaxAbs) bassMaxAbs = absBass
-        bassSumSq += bLp2 * bLp2
+        if (absBass > wBassMaxAbs) wBassMaxAbs = absBass
+        wBassSumSq += bLp2 * bLp2
         vHp += vocalHpAlpha * (tapMono - vHp)
         vLp += vocalLpAlpha * ((tapMono - vHp) - vLp)
-        vocalSumSq += vLp * vLp
+        wVocalSumSq += vLp * vLp
 
         l = (l * digGain).coerceIn(-1.0, 1.0)
         r = (r * digGain).coerceIn(-1.0, 1.0)
@@ -1621,10 +1720,40 @@ class VesperPcmDspEngine(
       if (absR > maxAbsR) maxAbsR = absR
       sumSqL += l * l
       sumSqR += r * r
+      if (absL > wMaxAbsL) wMaxAbsL = absL
+      if (absR > wMaxAbsR) wMaxAbsR = absR
+      wSumSqL += l * l
+      wSumSqR += r * r
+      winFrames++
+      if (winFrames >= subWindowFrames || f == frameCount - 1) {
+        if (subSlotCount < maxSubSlots) {
+          val wf = max(1, winFrames).toDouble()
+          subStartIn[subSlotCount] = winStart
+          subEndIn[subSlotCount] = f + 1
+          subRmsL[subSlotCount] = sqrt(wSumSqL / wf).coerceIn(0.0, 1.0)
+          subRmsR[subSlotCount] = sqrt(wSumSqR / wf).coerceIn(0.0, 1.0)
+          subPeakL[subSlotCount] = wMaxAbsL.coerceIn(0.0, 1.0)
+          subPeakR[subSlotCount] = wMaxAbsR.coerceIn(0.0, 1.0)
+          subBass[subSlotCount] = (sqrt(wBassSumSq / wf) * 1.85).coerceIn(0.0, 1.0)
+          subBassPeak[subSlotCount] = (wBassMaxAbs * 1.45).coerceIn(0.0, 1.0)
+          subVocal[subSlotCount] = (sqrt(wVocalSumSq / wf) * 2.5).coerceIn(0.0, 1.0)
+          subSlotCount++
+        }
+        winStart = f + 1
+        winFrames = 0
+        wSumSqL = 0.0
+        wSumSqR = 0.0
+        wMaxAbsL = 0.0
+        wMaxAbsR = 0.0
+        wBassSumSq = 0.0
+        wBassMaxAbs = 0.0
+        wVocalSumSq = 0.0
+      }
       procL[f] = l
       procR[f] = r
     }
 
+    nightCompEnv = nEnv
     meterBassDc = bDc
     meterBassLp1 = bLp1
     meterBassLp2 = bLp2
@@ -1636,9 +1765,6 @@ class VesperPcmDspEngine(
     val chunkRmsR = sqrt(sumSqR / frameCount).coerceIn(0.0, 1.0)
     val chunkPeakL = maxAbsL.coerceIn(0.0, 1.0)
     val chunkPeakR = maxAbsR.coerceIn(0.0, 1.0)
-    val chunkBass = sqrt(bassSumSq / frameCount).coerceIn(0.0, 1.0)
-    val chunkBassPeak = bassMaxAbs.coerceIn(0.0, 1.0)
-    val chunkVocal = sqrt(vocalSumSq / frameCount).coerceIn(0.0, 1.0)
     liveRmsL = chunkRmsL
     liveRmsR = chunkRmsR
     livePeakL = chunkPeakL
@@ -1668,6 +1794,8 @@ class VesperPcmDspEngine(
       writeL = procL
       writeR = procR
       writeFrames = frameCount
+      prev2ResampleL = if (frameCount >= 2) procL[frameCount - 2] else prevResampleL
+      prev2ResampleR = if (frameCount >= 2) procR[frameCount - 2] else prevResampleR
       prevResampleL = procL[frameCount - 1]
       prevResampleR = procR[frameCount - 1]
     } else {
@@ -1675,26 +1803,53 @@ class VesperPcmDspEngine(
       val estOut = ((frameCount / ratio) + 8).toInt().coerceAtLeast(1)
       val outLList = DoubleArray(estOut)
       val outRList = DoubleArray(estOut)
+      val qMode = cfg.resamplerQuality
       var phase = resamplePhase
       var outCount = 0
       while (phase < frameCount.toDouble() && outCount < estOut) {
         val idx0 = phase.toInt()
         val frac = phase - idx0
-        val s0L = if (idx0 == 0) prevResampleL else procL[(idx0 - 1).coerceIn(0, frameCount - 1)]
-        val s1L = procL[idx0.coerceIn(0, frameCount - 1)]
-        val s2L = procL[(idx0 + 1).coerceIn(0, frameCount - 1)]
-        val s3L = procL[(idx0 + 2).coerceIn(0, frameCount - 1)]
-        val s0R = if (idx0 == 0) prevResampleR else procR[(idx0 - 1).coerceIn(0, frameCount - 1)]
-        val s1R = procR[idx0.coerceIn(0, frameCount - 1)]
-        val s2R = procR[(idx0 + 1).coerceIn(0, frameCount - 1)]
-        val s3R = procR[(idx0 + 2).coerceIn(0, frameCount - 1)]
-        outLList[outCount] = hermite4(s0L, s1L, s2L, s3L, frac).coerceIn(-1.0, 1.0)
-        outRList[outCount] = hermite4(s0R, s1R, s2R, s3R, frac).coerceIn(-1.0, 1.0)
+        if (qMode == "standard") {
+          val s1L = procL[idx0.coerceIn(0, frameCount - 1)]
+          val s2L = procL[(idx0 + 1).coerceIn(0, frameCount - 1)]
+          val s1R = procR[idx0.coerceIn(0, frameCount - 1)]
+          val s2R = procR[(idx0 + 1).coerceIn(0, frameCount - 1)]
+          outLList[outCount] = (s1L + (s2L - s1L) * frac).coerceIn(-1.0, 1.0)
+          outRList[outCount] = (s1R + (s2R - s1R) * frac).coerceIn(-1.0, 1.0)
+        } else if (qMode == "ultra-64bit") {
+          val sm2L = sampleAtResample(procL, frameCount, idx0 - 2, prevResampleL, prev2ResampleL)
+          val sm1L = sampleAtResample(procL, frameCount, idx0 - 1, prevResampleL, prev2ResampleL)
+          val s0L = procL[idx0.coerceIn(0, frameCount - 1)]
+          val s1L = procL[(idx0 + 1).coerceIn(0, frameCount - 1)]
+          val s2L = procL[(idx0 + 2).coerceIn(0, frameCount - 1)]
+          val s3L = procL[(idx0 + 3).coerceIn(0, frameCount - 1)]
+          val sm2R = sampleAtResample(procR, frameCount, idx0 - 2, prevResampleR, prev2ResampleR)
+          val sm1R = sampleAtResample(procR, frameCount, idx0 - 1, prevResampleR, prev2ResampleR)
+          val s0R = procR[idx0.coerceIn(0, frameCount - 1)]
+          val s1R = procR[(idx0 + 1).coerceIn(0, frameCount - 1)]
+          val s2R = procR[(idx0 + 2).coerceIn(0, frameCount - 1)]
+          val s3R = procR[(idx0 + 3).coerceIn(0, frameCount - 1)]
+          outLList[outCount] = lanczos6(sm2L, sm1L, s0L, s1L, s2L, s3L, frac).coerceIn(-1.0, 1.0)
+          outRList[outCount] = lanczos6(sm2R, sm1R, s0R, s1R, s2R, s3R, frac).coerceIn(-1.0, 1.0)
+        } else {
+          val s0L = if (idx0 == 0) prevResampleL else procL[(idx0 - 1).coerceIn(0, frameCount - 1)]
+          val s1L = procL[idx0.coerceIn(0, frameCount - 1)]
+          val s2L = procL[(idx0 + 1).coerceIn(0, frameCount - 1)]
+          val s3L = procL[(idx0 + 2).coerceIn(0, frameCount - 1)]
+          val s0R = if (idx0 == 0) prevResampleR else procR[(idx0 - 1).coerceIn(0, frameCount - 1)]
+          val s1R = procR[idx0.coerceIn(0, frameCount - 1)]
+          val s2R = procR[(idx0 + 1).coerceIn(0, frameCount - 1)]
+          val s3R = procR[(idx0 + 2).coerceIn(0, frameCount - 1)]
+          outLList[outCount] = hermite4(s0L, s1L, s2L, s3L, frac).coerceIn(-1.0, 1.0)
+          outRList[outCount] = hermite4(s0R, s1R, s2R, s3R, frac).coerceIn(-1.0, 1.0)
+        }
         outCount++
         phase += ratio
       }
       resamplePhase = phase - frameCount.toDouble()
       if (resamplePhase < 0.0) resamplePhase = 0.0
+      prev2ResampleL = if (frameCount >= 2) procL[frameCount - 2] else prevResampleL
+      prev2ResampleR = if (frameCount >= 2) procR[frameCount - 2] else prevResampleR
       prevResampleL = procL[frameCount - 1]
       prevResampleR = procR[frameCount - 1]
       writeL = outLList
@@ -1705,6 +1860,25 @@ class VesperPcmDspEngine(
     val at = audioTrack ?: return 0
     if (!running || at.state != AudioTrack.STATE_INITIALIZED || writeFrames <= 0) return frameCount
     val chunkStartFrame = totalOutputFramesWritten
+    // Publish crisp 16ms sub-window meter slots BEFORE the blocking write so UI sees fresh frames on-beat
+    if (subSlotCount > 0 && frameCount > 0) {
+      val outScale = writeFrames.toDouble() / frameCount.toDouble()
+      for (i in 0 until subSlotCount) {
+        val sOut = chunkStartFrame + (subStartIn[i] * outScale).toLong()
+        val eOut = max(sOut + 1L, chunkStartFrame + (subEndIn[i] * outScale).toLong())
+        val slot = (meterWriteCount and (meterRingSize - 1).toLong()).toInt()
+        meterStartFrame[slot] = sOut
+        meterEndFrame[slot] = eOut
+        meterRmsL[slot] = subRmsL[i]
+        meterRmsR[slot] = subRmsR[i]
+        meterPeakL[slot] = subPeakL[i]
+        meterPeakR[slot] = subPeakR[i]
+        meterBass[slot] = subBass[i]
+        meterBassPeak[slot] = subBassPeak[i]
+        meterVocal[slot] = subVocal[i]
+        meterWriteCount += 1L
+      }
+    }
     var writeError = false
     try {
       when (outEncoding) {
@@ -1780,10 +1954,28 @@ class VesperPcmDspEngine(
         }
         else -> {
           val outShorts = ShortArray(writeFrames * 2)
+          val applyTpdf = !cfg.pureMode && cfg.pcmDitherMode == "tpdf"
+          var seed = ditherSeed
           for (i in 0 until writeFrames) {
-            outShorts[i * 2] = (writeL[i].coerceIn(-1.0, 1.0) * 32767.0).roundToInt().toShort()
-            outShorts[i * 2 + 1] = (writeR[i].coerceIn(-1.0, 1.0) * 32767.0).roundToInt().toShort()
+            var sL = writeL[i].coerceIn(-1.0, 0.99996) * 32767.0
+            var sR = writeR[i].coerceIn(-1.0, 0.99996) * 32767.0
+            if (applyTpdf) {
+              seed = seed * 6364136223846793005L + 1442695040888963407L
+              val u1L = ((seed ushr 33) and 0x7FFFFFFFL).toDouble() / 2147483648.0
+              seed = seed * 6364136223846793005L + 1442695040888963407L
+              val u2L = ((seed ushr 33) and 0x7FFFFFFFL).toDouble() / 2147483648.0
+              sL += (u1L - u2L)
+
+              seed = seed * 6364136223846793005L + 1442695040888963407L
+              val u1R = ((seed ushr 33) and 0x7FFFFFFFL).toDouble() / 2147483648.0
+              seed = seed * 6364136223846793005L + 1442695040888963407L
+              val u2R = ((seed ushr 33) and 0x7FFFFFFFL).toDouble() / 2147483648.0
+              sR += (u1R - u2R)
+            }
+            outShorts[i * 2] = sL.roundToInt().coerceIn(-32768, 32767).toShort()
+            outShorts[i * 2 + 1] = sR.roundToInt().coerceIn(-32768, 32767).toShort()
           }
+          ditherSeed = seed
           var offset = 0
           while (offset < outShorts.size && running && !paused && pendingSeekMs < 0L) {
             val written = at.write(outShorts, offset, outShorts.size - offset, AudioTrack.WRITE_BLOCKING)
@@ -1804,21 +1996,51 @@ class VesperPcmDspEngine(
       pendingTrackReconfigure = true
       return 0
     }
-    val chunkEndFrame = totalOutputFramesWritten
-    if (chunkEndFrame > chunkStartFrame) {
-      val slot = (meterWriteCount and (meterRingSize - 1).toLong()).toInt()
-      meterStartFrame[slot] = chunkStartFrame
-      meterEndFrame[slot] = chunkEndFrame
-      meterRmsL[slot] = chunkRmsL
-      meterRmsR[slot] = chunkRmsR
-      meterPeakL[slot] = chunkPeakL
-      meterPeakR[slot] = chunkPeakR
-      meterBass[slot] = chunkBass
-      meterBassPeak[slot] = chunkBassPeak
-      meterVocal[slot] = chunkVocal
-      meterWriteCount += 1L
-    }
     return frameCount
+  }
+
+  private fun sampleAtResample(
+    buf: DoubleArray,
+    count: Int,
+    idx: Int,
+    prev1: Double,
+    prev2: Double
+  ): Double {
+    return when {
+      idx == -1 -> prev1
+      idx <= -2 -> prev2
+      idx >= count -> buf[count - 1]
+      else -> buf[idx]
+    }
+  }
+
+  private fun lanczosKernel3(x: Double): Double {
+    val ax = abs(x)
+    if (ax < 1e-7) return 1.0
+    if (ax >= 3.0) return 0.0
+    val px = PI * ax
+    val px3 = px / 3.0
+    return (sin(px) / px) * (sin(px3) / px3)
+  }
+
+  private fun lanczos6(
+    sm2: Double,
+    sm1: Double,
+    s0: Double,
+    s1: Double,
+    s2: Double,
+    s3: Double,
+    frac: Double
+  ): Double {
+    val w0 = lanczosKernel3(frac + 2.0)
+    val w1 = lanczosKernel3(frac + 1.0)
+    val w2 = lanczosKernel3(frac)
+    val w3 = lanczosKernel3(frac - 1.0)
+    val w4 = lanczosKernel3(frac - 2.0)
+    val w5 = lanczosKernel3(frac - 3.0)
+    val wSum = w0 + w1 + w2 + w3 + w4 + w5
+    if (abs(wSum) < 1e-9) return s0
+    return (sm2 * w0 + sm1 * w1 + s0 * w2 + s1 * w3 + s2 * w4 + s3 * w5) / wSum
   }
 
   private fun hermite4(y0: Double, y1: Double, y2: Double, y3: Double, x: Double): Double {
@@ -1951,6 +2173,7 @@ class VesperPcmDspEngine(
     cfLpfR = 0.0
     vocalLowL = 0.0
     vocalLowR = 0.0
+    nightCompEnv = 0.0
   }
 
   companion object {
@@ -2031,6 +2254,9 @@ class VesperPcmDspEngine(
         reverbWetPct = obj.optDouble("reverbWetPct", 0.0).coerceIn(0.0, 60.0),
         analogWarmthMode = obj.optString("analogWarmthMode", "off"),
         vocalRemoverEnabled = obj.optBoolean("vocalRemoverEnabled", false),
+        resamplerQuality = obj.optString("resamplerQuality", "sox-high"),
+        nightListeningEnabled = obj.optBoolean("nightListeningEnabled", false),
+        pcmDitherMode = obj.optString("pcmDitherMode", "off"),
         ignoreAudioFocus = obj.optBoolean("ignoreAudioFocus", true),
         otherAppAudioMode = obj.optString(
           "otherAppAudioMode",

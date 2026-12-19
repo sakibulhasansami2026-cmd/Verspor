@@ -7,6 +7,13 @@ import {
   parseAutoEqParametricTxt,
 } from './autoEqProfiles';
 import { buildDeterministicWaveform } from './waveformExtractor';
+import { BeatSyncTracker } from './beatSyncEngine';
+import { SilenceTrimmerTracker, linearLevelToDbfs } from './silenceTrimmer';
+import {
+  DEFAULT_EAR_BALANCE_THRESHOLDS,
+  applyTrebleTiltToBands,
+  computeEarBalanceCalibration,
+} from './earBalanceTest';
 import { classifySpectralMetrics } from './spectrogramAnalyzer';
 import {
   buildBatchTagFixes,
@@ -24,6 +31,7 @@ import {
 import { SEED_DAC_DEVICES, SEED_TRACKS } from './seedLibrary';
 import {
   buildNativeDspPayload,
+  buildQuickSearchQueries,
   buildSignalChainStages,
   buildSmartDailyMixes,
   buildSyncedLrcFromLines,
@@ -530,6 +538,419 @@ test('sanitizeRemoteConfig preserves valid Others AppStyle values and rejects un
   const invalid = sanitizeRemoteConfig({ defaultAppStyle: 'unknown-style' as never });
   assert.equal(invalid.defaultAppStyle, 'mornye');
 });
+
+test('persistence preserves mesh-wave backdrop, minimalUi toggle, and backup round-trip', () => {
+  const base = loadPersistedState();
+  assert.equal(base.librarySettings.theme.minimalUi, false);
+
+  const modified = {
+    ...base,
+    librarySettings: {
+      ...base.librarySettings,
+      theme: {
+        ...base.librarySettings.theme,
+        backgroundStyle: 'mesh-wave' as const,
+        minimalUi: true,
+        meshBrightnessPct: 125,
+        meshSensitivityPct: 80,
+      },
+    },
+  };
+
+  const json = serializeLocalBackup(modified);
+  const parsed = parseLocalBackup(json, base);
+  assert.equal(parsed.ok, true);
+  if (parsed.ok) {
+    assert.equal(parsed.state.librarySettings.theme.backgroundStyle, 'mesh-wave');
+    assert.equal(parsed.state.librarySettings.theme.minimalUi, true);
+    assert.equal(parsed.state.librarySettings.theme.meshBrightnessPct, 125);
+    assert.equal(parsed.state.librarySettings.theme.meshSensitivityPct, 80);
+  }
+});
+
+test('buildNativeDspPayload forwards resamplerQuality tier and buildQuickSearchQueries derives dynamic chips', () => {
+  const dac = SEED_DAC_DEVICES[0];
+  const payload = buildNativeDspPayload({
+    track: SEED_TRACKS[0] ?? null,
+    dsp: { ...DEFAULT_DSP_SETTINGS, resamplerQuality: 'sox-high' },
+    dac,
+    useHardwareVolume: false,
+  });
+  assert.equal(payload.resamplerQuality, 'sox-high');
+
+  const emptyQueries = buildQuickSearchQueries([]);
+  assert.ok(emptyQueries.includes('FLAC'));
+  assert.ok(!emptyQueries.includes('Nadia Rahman'));
+  assert.ok(!emptyQueries.includes('Obsidian'));
+
+  const libraryQueries = buildQuickSearchQueries(SEED_TRACKS, 5);
+  assert.ok(libraryQueries.length >= 2 && libraryQueries.length <= 5);
+});
+
+test('BeatSyncTracker isolates kick transients, blooms smoothly on vocals, and decays cleanly on silence', () => {
+  const tracker = new BeatSyncTracker();
+  let t = 0;
+
+  // Prime rolling baseline with quiet passages
+  for (let i = 0; i < 12; i++) {
+    t += 16;
+    tracker.update({
+      sample: { bass: 0.04, bassPeak: 0.05, vocal: 0.05, highs: 0.02, left: 0.05, right: 0.05, isLiveTap: true },
+      dtSec: 0.016,
+      nowMs: t,
+      sensitivityPct: 60,
+    });
+  }
+
+  // Sudden bass kick transient should trigger crisp kickPulse
+  t += 120;
+  const kickState = tracker.update({
+    sample: { bass: 0.34, bassPeak: 0.72, vocal: 0.08, highs: 0.05, left: 0.4, right: 0.4, isLiveTap: true },
+    dtSec: 0.016,
+    nowMs: t,
+    sensitivityPct: 60,
+  });
+  assert.equal(kickState.kickTriggered, true);
+  assert.ok(kickState.kickPulse > kickState.vocalBloom);
+
+  // Sustained pure vocal singing without kicks should bloom vocal aura strongly
+  const vocalTracker = new BeatSyncTracker();
+  let vocalState = vocalTracker.update({
+    sample: { bass: 0.02, bassPeak: 0.02, vocal: 0.45, highs: 0.12, left: 0.3, right: 0.3, isLiveTap: true },
+    dtSec: 0.04,
+    nowMs: 100,
+    sensitivityPct: 60,
+  });
+  for (let i = 0; i < 12; i++) {
+    vocalState = vocalTracker.update({
+      sample: { bass: 0.02, bassPeak: 0.02, vocal: 0.45, highs: 0.12, left: 0.3, right: 0.3, isLiveTap: true },
+      dtSec: 0.04,
+      nowMs: 140 + i * 40,
+      sensitivityPct: 60,
+    });
+  }
+  assert.equal(vocalState.kickTriggered, false);
+  assert.ok(vocalState.vocalBloom > 0.5);
+
+  // Stopping playback (isLiveTap: false) must decay envelopes toward zero
+  for (let i = 0; i < 40; i++) {
+    vocalState = vocalTracker.update({
+      sample: { bass: 0, bassPeak: 0, vocal: 0, highs: 0, left: 0, right: 0, isLiveTap: false },
+      dtSec: 0.05,
+      nowMs: 1000 + i * 50,
+      sensitivityPct: 60,
+    });
+  }
+  assert.ok(vocalState.vocalBloom < 0.02);
+  assert.ok(vocalState.kickPulse < 0.02);
+});
+
+test('Pro DSP toggles (nightListeningEnabled, pcmDitherMode) activate cleanly and strictly bypass under pureMode', () => {
+  const dac = SEED_DAC_DEVICES[0];
+  const proDsp = {
+    ...DEFAULT_DSP_SETTINGS,
+    pureMode: false,
+    nightListeningEnabled: true,
+    pcmDitherMode: 'tpdf' as const,
+    smoothPlayPauseFade: false,
+  };
+
+  const active = resolveEffectiveDsp(SEED_TRACKS[0], proDsp, dac);
+  assert.equal(active.nightListeningEnabled, true);
+  assert.equal(active.pcmDitherMode, 'tpdf');
+
+  const nativeActive = buildNativeDspPayload({
+    track: SEED_TRACKS[0],
+    dsp: proDsp,
+    dac,
+    useHardwareVolume: false,
+  });
+  assert.equal(nativeActive.nightListeningEnabled, true);
+  assert.equal(nativeActive.pcmDitherMode, 'tpdf');
+
+  const pureDsp = { ...proDsp, pureMode: true };
+  const bypassed = resolveEffectiveDsp(SEED_TRACKS[0], pureDsp, dac);
+  assert.equal(bypassed.isBitPerfectPath, true);
+  assert.equal(bypassed.nightListeningEnabled, false);
+  assert.equal(bypassed.pcmDitherMode, 'off');
+
+  const nativeBypassed = buildNativeDspPayload({
+    track: SEED_TRACKS[0],
+    dsp: pureDsp,
+    dac,
+    useHardwareVolume: false,
+  });
+  assert.equal(nativeBypassed.nightListeningEnabled, false);
+  assert.equal(nativeBypassed.pcmDitherMode, 'off');
+});
+
+test('persistence round-trip preserves nightListeningEnabled, pcmDitherMode, smoothPlayPauseFade, and meshVividColors', () => {
+  const base = loadPersistedState();
+  const modified = {
+    ...base,
+    dsp: {
+      ...base.dsp,
+      nightListeningEnabled: true,
+      pcmDitherMode: 'tpdf' as const,
+      smoothPlayPauseFade: false,
+    },
+    librarySettings: {
+      ...base.librarySettings,
+      theme: {
+        ...base.librarySettings.theme,
+        meshVividColors: false,
+      },
+    },
+  };
+
+  const parsed = parseLocalBackup(serializeLocalBackup(modified), base);
+  assert.equal(parsed.ok, true);
+  if (parsed.ok) {
+    assert.equal(parsed.state.dsp.nightListeningEnabled, true);
+    assert.equal(parsed.state.dsp.pcmDitherMode, 'tpdf');
+    assert.equal(parsed.state.dsp.smoothPlayPauseFade, false);
+    assert.equal(parsed.state.librarySettings.theme.meshVividColors, false);
+  }
+});
+
+test('persistence preserves ocean/stream ambient modes, Air Clarity mode, and 0..100 Mix level', () => {
+  const base = loadPersistedState();
+  const modified = {
+    ...base,
+    librarySettings: {
+      ...base.librarySettings,
+      ambientSoundMode: 'ocean' as const,
+      ambientSoundVolumePct: 94,
+      ambientSoundClarity: 'crisp' as const,
+    },
+  };
+
+  const parsed = parseLocalBackup(serializeLocalBackup(modified), base);
+  assert.equal(parsed.ok, true);
+  if (parsed.ok) {
+    assert.equal(parsed.state.librarySettings.ambientSoundMode, 'ocean');
+    assert.equal(parsed.state.librarySettings.ambientSoundVolumePct, 94);
+    assert.equal(parsed.state.librarySettings.ambientSoundClarity, 'crisp');
+  }
+
+  const clamped = parseLocalBackup(
+    serializeLocalBackup({
+      ...modified,
+      librarySettings: { ...modified.librarySettings, ambientSoundVolumePct: 160 },
+    }),
+    base
+  );
+  assert.equal(clamped.ok, true);
+  if (clamped.ok) {
+    assert.equal(clamped.state.librarySettings.ambientSoundVolumePct, 100);
+  }
+});
+
+test('SilenceTrimmerTracker ignores un-metered frames and quiet music, trims only sustained dead air', () => {
+  assert.equal(linearLevelToDbfs(0), -120);
+  assert.ok(linearLevelToDbfs(0.01) > -41 && linearLevelToDbfs(0.01) < -39);
+
+  const tracker = new SilenceTrimmerTracker();
+
+  // First 250ms grace window never skips
+  assert.deepEqual(
+    tracker.update({
+      trackId: 't1',
+      currentTimeSec: 0,
+      durationSec: 180,
+      nowMs: 100,
+      levelLinear: 0,
+      metered: true,
+      isPlaying: true,
+    }),
+    { type: 'none' }
+  );
+
+  // Un-metered frames never trigger even after 2s
+  assert.deepEqual(
+    tracker.update({
+      trackId: 't1',
+      currentTimeSec: 0.5,
+      durationSec: 180,
+      nowMs: 500,
+      levelLinear: 0,
+      metered: false,
+      isPlaying: true,
+    }),
+    { type: 'none' }
+  );
+  assert.deepEqual(
+    tracker.update({
+      trackId: 't1',
+      currentTimeSec: 1.5,
+      durationSec: 180,
+      nowMs: 2500,
+      levelLinear: 0,
+      metered: false,
+      isPlaying: true,
+    }),
+    { type: 'none' }
+  );
+
+  // Quiet acoustic intro at -40 dBFS (0.01) is preserved
+  assert.deepEqual(
+    tracker.update({
+      trackId: 't1',
+      currentTimeSec: 1.6,
+      durationSec: 180,
+      nowMs: 3000,
+      levelLinear: 0.01,
+      metered: true,
+      isPlaying: true,
+    }),
+    { type: 'none' }
+  );
+  assert.deepEqual(
+    tracker.update({
+      trackId: 't1',
+      currentTimeSec: 2.6,
+      durationSec: 180,
+      nowMs: 4200,
+      levelLinear: 0.01,
+      metered: true,
+      isPlaying: true,
+    }),
+    { type: 'none' }
+  );
+
+  // True dead air below -58 dBFS for >= 800ms triggers intro skip
+  assert.deepEqual(
+    tracker.update({
+      trackId: 't1',
+      currentTimeSec: 2.0,
+      durationSec: 180,
+      nowMs: 5000,
+      levelLinear: 0.0005, // ~ -66 dBFS
+      metered: true,
+      isPlaying: true,
+    }),
+    { type: 'none' }
+  );
+  const introAction = tracker.update({
+    trackId: 't1',
+    currentTimeSec: 2.8,
+    durationSec: 180,
+    nowMs: 5900,
+    levelLinear: 0.0005,
+    metered: true,
+    isPlaying: true,
+  });
+  assert.equal(introAction.type, 'seek-intro');
+  if (introAction.type === 'seek-intro') {
+    assert.ok(introAction.targetSec > 3.5 && introAction.targetSec <= 10);
+  }
+
+  // Outro dead air below -54 dBFS in last 18s triggers skip-outro after 1.2s
+  assert.deepEqual(
+    tracker.update({
+      trackId: 't1',
+      currentTimeSec: 170,
+      durationSec: 180,
+      nowMs: 10000,
+      levelLinear: 0.001, // -60 dBFS
+      metered: true,
+      isPlaying: true,
+    }),
+    { type: 'none' }
+  );
+  assert.deepEqual(
+    tracker.update({
+      trackId: 't1',
+      currentTimeSec: 171.3,
+      durationSec: 180,
+      nowMs: 11300,
+      levelLinear: 0.001,
+      metered: true,
+      isPlaying: true,
+    }),
+    { type: 'skip-outro' }
+  );
+  // Once triggered for this track, it will not double-fire
+  assert.deepEqual(
+    tracker.update({
+      trackId: 't1',
+      currentTimeSec: 172.8,
+      durationSec: 180,
+      nowMs: 13000,
+      levelLinear: 0.001,
+      metered: true,
+      isPlaying: true,
+    }),
+    { type: 'none' }
+  );
+
+  // Switching to a new track cleanly resets state
+  assert.deepEqual(
+    tracker.update({
+      trackId: 't2',
+      currentTimeSec: 170,
+      durationSec: 180,
+      nowMs: 14000,
+      levelLinear: 0.001,
+      metered: true,
+      isPlaying: true,
+    }),
+    { type: 'none' }
+  );
+});
+
+test('computeEarBalanceCalibration centers when equal, bounds asymmetry/tilt, and preserves EQ range', () => {
+  const centered = computeEarBalanceCalibration(DEFAULT_EAR_BALANCE_THRESHOLDS);
+  assert.equal(centered.balance, 0);
+  assert.equal(centered.trebleTiltDb, 0);
+
+  const asymmetric = computeEarBalanceCalibration({
+    'L-500': -1,
+    'R-500': 2,
+    'L-2000': -1,
+    'R-2000': 2,
+    'L-6000': 3,
+    'R-6000': 6,
+  });
+  assert.ok(asymmetric.balance > 0 && asymmetric.balance <= 0.6);
+  assert.ok(asymmetric.trebleTiltDb > 0 && asymmetric.trebleTiltDb <= 4.0);
+
+  const extreme = computeEarBalanceCalibration({
+    'L-500': -18,
+    'R-500': 6,
+    'L-2000': -18,
+    'R-2000': 6,
+    'L-6000': 6,
+    'R-6000': 6,
+  });
+  assert.equal(extreme.balance, 0.6);
+  assert.equal(extreme.trebleTiltDb, 4.0);
+
+  const bands = [0, 0, 0, 0, 0, 0, 0, 0, 10, 11];
+  const tilted = applyTrebleTiltToBands(bands, 3.0);
+  assert.deepEqual(tilted.slice(0, 8), [0, 0, 0, 0, 0, 0, 0, 0]);
+  assert.equal(tilted[8], 12);
+  assert.equal(tilted[9], 12);
+});
+
+test('persistence round-trips skipSilence enabled flag cleanly', () => {
+  const base = loadPersistedState();
+  const modified = {
+    ...base,
+    librarySettings: {
+      ...base.librarySettings,
+      skipSilence: true,
+    },
+  };
+  const parsed = parseLocalBackup(serializeLocalBackup(modified), base);
+  assert.equal(parsed.ok, true);
+  if (parsed.ok) {
+    assert.equal(parsed.state.librarySettings.skipSilence, true);
+  }
+});
+
+
+
 
 
 

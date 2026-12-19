@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { ListPlus, Search } from 'lucide-react';
-import { formatDuration, formatTrackSpec, searchTracks } from '../core/libraryEngine';
+import { buildQuickSearchQueries, formatDuration, formatTrackSpec, searchTracks } from '../core/libraryEngine';
 import type { CodecFilter, Track } from '../core/types';
 import { AlbumCover } from './AlbumCover';
 
@@ -11,8 +11,6 @@ interface SearchViewProps {
   onPlayTrack: (track: Track, contextQueue: Track[]) => void;
   onAddToQueueNext: (track: Track) => void;
 }
-
-const QUICK_QUERIES = ['FLAC', '192', 'Nadia Rahman', 'DSD', 'Obsidian'] as const;
 
 export const SearchView = memo(function SearchView({
   tracks,
@@ -28,6 +26,8 @@ export const SearchView = memo(function SearchView({
   useEffect(() => {
     inputRef.current?.focus();
   }, []);
+
+  const quickQueries = useMemo(() => buildQuickSearchQueries(tracks), [tracks]);
 
   const results = useMemo(
     () => searchTracks(tracks, query, codecFilter, 'sampleRate'),
@@ -67,7 +67,7 @@ export const SearchView = memo(function SearchView({
 
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
-            {QUICK_QUERIES.map((q) => (
+            {quickQueries.map((q) => (
               <button
                 key={q}
                 type="button"

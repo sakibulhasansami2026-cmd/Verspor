@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -34,6 +34,7 @@ import {
 import { PLAYER_LAYOUT_OPTIONS } from '../core/seedLibrary';
 import { getAppStyleDescriptor } from '../core/themeStyles';
 import type {
+  AmbientSoundClarity,
   AmbientSoundMode,
   DacDeviceProfile,
   DspSettings,
@@ -115,7 +116,11 @@ interface NowPlayingViewProps {
   onToggleVocalRemover?: () => void;
   onOpenPocketGuard?: () => void;
   onUpdateAmbientSound?: (
-    patch: { ambientSoundMode?: AmbientSoundMode; ambientSoundVolumePct?: number }
+    patch: {
+      ambientSoundMode?: AmbientSoundMode;
+      ambientSoundVolumePct?: number;
+      ambientSoundClarity?: AmbientSoundClarity;
+    }
   ) => void;
   onUpdateDsp?: (patch: Partial<DspSettings>) => void;
   usbDacConnected?: boolean;
@@ -229,8 +234,11 @@ export const NowPlayingView = memo(function NowPlayingView({
   });
 
   const appStyle = librarySettings.theme.appStyle;
+  const isMinimalUi = Boolean(librarySettings.theme.minimalUi);
   const styleDescriptor = getAppStyleDescriptor(appStyle);
   const isMaterial = appStyle === 'material';
+  const isGlassTheme = appStyle === 'mornye' || appStyle === 'midnight-matcha';
+  const isMeshWaveBackdrop = librarySettings.theme.backgroundStyle === 'mesh-wave';
   const isBoxyTheme = appStyle === 'obsidian-studio' || appStyle === 'walkman-retro';
   const palettePrimary = artPalette?.primary || track?.dominantColor || accentColor;
   const paletteSecondary = artPalette?.secondary || accentColor;
@@ -636,7 +644,7 @@ export const NowPlayingView = memo(function NowPlayingView({
             {swipeOffsetPx < 0 ? 'Next Track →' : '← Prev Track'}
           </div>
         )}
-        {showHintStrip && allowCoverLyrics && !showArtworkLyrics && (
+        {showHintStrip && !isMinimalUi && allowCoverLyrics && !showArtworkLyrics && (
           <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/75 via-black/30 to-transparent px-3 py-2 text-[11px] font-medium text-white/90">
             <span className="inline-flex items-center gap-1.5">
               <Mic2 className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
@@ -710,11 +718,11 @@ export const NowPlayingView = memo(function NowPlayingView({
     forceWhiteIcons = false
   ) => {
     const iconIdleColor = forceWhiteIcons
-      ? 'text-white/80 hover:bg-white/15'
-      : 'text-slate-700 dark:text-zinc-200 hover:bg-slate-900/5 dark:hover:bg-white/[0.08]';
+      ? 'text-white/85 hover:bg-white/15'
+      : 'text-slate-700 dark:text-zinc-100 hover:bg-slate-900/5 dark:hover:bg-white/[0.08]';
     const subIdleColor = forceWhiteIcons
-      ? 'text-white/70 hover:bg-white/15'
-      : 'text-slate-500 dark:text-zinc-400 hover:bg-slate-900/5 dark:hover:bg-white/[0.08]';
+      ? 'text-white/75 hover:bg-white/15'
+      : 'text-slate-500 dark:text-zinc-300 hover:bg-slate-900/5 dark:hover:bg-white/[0.08]';
 
     const playButtonShape = isBoxyTheme
       ? 'rounded-xl'
@@ -725,9 +733,29 @@ export const NowPlayingView = memo(function NowPlayingView({
       : appStyle === 'nordic-paper'
       ? 'rounded-2xl'
       : 'rounded-full';
-    const playButtonStyle = isMaterial
+    const playButtonStyle: CSSProperties = isMaterial
       ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
+      : isGlassTheme
+      ? ({ '--vesper-btn-tint': accentColor, color: accentInkColor } as CSSProperties)
       : { backgroundColor: accentColor, color: accentInkColor };
+
+    const activePillStyle = (isActive: boolean): CSSProperties | undefined => {
+      if (!isActive) return undefined;
+      if (isMaterial) {
+        return { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' };
+      }
+      if (isGlassTheme) {
+        return { '--vesper-btn-tint': accentColor } as CSSProperties;
+      }
+      return { color: accentColor, backgroundColor: `${accentColor}26` };
+    };
+
+    const liquidControlSurface = isGlassTheme
+      ? `vesper-liquid-btn ${forceWhiteIcons ? 'text-white' : 'text-slate-900 dark:text-white'}`
+      : '';
+    const liquidSecondarySurface = isGlassTheme
+      ? `vesper-liquid-btn ${forceWhiteIcons ? 'text-white/90' : 'text-slate-700 dark:text-zinc-100'}`
+      : '';
 
     if (variant === 'editorial') {
       return (
@@ -738,9 +766,13 @@ export const NowPlayingView = memo(function NowPlayingView({
               onClick={onTogglePlay}
               aria-label={isPlaying ? 'Pause playback' : 'Play track'}
               style={playButtonStyle}
-              className={`flex h-16 w-20 items-center justify-center ${
-                isMaterial ? 'rounded-2xl border border-[var(--mat-border)]' : 'rounded-2xl shadow-xl'
-              } transition-transform hover:opacity-95 active:scale-95`}
+              className={`flex h-16 w-20 items-center justify-center rounded-2xl transition-transform hover:opacity-95 active:scale-95 ${
+                isMaterial
+                  ? 'border border-[var(--mat-border)]'
+                  : isGlassTheme
+                  ? 'vesper-liquid-btn-accent'
+                  : 'shadow-xl'
+              }`}
             >
               {isPlaying ? (
                 <Pause className="h-7 w-7 fill-current" aria-hidden="true" />
@@ -752,7 +784,9 @@ export const NowPlayingView = memo(function NowPlayingView({
               type="button"
               onClick={onPrev}
               aria-label="Previous track"
-              className={`flex h-12 w-12 items-center justify-center rounded-xl transition-colors ${iconIdleColor}`}
+              className={`flex h-12 w-12 items-center justify-center rounded-full transition-colors ${
+                isGlassTheme ? liquidControlSurface : `rounded-xl ${iconIdleColor}`
+              }`}
             >
               <SkipBack className="h-6 w-6 fill-current" aria-hidden="true" />
             </button>
@@ -760,26 +794,23 @@ export const NowPlayingView = memo(function NowPlayingView({
               type="button"
               onClick={onNext}
               aria-label="Next track"
-              className={`flex h-12 w-12 items-center justify-center rounded-xl transition-colors ${iconIdleColor}`}
+              className={`flex h-12 w-12 items-center justify-center rounded-full transition-colors ${
+                isGlassTheme ? liquidControlSurface : `rounded-xl ${iconIdleColor}`
+              }`}
             >
               <SkipForward className="h-6 w-6 fill-current" aria-hidden="true" />
             </button>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={onToggleShuffle}
               aria-label={shuffle ? 'Disable shuffle' : 'Enable shuffle'}
               aria-pressed={shuffle}
-              style={
-                shuffle
-                  ? isMaterial
-                    ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
-                    : { color: accentColor, backgroundColor: `${accentColor}26` }
-                  : undefined
-              }
-              className={`flex h-11 w-11 items-center justify-center rounded-xl transition-colors ${
-                shuffle ? '' : subIdleColor
+              data-active={shuffle ? 'true' : undefined}
+              style={activePillStyle(shuffle)}
+              className={`flex h-11 w-11 items-center justify-center rounded-full transition-colors ${
+                isGlassTheme ? liquidSecondarySurface : `rounded-xl ${shuffle ? '' : subIdleColor}`
               }`}
             >
               <Shuffle className="h-5 w-5" aria-hidden="true" />
@@ -789,15 +820,10 @@ export const NowPlayingView = memo(function NowPlayingView({
               onClick={cycleNextMode}
               title={`Play Mode: ${activeModeObj.label}`}
               aria-label={`Cycle play mode (current: ${activeModeObj.label})`}
-              style={
-                repeatMode !== 'off'
-                  ? isMaterial
-                    ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
-                    : { color: accentColor, backgroundColor: `${accentColor}26` }
-                  : undefined
-              }
-              className={`flex h-11 w-11 items-center justify-center rounded-xl transition-colors ${
-                repeatMode !== 'off' ? '' : subIdleColor
+              data-active={repeatMode !== 'off' ? 'true' : undefined}
+              style={activePillStyle(repeatMode !== 'off')}
+              className={`flex h-11 w-11 items-center justify-center rounded-full transition-colors ${
+                isGlassTheme ? liquidSecondarySurface : `rounded-xl ${repeatMode !== 'off' ? '' : subIdleColor}`
               }`}
             >
               {renderModeIcon('h-5 w-5')}
@@ -815,14 +841,21 @@ export const NowPlayingView = memo(function NowPlayingView({
             onClick={onToggleShuffle}
             aria-label={shuffle ? 'Disable shuffle' : 'Enable shuffle'}
             aria-pressed={shuffle}
+            data-active={shuffle ? 'true' : undefined}
             style={
               shuffle
                 ? isMaterial
                   ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
+                  : isGlassTheme
+                  ? ({ '--vesper-btn-tint': accentColor } as CSSProperties)
                   : { color: accentColor, backgroundColor: `${accentColor}24`, borderColor: `${accentColor}66` }
                 : undefined
             }
-            className="vesper-glass-subtle flex h-12 items-center justify-center rounded-xl transition-colors"
+            className={`${
+              isGlassTheme
+                ? `vesper-liquid-btn ${shuffle ? '' : 'text-slate-700 dark:text-zinc-100'}`
+                : 'vesper-glass-subtle'
+            } flex h-12 items-center justify-center rounded-xl transition-colors`}
           >
             <Shuffle className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -830,7 +863,9 @@ export const NowPlayingView = memo(function NowPlayingView({
             type="button"
             onClick={onPrev}
             aria-label="Previous track"
-            className="vesper-glass-subtle flex h-12 items-center justify-center rounded-xl text-slate-800 dark:text-zinc-100 hover:opacity-85 transition-opacity"
+            className={`${
+              isGlassTheme ? 'vesper-liquid-btn text-slate-900 dark:text-white' : 'vesper-glass-subtle text-slate-800 dark:text-zinc-100'
+            } flex h-12 items-center justify-center rounded-xl hover:opacity-85 transition-opacity`}
           >
             <SkipBack className="h-5 w-5 fill-current" aria-hidden="true" />
           </button>
@@ -839,7 +874,9 @@ export const NowPlayingView = memo(function NowPlayingView({
             onClick={onTogglePlay}
             aria-label={isPlaying ? 'Pause playback' : 'Play track'}
             style={playButtonStyle}
-            className="flex h-12 items-center justify-center rounded-xl font-semibold shadow-md transition-transform active:scale-95"
+            className={`flex h-12 items-center justify-center rounded-xl font-semibold transition-transform active:scale-95 ${
+              isGlassTheme ? 'vesper-liquid-btn-accent' : 'shadow-md'
+            }`}
           >
             {isPlaying ? (
               <Pause className="h-5 w-5 fill-current" aria-hidden="true" />
@@ -851,7 +888,9 @@ export const NowPlayingView = memo(function NowPlayingView({
             type="button"
             onClick={onNext}
             aria-label="Next track"
-            className="vesper-glass-subtle flex h-12 items-center justify-center rounded-xl text-slate-800 dark:text-zinc-100 hover:opacity-85 transition-opacity"
+            className={`${
+              isGlassTheme ? 'vesper-liquid-btn text-slate-900 dark:text-white' : 'vesper-glass-subtle text-slate-800 dark:text-zinc-100'
+            } flex h-12 items-center justify-center rounded-xl hover:opacity-85 transition-opacity`}
           >
             <SkipForward className="h-5 w-5 fill-current" aria-hidden="true" />
           </button>
@@ -860,14 +899,21 @@ export const NowPlayingView = memo(function NowPlayingView({
             onClick={cycleNextMode}
             title={`Play Mode: ${activeModeObj.label}`}
             aria-label={`Cycle play mode (current: ${activeModeObj.label})`}
+            data-active={repeatMode !== 'off' ? 'true' : undefined}
             style={
               repeatMode !== 'off'
                 ? isMaterial
                   ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
+                  : isGlassTheme
+                  ? ({ '--vesper-btn-tint': accentColor } as CSSProperties)
                   : { color: accentColor, backgroundColor: `${accentColor}24`, borderColor: `${accentColor}66` }
                 : undefined
             }
-            className="vesper-glass-subtle flex h-12 items-center justify-center rounded-xl transition-colors"
+            className={`${
+              isGlassTheme
+                ? `vesper-liquid-btn ${repeatMode !== 'off' ? '' : 'text-slate-700 dark:text-zinc-100'}`
+                : 'vesper-glass-subtle'
+            } flex h-12 items-center justify-center rounded-xl transition-colors`}
           >
             {renderModeIcon('h-4 w-4')}
           </button>
@@ -883,15 +929,10 @@ export const NowPlayingView = memo(function NowPlayingView({
             onClick={onToggleShuffle}
             aria-label={shuffle ? 'Disable shuffle' : 'Enable shuffle'}
             aria-pressed={shuffle}
-            style={
-              shuffle
-                ? isMaterial
-                  ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
-                  : { color: accentColor, backgroundColor: `${accentColor}26` }
-                : undefined
-            }
-            className={`flex h-9 w-9 items-center justify-center rounded-xl transition-colors ${
-              shuffle ? '' : subIdleColor
+            data-active={shuffle ? 'true' : undefined}
+            style={activePillStyle(shuffle)}
+            className={`flex h-9 w-9 items-center justify-center transition-colors ${
+              isGlassTheme ? `rounded-full ${liquidSecondarySurface}` : `rounded-xl ${shuffle ? '' : subIdleColor}`
             }`}
           >
             <Shuffle className="h-4 w-4" aria-hidden="true" />
@@ -901,7 +942,9 @@ export const NowPlayingView = memo(function NowPlayingView({
             type="button"
             onClick={onPrev}
             aria-label="Previous track"
-            className={`flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${iconIdleColor}`}
+            className={`flex h-10 w-10 items-center justify-center transition-colors ${
+              isGlassTheme ? `rounded-full ${liquidControlSurface}` : `rounded-xl ${iconIdleColor}`
+            }`}
           >
             <SkipBack className="h-5 w-5 fill-current" aria-hidden="true" />
           </button>
@@ -912,7 +955,11 @@ export const NowPlayingView = memo(function NowPlayingView({
             aria-label={isPlaying ? 'Pause playback' : 'Play track'}
             style={playButtonStyle}
             className={`flex h-12 w-12 items-center justify-center ${playButtonShape} transition-transform hover:opacity-95 active:scale-95 ${
-              isMaterial ? 'border border-[var(--mat-border)]' : 'shadow-lg'
+              isMaterial
+                ? 'border border-[var(--mat-border)]'
+                : isGlassTheme
+                ? 'vesper-liquid-btn-accent'
+                : 'shadow-lg'
             }`}
           >
             {isPlaying ? (
@@ -926,7 +973,9 @@ export const NowPlayingView = memo(function NowPlayingView({
             type="button"
             onClick={onNext}
             aria-label="Next track"
-            className={`flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${iconIdleColor}`}
+            className={`flex h-10 w-10 items-center justify-center transition-colors ${
+              isGlassTheme ? `rounded-full ${liquidControlSurface}` : `rounded-xl ${iconIdleColor}`
+            }`}
           >
             <SkipForward className="h-5 w-5 fill-current" aria-hidden="true" />
           </button>
@@ -936,15 +985,10 @@ export const NowPlayingView = memo(function NowPlayingView({
             onClick={cycleNextMode}
             title={`Play Mode: ${activeModeObj.label}`}
             aria-label={`Cycle play mode (current: ${activeModeObj.label})`}
-            style={
-              repeatMode !== 'off'
-                ? isMaterial
-                  ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
-                  : { color: accentColor, backgroundColor: `${accentColor}26` }
-                : undefined
-            }
-            className={`flex h-9 w-9 items-center justify-center rounded-xl transition-colors ${
-              repeatMode !== 'off' ? '' : subIdleColor
+            data-active={repeatMode !== 'off' ? 'true' : undefined}
+            style={activePillStyle(repeatMode !== 'off')}
+            className={`flex h-9 w-9 items-center justify-center transition-colors ${
+              isGlassTheme ? `rounded-full ${liquidSecondarySurface}` : `rounded-xl ${repeatMode !== 'off' ? '' : subIdleColor}`
             }`}
           >
             {renderModeIcon('h-4 w-4')}
@@ -956,7 +1000,7 @@ export const NowPlayingView = memo(function NowPlayingView({
     return (
       <div
         className={`flex items-center w-full ${
-          variant === 'spread' ? 'justify-between gap-2' : 'justify-center gap-3 sm:gap-7'
+          variant === 'spread' ? 'justify-between gap-2' : 'justify-center gap-3 sm:gap-6'
         }`}
       >
         <button
@@ -964,15 +1008,10 @@ export const NowPlayingView = memo(function NowPlayingView({
           onClick={onToggleShuffle}
           aria-label={shuffle ? 'Disable shuffle' : 'Enable shuffle'}
           aria-pressed={shuffle}
-          style={
-            shuffle
-              ? isMaterial
-                ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
-                : { color: accentColor, backgroundColor: `${accentColor}26` }
-              : undefined
-          }
-          className={`flex h-11 w-11 items-center justify-center rounded-xl transition-colors ${
-            shuffle ? '' : subIdleColor
+          data-active={shuffle ? 'true' : undefined}
+          style={activePillStyle(shuffle)}
+          className={`flex h-11 w-11 items-center justify-center transition-colors ${
+            isGlassTheme ? `rounded-full ${liquidSecondarySurface}` : `rounded-xl ${shuffle ? '' : subIdleColor}`
           }`}
         >
           <Shuffle className="h-5 w-5" aria-hidden="true" />
@@ -982,7 +1021,9 @@ export const NowPlayingView = memo(function NowPlayingView({
           type="button"
           onClick={onPrev}
           aria-label="Previous track"
-          className={`flex h-12 w-12 items-center justify-center rounded-xl transition-colors ${iconIdleColor}`}
+          className={`flex h-12 w-12 items-center justify-center transition-colors ${
+            isGlassTheme ? `rounded-full ${liquidControlSurface}` : `rounded-xl ${iconIdleColor}`
+          }`}
         >
           <SkipBack className="h-6 w-6 fill-current" aria-hidden="true" />
         </button>
@@ -993,7 +1034,11 @@ export const NowPlayingView = memo(function NowPlayingView({
           aria-label={isPlaying ? 'Pause playback' : 'Play track'}
           style={playButtonStyle}
           className={`flex h-16 w-16 items-center justify-center ${playButtonShape} transition-transform hover:opacity-95 active:scale-95 ${
-            isMaterial ? 'border border-[var(--mat-border)]' : 'shadow-xl'
+            isMaterial
+              ? 'border border-[var(--mat-border)]'
+              : isGlassTheme
+              ? 'vesper-liquid-btn-accent'
+              : 'shadow-xl'
           }`}
         >
           {isPlaying ? (
@@ -1007,7 +1052,9 @@ export const NowPlayingView = memo(function NowPlayingView({
           type="button"
           onClick={onNext}
           aria-label="Next track"
-          className={`flex h-12 w-12 items-center justify-center rounded-xl transition-colors ${iconIdleColor}`}
+          className={`flex h-12 w-12 items-center justify-center transition-colors ${
+            isGlassTheme ? `rounded-full ${liquidControlSurface}` : `rounded-xl ${iconIdleColor}`
+          }`}
         >
           <SkipForward className="h-6 w-6 fill-current" aria-hidden="true" />
         </button>
@@ -1017,15 +1064,10 @@ export const NowPlayingView = memo(function NowPlayingView({
           onClick={cycleNextMode}
           title={`Play Mode: ${activeModeObj.label}`}
           aria-label={`Cycle play mode (current: ${activeModeObj.label})`}
-          style={
-            repeatMode !== 'off'
-              ? isMaterial
-                ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
-                : { color: accentColor, backgroundColor: `${accentColor}26` }
-              : undefined
-          }
-          className={`flex h-11 w-11 items-center justify-center rounded-xl transition-colors ${
-            repeatMode !== 'off' ? '' : subIdleColor
+          data-active={repeatMode !== 'off' ? 'true' : undefined}
+          style={activePillStyle(repeatMode !== 'off')}
+          className={`flex h-11 w-11 items-center justify-center transition-colors ${
+            isGlassTheme ? `rounded-full ${liquidSecondarySurface}` : `rounded-xl ${repeatMode !== 'off' ? '' : subIdleColor}`
           }`}
         >
           {renderModeIcon('h-5 w-5')}
@@ -1039,9 +1081,11 @@ export const NowPlayingView = memo(function NowPlayingView({
   const isPosterDarkHeader = playerLayout === 'full-bleed-poster';
 
   const headerPillBtnClass = isPosterDarkHeader
-    ? 'bg-black/40 border border-white/20 text-white backdrop-blur-md'
+    ? 'vesper-liquid-btn text-white'
     : isMaterial
     ? 'bg-[var(--mat-card-alt)] border border-[var(--mat-border)] text-slate-900 dark:text-zinc-100'
+    : isGlassTheme
+    ? 'vesper-liquid-btn text-slate-900 dark:text-white'
     : 'vesper-glass-subtle text-slate-800 dark:text-zinc-100';
 
   const topHeaderBar = (
@@ -1057,14 +1101,16 @@ export const NowPlayingView = memo(function NowPlayingView({
       </button>
 
       <div className="flex items-center gap-2">
-        <UsbHqBadge
-          dac={dac}
-          dsp={dsp}
-          track={track}
-          usbDacConnected={usbDacConnected}
-          accentColor={accentColor}
-          onClick={onOpenDacPanel}
-        />
+        {!isMinimalUi && (
+          <UsbHqBadge
+            dac={dac}
+            dsp={dsp}
+            track={track}
+            usbDacConnected={usbDacConnected}
+            accentColor={accentColor}
+            onClick={onOpenDacPanel}
+          />
+        )}
 
         {showHeaderLayoutButton && onChangePlayerLayout && (
           <button
@@ -1075,12 +1121,16 @@ export const NowPlayingView = memo(function NowPlayingView({
             title={`Player Interface: ${activeLayoutOption.name}`}
             className={`flex h-11 items-center gap-2 rounded-full px-3.5 text-xs font-semibold transition-opacity hover:opacity-85 ${headerPillBtnClass}`}
           >
-            <LayoutGrid className="h-4 w-4 shrink-0" style={{ color: accentColor }} aria-hidden="true" />
+            <LayoutGrid
+              className="h-4 w-4 shrink-0"
+              style={!isGlassTheme && !isPosterDarkHeader ? { color: accentColor } : undefined}
+              aria-hidden="true"
+            />
             <span className="hidden sm:inline">{activeLayoutOption.name}</span>
           </button>
         )}
 
-        {onOpenPocketGuard && (
+        {!isMinimalUi && onOpenPocketGuard && (
           <button
             type="button"
             onClick={onOpenPocketGuard}
@@ -1088,7 +1138,11 @@ export const NowPlayingView = memo(function NowPlayingView({
             title="Pocket Touch Guard"
             className={`flex h-11 w-11 items-center justify-center rounded-full transition-opacity hover:opacity-85 ${headerPillBtnClass}`}
           >
-            <Lock className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
+            <Lock
+              className="h-4 w-4"
+              style={!isGlassTheme && !isPosterDarkHeader ? { color: accentColor } : undefined}
+              aria-hidden="true"
+            />
           </button>
         )}
 
@@ -1108,18 +1162,28 @@ export const NowPlayingView = memo(function NowPlayingView({
           title={getSystemAudioEffectsInfo()?.panelTitle ?? 'Phone System EQ'}
           className={`flex h-11 w-11 items-center justify-center rounded-full transition-opacity hover:opacity-85 ${headerPillBtnClass}`}
         >
-          <Sliders className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
+          <Sliders
+            className="h-4 w-4"
+            style={!isGlassTheme && !isPosterDarkHeader ? { color: accentColor } : undefined}
+            aria-hidden="true"
+          />
         </button>
 
-        <button
-          type="button"
-          onClick={() => setShareCardOpen(true)}
-          aria-label="Create lyric and track poster share card"
-          title="Share Poster Card"
-          className={`flex h-11 w-11 items-center justify-center rounded-full transition-opacity hover:opacity-85 ${headerPillBtnClass}`}
-        >
-          <Share2 className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
-        </button>
+        {!isMinimalUi && (
+          <button
+            type="button"
+            onClick={() => setShareCardOpen(true)}
+            aria-label="Create lyric and track poster share card"
+            title="Share Poster Card"
+            className={`flex h-11 w-11 items-center justify-center rounded-full transition-opacity hover:opacity-85 ${headerPillBtnClass}`}
+          >
+            <Share2
+              className="h-4 w-4"
+              style={!isGlassTheme && !isPosterDarkHeader ? { color: accentColor } : undefined}
+              aria-hidden="true"
+            />
+          </button>
+        )}
 
         <button
           type="button"
@@ -1132,7 +1196,11 @@ export const NowPlayingView = memo(function NowPlayingView({
           title="Controls, Lyrics, Queue, Recent & Track Info"
           className={`flex h-11 w-11 items-center justify-center rounded-full transition-opacity hover:opacity-85 ${headerPillBtnClass}`}
         >
-          <Info className="h-5 w-5" style={{ color: accentColor }} aria-hidden="true" />
+          <Info
+            className="h-5 w-5"
+            style={!isGlassTheme && !isPosterDarkHeader ? { color: accentColor } : undefined}
+            aria-hidden="true"
+          />
         </button>
       </div>
       {systemEqNotice && (
@@ -1265,7 +1333,7 @@ export const NowPlayingView = memo(function NowPlayingView({
                   >
                     {routeLine}
                   </span>
-                  {allowCoverLyrics && !showArtworkLyrics && (
+                  {!isMinimalUi && allowCoverLyrics && !showArtworkLyrics && (
                     <span className="font-mono text-[11px] text-white/65 shrink-0">
                       Tap Cover Lyrics · 2x Play
                     </span>
@@ -1717,33 +1785,39 @@ export const NowPlayingView = memo(function NowPlayingView({
             {layoutQuickDock}
 
             <div className="mx-auto flex w-full max-w-xl flex-1 flex-col items-center justify-center px-5 sm:px-8 py-4 gap-6 sm:gap-7">
-              {/* Floating Center Art with Seamless Multi-Stop Radial Aura Glow (zero visible boundary edge) */}
+              {/* Floating Center Art with Seamless Multi-Stop Radial Aura Glow (hidden in Minimal UI or Live Mesh mode) */}
               <div className="relative flex items-center justify-center">
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute -inset-28 sm:-inset-36 transition-[opacity,transform] duration-700"
-                  style={{
-                    opacity: isPlaying ? (isMaterial ? 0.42 : 0.68) : isMaterial ? 0.24 : 0.42,
-                    transform: isPlaying ? 'scale(1.04)' : 'scale(0.96)',
-                    background: `radial-gradient(circle closest-side, ${palettePrimary}7a 0%, ${paletteSecondary}42 32%, ${palettePrimary}1a 56%, ${palettePrimary}08 74%, transparent 100%)`,
-                  }}
-                />
+                {!isMinimalUi && !isMeshWaveBackdrop && (
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -inset-28 sm:-inset-36 transition-[opacity,transform] duration-700"
+                    style={{
+                      opacity: isPlaying ? (isMaterial ? 0.44 : 0.72) : isMaterial ? 0.24 : 0.42,
+                      transform: isPlaying ? 'scale(1.05)' : 'scale(0.95)',
+                      background: `radial-gradient(circle closest-side, ${palettePrimary}85 0%, ${paletteSecondary}46 32%, ${palettePrimary}1e 56%, ${palettePrimary}08 74%, transparent 100%)`,
+                    }}
+                  />
+                )}
                 {renderInteractiveCoverButton(
-                  'relative h-64 w-64 sm:h-80 sm:w-80 rounded-[2rem] shadow-2xl shadow-black/40 dark:shadow-black/70 ring-1 ring-white/15 bg-zinc-950'
+                  `relative h-[272px] w-[272px] sm:h-[328px] sm:w-[328px] rounded-[2.1rem] ${
+                    isMinimalUi
+                      ? 'shadow-lg ring-1 ring-black/10 dark:ring-white/15'
+                      : 'shadow-[0_28px_60px_-18px_rgba(0,0,0,0.55)] dark:shadow-[0_30px_68px_-16px_rgba(0,0,0,0.8)] ring-1 ring-white/20'
+                  } bg-zinc-950`
                 )}
               </div>
 
               {/* Track Metadata */}
-              <div className="w-full text-center space-y-1.5">
-                <div className="font-mono text-xs font-semibold truncate" style={{ color: accentColor }}>
+              <div className="w-full text-center space-y-1.5 px-1">
+                <div className="font-mono text-[11px] font-semibold tracking-wide truncate" style={{ color: accentColor }}>
                   {routeLine}
                   {dsp.playbackSpeed !== 1 ? ` · ${dsp.playbackSpeed.toFixed(2)}x` : ''}
                 </div>
-                {renderMarqueeTitle('text-center', 'text-2xl sm:text-3xl')}
-                <p className="text-sm text-slate-600 dark:text-zinc-300 truncate">
+                {renderMarqueeTitle('text-center', 'text-2xl sm:text-[30px]')}
+                <p className="text-sm text-slate-600 dark:text-zinc-300/95 truncate">
                   {track.artist} · {track.album} ({track.year})
                 </p>
-                <div className="font-mono text-xs tabular-nums text-slate-500 dark:text-zinc-400 truncate">
+                <div className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-zinc-400 truncate">
                   {specLine}
                 </div>
               </div>
@@ -1751,7 +1825,7 @@ export const NowPlayingView = memo(function NowPlayingView({
               {/* Docked Pure Transport Console */}
               <div
                 onClick={handleControlCardTapToDismissLyrics}
-                className={`w-full rounded-[28px] p-4 sm:p-5 space-y-4 ${
+                className={`w-full rounded-[30px] p-4 sm:p-5 space-y-4 ${
                   isMaterial ? 'border border-[var(--mat-border)]' : 'vesper-glass'
                 }`}
                 style={isMaterial ? { backgroundColor: 'var(--mat-card)' } : undefined}

@@ -106,12 +106,25 @@ class VesperAudioEngine {
   private reverbWetGain: GainNode | null = null;
   private reverbConvolver: ConvolverNode | null = null;
   private activeReverbImpulseKey: string | null = null;
+  private nightCompressorNode: DynamicsCompressorNode | null = null;
+  private nightMakeupGain: GainNode | null = null;
   private limiterNode: DynamicsCompressorNode | null = null;
   private masterGain: GainNode | null = null;
   private analyser: AnalyserNode | null = null;
   private vuSplitter: ChannelSplitterNode | null = null;
   private vuAnalyserL: AnalyserNode | null = null;
   private vuAnalyserR: AnalyserNode | null = null;
+
+  // Non-destructive read-only side-chain analyzer for Web Pure Mode (never touches pureMediaEl bit-exact path)
+  private pureTapEl: HTMLAudioElement | null = null;
+  private pureTapSource: MediaElementAudioSourceNode | null = null;
+  private pureTapAnalyser: AnalyserNode | null = null;
+  private pureTapVuSplitter: ChannelSplitterNode | null = null;
+  private pureTapVuL: AnalyserNode | null = null;
+  private pureTapVuR: AnalyserNode | null = null;
+  private pureTapSilentSink: GainNode | null = null;
+  private pureTapSrc: string | null = null;
+  private pureTapSyncError = false;
 
   private pureMediaEl: HTMLAudioElement | null = null;
   private dspMediaEl: HTMLAudioElement | null = null;
@@ -146,11 +159,11 @@ class VesperAudioEngine {
   private standbySrc: string | null = null;
   private gaplessPlaybackEnabled = true;
   private skipSilenceEnabled = false;
+  private smoothPlayPauseFadeEnabled = true;
+  private pauseFadeTimer: number | null = null;
   private ignoreAudioFocusEnabled = true;
   private otherAppAudioModeSetting: OtherAppAudioMode = 'ignore';
   private lastNativePollMs = 0;
-  private trailingSilenceStartMs: number | null = null;
-  private lastLeadingSkipAtMs = 0;
   private sleepFadeFactor = 1.0;
   private focusDuckFactor = 1.0;
   private lastActiveDac: DacDeviceProfile | null = null;
@@ -348,43 +361,8 @@ class VesperAudioEngine {
       if (kind === 'pure' && el !== this.pureMediaEl) return;
       if (this.isDemoLoop) return;
       const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : null;
-      if (
-        kind === 'dsp' &&
-        this.skipSilenceEnabled &&
-        this.isPlaying &&
-        dur !== null &&
-        dur > 14 &&
-        this.vuAnalyserL &&
-        this.vuAnalyserR
-      ) {
-        const nowMs = performance.now();
-        const levels = this.getStereoLevels();
-        const peakLevel = Math.max(levels.left, levels.right);
-        if (el.currentTime < 5 && peakLevel < 0.0055 && nowMs - this.lastLeadingSkipAtMs > 280) {
-          this.lastLeadingSkipAtMs = nowMs;
-          try {
-            el.currentTime = Math.min(dur - 1, el.currentTime + 0.35);
-          } catch {
-            // Ignore seek failure during buffering
-          }
-        }
-        const remaining = dur - el.currentTime;
-        if (remaining > 0.35 && remaining <= 10.0) {
-          if (peakLevel < 0.0055) {
-            if (this.trailingSilenceStartMs === null) {
-              this.trailingSilenceStartMs = nowMs;
-            } else if (nowMs - this.trailingSilenceStartMs >= 350) {
-              this.trailingSilenceStartMs = null;
-              el.pause();
-              this.callbacks.onEnded?.();
-              return;
-            }
-          } else {
-            this.trailingSilenceStartMs = null;
-          }
-        } else {
-          this.trailingSilenceStartMs = null;
-        }
+      if (kind === 'pure' && this.isPlaying) {
+        this.syncPureTapPositionIfNeeded(el.currentTime);
       }
       this.callbacks.onTimeUpdate?.(el.currentTime, dur);
     });
@@ -394,7 +372,6 @@ class VesperAudioEngine {
       if (kind === 'dsp' && el !== this.dspMediaEl) return;
       if (kind === 'pure' && el !== this.pureMediaEl) return;
       if (this.isDemoLoop) return;
-      this.trailingSilenceStartMs = null;
       this.callbacks.onEnded?.();
     });
 
@@ -575,6 +552,16 @@ class VesperAudioEngine {
       this.reverbConvolver = this.ctx.createConvolver();
       this.reverbConvolver.normalize = true;
 
+      this.nightCompressorNode = this.ctx.createDynamicsCompressor();
+      this.nightCompressorNode.threshold.value = -24;
+      this.nightCompressorNode.knee.value = 18;
+      this.nightCompressorNode.ratio.value = 1;
+      this.nightCompressorNode.attack.value = 0.012;
+      this.nightCompressorNode.release.value = 0.22;
+
+      this.nightMakeupGain = this.ctx.createGain();
+      this.nightMakeupGain.gain.value = 1.0;
+
       this.limiterNode = this.ctx.createDynamicsCompressor();
       this.limiterNode.threshold.value = -0.3;
       this.limiterNode.knee.value = 6;
@@ -586,8 +573,10 @@ class VesperAudioEngine {
       this.masterGain.gain.value = 1.0;
 
       this.analyser = this.ctx.createAnalyser();
-      this.analyser.fftSize = 256;
-      this.analyser.smoothingTimeConstant = 0.82;
+      this.analyser.fftSize = 2048;
+      this.analyser.minDecibels = -84;
+      this.analyser.maxDecibels = -10;
+      this.analyser.smoothingTimeConstant = 0.25;
 
       this.vuSplitter = this.ctx.createChannelSplitter(2);
       this.vuAnalyserL = this.ctx.createAnalyser();
@@ -664,21 +653,142 @@ class VesperAudioEngine {
 
       this.merger.connect(this.panner);
       this.panner.connect(this.reverbDryGain);
-      this.reverbDryGain.connect(this.limiterNode);
+      this.reverbDryGain.connect(this.nightCompressorNode);
       this.panner.connect(this.reverbWetGain);
       this.reverbWetGain.connect(this.reverbConvolver);
-      this.reverbConvolver.connect(this.limiterNode);
-      this.limiterNode.connect(this.masterGain);
+      this.reverbConvolver.connect(this.nightCompressorNode);
+      this.nightCompressorNode.connect(this.nightMakeupGain);
+      this.nightMakeupGain.connect(this.limiterNode);
 
-      this.masterGain.connect(this.analyser);
-      this.masterGain.connect(this.vuSplitter);
+      const silentTapSink = this.ctx.createGain();
+      silentTapSink.gain.value = 0;
+      silentTapSink.connect(this.ctx.destination);
+
+      this.limiterNode.connect(this.masterGain);
+      this.masterGain.connect(this.ctx.destination);
+
+      // Passive pre-volume tap so Live Mesh and dBFS/VU meters never shrink at low listening volume
+      this.limiterNode.connect(this.analyser);
+      this.limiterNode.connect(this.vuSplitter);
       this.vuSplitter.connect(this.vuAnalyserL, 0);
       this.vuSplitter.connect(this.vuAnalyserR, 1);
-      this.analyser.connect(this.ctx.destination);
+      this.analyser.connect(silentTapSink);
+      this.vuAnalyserL.connect(silentTapSink);
+      this.vuAnalyserR.connect(silentTapSink);
 
       return this.ctx;
     } catch {
       return null;
+    }
+  }
+
+  private ensurePureTapChain(): AudioContext | null {
+    const ctx = this.ensureContext();
+    if (!ctx || typeof window === 'undefined') return null;
+    if (!this.pureTapEl) {
+      const tapEl = new Audio();
+      tapEl.preload = 'auto';
+      tapEl.crossOrigin = 'anonymous';
+      tapEl.setAttribute('playsinline', 'true');
+      tapEl.addEventListener('error', () => {
+        this.pureTapSyncError = true;
+      });
+      this.pureTapEl = tapEl;
+    }
+    if (!this.pureTapSilentSink) {
+      this.pureTapSilentSink = ctx.createGain();
+      this.pureTapSilentSink.gain.value = 0;
+      this.pureTapSilentSink.connect(ctx.destination);
+    }
+    if (!this.pureTapAnalyser) {
+      this.pureTapAnalyser = ctx.createAnalyser();
+      this.pureTapAnalyser.fftSize = 2048;
+      this.pureTapAnalyser.minDecibels = -84;
+      this.pureTapAnalyser.maxDecibels = -10;
+      this.pureTapAnalyser.smoothingTimeConstant = 0.25;
+      this.pureTapAnalyser.connect(this.pureTapSilentSink);
+    }
+    if (!this.pureTapVuSplitter) {
+      this.pureTapVuSplitter = ctx.createChannelSplitter(2);
+      this.pureTapVuL = ctx.createAnalyser();
+      this.pureTapVuL.fftSize = 128;
+      this.pureTapVuR = ctx.createAnalyser();
+      this.pureTapVuR.fftSize = 128;
+      this.pureTapVuSplitter.connect(this.pureTapVuL, 0);
+      this.pureTapVuSplitter.connect(this.pureTapVuR, 1);
+      this.pureTapVuL.connect(this.pureTapSilentSink);
+      this.pureTapVuR.connect(this.pureTapSilentSink);
+    }
+    if (!this.pureTapSource && this.pureTapEl) {
+      try {
+        this.pureTapSource = ctx.createMediaElementSource(this.pureTapEl);
+        this.pureTapSource.connect(this.pureTapAnalyser);
+        this.pureTapSource.connect(this.pureTapVuSplitter);
+      } catch {
+        this.pureTapSyncError = true;
+      }
+    }
+    return ctx;
+  }
+
+  private startOrSyncPureTap(src: string | null, startAtSec: number, speed: number, isLoop: boolean): void {
+    if (!src || this.activeMode !== 'pure' || !this.isPlaying) return;
+    const ctx = this.ensurePureTapChain();
+    if (!ctx || !this.pureTapEl) return;
+    const tap = this.pureTapEl;
+    this.pureTapSyncError = false;
+    if (this.pureTapSrc !== src) {
+      this.pureTapSrc = src;
+      tap.src = src;
+    }
+    tap.loop = isLoop;
+    this.applyElementSpeedAndPitch(tap, speed, 0, true);
+    tap.volume = 1.0; // Silent sink at gain=0 mutes actual speaker output while giving full 0dBFS analysis
+    const seekSec = isLoop ? startAtSec % Math.max(1, tap.duration || 12) : startAtSec;
+    if (tap.readyState >= 1) {
+      try {
+        tap.currentTime = Math.max(0, seekSec);
+      } catch {
+        // Ignore seek error while loading
+      }
+    } else {
+      const onMeta = () => {
+        tap.removeEventListener('loadedmetadata', onMeta);
+        if (this.activeMode === 'pure' && this.isPlaying) {
+          const liveNow = this.pureMediaEl && !this.pureMediaEl.paused ? this.pureMediaEl.currentTime : seekSec;
+          try {
+            tap.currentTime = Math.max(0, liveNow);
+          } catch {
+            // Ignore seek failure
+          }
+          void tap.play().catch(() => {});
+        }
+      };
+      tap.addEventListener('loadedmetadata', onMeta);
+    }
+    void tap.play().catch(() => {});
+  }
+
+  private syncPureTapPositionIfNeeded(pureSec: number): void {
+    if (this.activeMode !== 'pure' || !this.isPlaying || !this.pureTapEl || this.pureTapSyncError) return;
+    if (this.pureTapEl.paused && this.pureMediaEl && !this.pureMediaEl.paused) {
+      void this.pureTapEl.play().catch(() => {});
+    }
+    if (this.pureTapEl.readyState >= 1 && Number.isFinite(pureSec)) {
+      const drift = Math.abs((this.pureTapEl.currentTime || 0) - pureSec);
+      if (drift > 0.085) {
+        try {
+          this.pureTapEl.currentTime = Math.max(0, pureSec);
+        } catch {
+          // Ignore seek correction error
+        }
+      }
+    }
+  }
+
+  private stopPureTap(): void {
+    if (this.pureTapEl) {
+      this.pureTapEl.pause();
     }
   }
 
@@ -875,6 +985,7 @@ class VesperAudioEngine {
     if (extraNative?.skipSilence !== undefined) {
       this.skipSilenceEnabled = extraNative.skipSilence;
     }
+    this.smoothPlayPauseFadeEnabled = dsp.smoothPlayPauseFade !== false;
     if (extraNative?.otherAppAudioMode !== undefined || extraNative?.ignoreAudioFocus !== undefined) {
       const resolved = resolveOtherAppAudioMode({
         otherAppAudioMode: extraNative?.otherAppAudioMode,
@@ -920,6 +1031,9 @@ class VesperAudioEngine {
       const resumeTime = this.getLiveTimeSec() ?? 0;
       const shouldResume = this.isPlaying;
       if (currentEl) currentEl.pause();
+      if (desiredMode !== 'pure') {
+        this.stopPureTap();
+      }
       this.activeMode = desiredMode;
       const targetEl =
         desiredMode === 'pure' ? this.ensurePureAudioElement() : this.ensureDspAudioElement();
@@ -950,6 +1064,9 @@ class VesperAudioEngine {
         }
         if (shouldResume) {
           void targetEl.play().catch(() => {});
+          if (desiredMode === 'pure') {
+            this.startOrSyncPureTap(resolved.src, clampedSeek, dsp.playbackSpeed, resolved.isDemoLoop);
+          }
         }
       }
     } else {
@@ -962,6 +1079,9 @@ class VesperAudioEngine {
         0,
         Math.min(1, this.computePureVolume(dac) * this.sleepFadeFactor * this.focusDuckFactor)
       );
+    }
+    if (this.pureTapEl) {
+      this.applyElementSpeedAndPitch(this.pureTapEl, dsp.playbackSpeed, 0, true);
     }
     if (this.dspMediaEl) {
       this.applyElementSpeedAndPitch(
@@ -978,6 +1098,17 @@ class VesperAudioEngine {
     }
 
     if (desiredMode === 'pure') {
+      if (this.isPlaying && this.currentTrack) {
+        const resolvedPure = this.resolveAudioSrc(this.currentTrack);
+        if (resolvedPure) {
+          this.startOrSyncPureTap(
+            resolvedPure.src,
+            this.pureMediaEl?.currentTime ?? 0,
+            dsp.playbackSpeed,
+            resolvedPure.isDemoLoop
+          );
+        }
+      }
       return;
     }
 
@@ -1107,6 +1238,19 @@ class VesperAudioEngine {
         this.reverbWetGain.gain.setTargetAtTime(0, now, 0.04);
       }
     }
+    if (this.nightCompressorNode && this.nightMakeupGain) {
+      if (effective.nightListeningEnabled) {
+        this.nightCompressorNode.threshold.setTargetAtTime(-24, now, 0.03);
+        this.nightCompressorNode.knee.setTargetAtTime(18, now, 0.03);
+        this.nightCompressorNode.ratio.setTargetAtTime(2.6, now, 0.03);
+        this.nightCompressorNode.attack.setTargetAtTime(0.012, now, 0.03);
+        this.nightCompressorNode.release.setTargetAtTime(0.22, now, 0.03);
+        this.nightMakeupGain.gain.setTargetAtTime(1.32, now, 0.03);
+      } else {
+        this.nightCompressorNode.ratio.setTargetAtTime(1, now, 0.03);
+        this.nightMakeupGain.gain.setTargetAtTime(1.0, now, 0.03);
+      }
+    }
     this.limiterNode.ratio.setTargetAtTime(dsp.limiterEnabled ? 4 : 1, now, 0.04);
 
     if (effective.monoMode) {
@@ -1168,8 +1312,6 @@ class VesperAudioEngine {
     this.isPlaying = true;
     this.demoVirtualTimeSec = startAtSec;
     this.lastClockMs = performance.now();
-    this.trailingSilenceStartMs = null;
-    this.lastLeadingSkipAtMs = 0;
     if (options?.gaplessPlayback !== undefined) {
       this.gaplessPlaybackEnabled = options.gaplessPlayback;
     }
@@ -1294,6 +1436,7 @@ class VesperAudioEngine {
       promoted.currentTime = 0;
       this.isDemoLoop = false;
       void promoted.play().catch(() => {});
+      this.startOrSyncPureTap(resolved.src, 0, dsp.playbackSpeed, false);
       notifyNativePlaybackState({ track, isPlaying: true, positionSec: 0 });
       return;
     }
@@ -1358,6 +1501,9 @@ class VesperAudioEngine {
         }
       }
       void el.play().catch(() => {});
+      if (this.activeMode === 'pure') {
+        this.startOrSyncPureTap(resolved.src, startAtSec, dsp.playbackSpeed, resolved.isDemoLoop);
+      }
     }
 
     notifyNativePlaybackState({ track, isPlaying: true, positionSec: startAtSec });
@@ -1381,15 +1527,40 @@ class VesperAudioEngine {
   ): void {
     this.isPlaying = playing;
     this.lastClockMs = performance.now();
+    if (this.pauseFadeTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(this.pauseFadeTimer);
+      this.pauseFadeTimer = null;
+    }
+    this.smoothPlayPauseFadeEnabled = dsp.smoothPlayPauseFade !== false;
+
     if (playing) {
       this.focusDuckFactor = 1.0;
       this.setSleepFadeFactor(1.0);
     }
 
     if (!playing) {
-      // Unconditionally silence BOTH WebAudio <audio> elements AND Android Foreground Service
-      // so background playback can never leak or keep playing on an unselected path.
-      this.stopBothElements();
+      if (
+        this.activeMode === 'dsp' &&
+        this.smoothPlayPauseFadeEnabled &&
+        this.ctx &&
+        this.masterGain &&
+        this.dspMediaEl &&
+        !this.dspMediaEl.paused &&
+        typeof window !== 'undefined'
+      ) {
+        const now = this.ctx.currentTime;
+        this.masterGain.gain.cancelScheduledValues(now);
+        this.masterGain.gain.setTargetAtTime(0.0001, now, 0.02);
+        this.pauseFadeTimer = window.setTimeout(() => {
+          this.pauseFadeTimer = null;
+          if (!this.isPlaying) {
+            this.stopBothElements();
+          }
+        }, 70);
+      } else {
+        // Unconditionally silence BOTH WebAudio <audio> elements AND Android Foreground Service
+        this.stopBothElements();
+      }
       if (this.activeMode === 'native' || hasNativePlaybackEngine()) {
         controlNativePlaybackOnAndroid('pause');
       }
@@ -1426,8 +1597,24 @@ class VesperAudioEngine {
     if (track) {
       const el = this.getActiveElement();
       if (el && el.src && this.currentTrack?.id === track.id) {
+        if (this.activeMode === 'dsp' && this.smoothPlayPauseFadeEnabled && this.ctx && this.masterGain) {
+          const now = this.ctx.currentTime;
+          this.masterGain.gain.cancelScheduledValues(now);
+          this.masterGain.gain.setValueAtTime(0.001, now);
+        }
         this.applyDspAndVolume(track, dsp, dac, options);
         void el.play().catch(() => {});
+        if (this.activeMode === 'pure') {
+          const resolvedPure = this.resolveAudioSrc(track);
+          if (resolvedPure) {
+            this.startOrSyncPureTap(
+              resolvedPure.src,
+              el.currentTime || 0,
+              dsp.playbackSpeed,
+              resolvedPure.isDemoLoop
+            );
+          }
+        }
         notifyNativePlaybackState({
           track,
           isPlaying: true,
@@ -1484,7 +1671,15 @@ class VesperAudioEngine {
     if (!el) return;
     if (this.isDemoLoop) {
       const loopDur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 12;
-      el.currentTime = clamped % loopDur;
+      const loopedTarget = clamped % loopDur;
+      el.currentTime = loopedTarget;
+      if (this.activeMode === 'pure' && this.pureTapEl && this.pureTapEl.readyState >= 1) {
+        try {
+          this.pureTapEl.currentTime = loopedTarget;
+        } catch {
+          // Ignore tap seek error
+        }
+      }
       if (this.isPlaying && el.paused) {
         void el.play().catch(() => {});
       }
@@ -1496,6 +1691,13 @@ class VesperAudioEngine {
         this.pendingWebSeekSec = null;
       } else {
         this.pendingWebSeekSec = clamped;
+      }
+      if (this.activeMode === 'pure' && this.pureTapEl && this.pureTapEl.readyState >= 1) {
+        try {
+          this.pureTapEl.currentTime = clamped;
+        } catch {
+          // Ignore tap seek error
+        }
       }
       if (this.isPlaying && el.paused) {
         void el.play().catch(() => {});
@@ -1605,19 +1807,145 @@ class VesperAudioEngine {
   }
 
   public getSpectrumData(outArray: Uint8Array<ArrayBuffer>): boolean {
-    if (!this.analyser || !this.isPlaying || this.activeMode !== 'dsp') return false;
-    this.analyser.getByteFrequencyData(outArray);
+    if (!this.isPlaying) return false;
+    const activeAnalyser =
+      this.activeMode === 'dsp'
+        ? this.analyser
+        : this.activeMode === 'pure' && !this.pureTapSyncError && this.pureTapEl && !this.pureTapEl.paused
+        ? this.pureTapAnalyser
+        : null;
+    if (!activeAnalyser) return false;
+    activeAnalyser.getByteFrequencyData(outArray);
     let sum = 0;
     for (let i = 0; i < outArray.length; i++) sum += outArray[i];
     return sum / outArray.length > 3;
   }
 
   public getTimeDomainData(outArray: Uint8Array<ArrayBuffer>): boolean {
-    if (!this.analyser || !this.isPlaying || this.activeMode !== 'dsp') return false;
-    this.analyser.getByteTimeDomainData(outArray);
+    if (!this.isPlaying) return false;
+    const activeAnalyser =
+      this.activeMode === 'dsp'
+        ? this.analyser
+        : this.activeMode === 'pure' && !this.pureTapSyncError && this.pureTapEl && !this.pureTapEl.paused
+        ? this.pureTapAnalyser
+        : null;
+    if (!activeAnalyser) return false;
+    activeAnalyser.getByteTimeDomainData(outArray);
     let dev = 0;
     for (let i = 0; i < outArray.length; i++) dev += Math.abs(outArray[i] - 128);
     return dev / outArray.length > 1.5;
+  }
+
+  private extractAnalyzerBands(
+    analyser: AnalyserNode | null,
+    vuL: AnalyserNode,
+    vuR: AnalyserNode
+  ): {
+    left: number;
+    right: number;
+    peakLeft: number;
+    peakRight: number;
+    bass: number;
+    bassPeak: number;
+    vocal: number;
+    highs: number;
+    metered: boolean;
+  } {
+    const bufL = new Uint8Array(vuL.fftSize);
+    const bufR = new Uint8Array(vuR.fftSize);
+    vuL.getByteTimeDomainData(bufL);
+    vuR.getByteTimeDomainData(bufR);
+
+    const calcChannel = (buf: Uint8Array) => {
+      let sq = 0;
+      let peak = 0;
+      for (let i = 0; i < buf.length; i++) {
+        const v = (buf[i] - 128) / 128;
+        const absV = Math.abs(v);
+        if (absV > peak) peak = absV;
+        sq += v * v;
+      }
+      const rms = Math.min(1, Math.sqrt(sq / buf.length));
+      return { rms, peak: Math.min(1, Math.max(rms, peak)) };
+    };
+
+    const chL = calcChannel(bufL);
+    const chR = calcChannel(bufR);
+
+    let bass = (chL.rms + chR.rms) * 0.5;
+    let bassPeak = Math.max(chL.peak, chR.peak);
+    let vocal = bass * 0.85;
+    let highs = bass * 0.45;
+
+    if (analyser) {
+      const bins = new Uint8Array(analyser.frequencyBinCount);
+      analyser.getByteFrequencyData(bins);
+      const sr = this.ctx?.sampleRate ?? 48000;
+      const binHz = sr / Math.max(1, analyser.fftSize);
+
+      // Sub-Bass & Kick (28–115 Hz) with heavy transient peak weighting
+      const bassStart = Math.max(1, Math.min(bins.length - 1, Math.round(28 / binHz)));
+      const bassEnd = Math.max(bassStart, Math.min(bins.length - 1, Math.round(115 / binHz)));
+      let bSum = 0;
+      let bMax = 0;
+      for (let i = bassStart; i <= bassEnd; i++) {
+        const v = Math.pow(bins[i] / 255, 1.45);
+        bSum += v;
+        if (v > bMax) bMax = v;
+      }
+      const bAvg = bSum / Math.max(1, bassEnd - bassStart + 1);
+      bass = Math.min(1, bAvg * 0.45 + bMax * 0.55);
+      bassPeak = Math.min(1, Math.max(bass, bMax * 1.12));
+
+      // Top-8 Vocal Formants (320–3000 Hz) so voice formants shine cleanly without dilution
+      const vocalStart = Math.max(1, Math.min(bins.length - 1, Math.round(320 / binHz)));
+      const vocalEnd = Math.max(vocalStart, Math.min(bins.length - 1, Math.round(3000 / binHz)));
+      let vSum = 0;
+      const topK: number[] = [];
+      for (let i = vocalStart; i <= vocalEnd; i++) {
+        const v = Math.pow(bins[i] / 255, 1.35);
+        vSum += v;
+        if (topK.length < 8) {
+          topK.push(v);
+        } else {
+          let minIdx = 0;
+          for (let k = 1; k < topK.length; k++) {
+            if (topK[k] < topK[minIdx]) minIdx = k;
+          }
+          if (v > topK[minIdx]) topK[minIdx] = v;
+        }
+      }
+      const vAvg = vSum / Math.max(1, vocalEnd - vocalStart + 1);
+      let topSum = 0;
+      for (let k = 0; k < topK.length; k++) topSum += topK[k];
+      const vTopAvg = topK.length > 0 ? topSum / topK.length : vAvg;
+      vocal = Math.min(1, vTopAvg * 0.68 + vAvg * 0.32);
+
+      // Treble & Air Shimmer (4500–12000 Hz)
+      const hiStart = Math.max(1, Math.min(bins.length - 1, Math.round(4500 / binHz)));
+      const hiEnd = Math.max(hiStart, Math.min(bins.length - 1, Math.round(12000 / binHz)));
+      let hSum = 0;
+      let hMax = 0;
+      for (let i = hiStart; i <= hiEnd; i++) {
+        const v = Math.pow(bins[i] / 255, 1.45);
+        hSum += v;
+        if (v > hMax) hMax = v;
+      }
+      const hAvg = hSum / Math.max(1, hiEnd - hiStart + 1);
+      highs = Math.min(1, hAvg * 0.45 + hMax * 0.55);
+    }
+
+    return {
+      left: chL.rms,
+      right: chR.rms,
+      peakLeft: chL.peak,
+      peakRight: chR.peak,
+      bass,
+      bassPeak,
+      vocal,
+      highs,
+      metered: true,
+    };
   }
 
   public getStereoLevels(): {
@@ -1628,17 +1956,18 @@ class VesperAudioEngine {
     bass: number;
     bassPeak: number;
     vocal: number;
+    highs: number;
     metered: boolean;
   } {
     if (!this.isPlaying) {
       this.nativeBass = 0;
       this.nativeBassPeak = 0;
       this.nativeVocal = 0;
-      return { left: 0, right: 0, peakLeft: 0, peakRight: 0, bass: 0, bassPeak: 0, vocal: 0, metered: false };
+      return { left: 0, right: 0, peakLeft: 0, peakRight: 0, bass: 0, bassPeak: 0, vocal: 0, highs: 0, metered: false };
     }
     if (this.activeMode === 'native') {
       const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      if (now - this.lastNativePollMs >= 16) {
+      if (now - this.lastNativePollMs >= 8) {
         this.lastNativePollMs = now;
         const meter = getNativeLiveAudioMeter(this.meshSyncOffsetMs);
         if (meter) {
@@ -1690,6 +2019,12 @@ class VesperAudioEngine {
           }
         }
       }
+      const hasAnyNativeSignal =
+        this.nativeHasLiveMeter || this.nativeRmsL > 0 || this.nativeRmsR > 0 || this.nativePeakL > 0 || this.nativePeakR > 0;
+      const estimatedHighs = Math.min(
+        1,
+        Math.max(0, (this.nativeRmsL + this.nativeRmsR) * 0.45 - this.nativeBass * 0.2)
+      );
       return {
         left: this.nativeRmsL,
         right: this.nativeRmsR,
@@ -1698,78 +2033,36 @@ class VesperAudioEngine {
         bass: this.nativeBass,
         bassPeak: Math.max(this.nativeBass, this.nativeBassPeak),
         vocal: this.nativeVocal,
-        metered: true,
+        highs: estimatedHighs,
+        metered: hasAnyNativeSignal,
       };
     }
+
+    if (this.activeMode === 'pure') {
+      if (
+        !this.pureTapSyncError &&
+        this.pureTapEl &&
+        !this.pureTapEl.paused &&
+        this.pureTapVuL &&
+        this.pureTapVuR
+      ) {
+        if (this.pureMediaEl) {
+          this.syncPureTapPositionIfNeeded(this.pureMediaEl.currentTime);
+        }
+        return this.extractAnalyzerBands(this.pureTapAnalyser, this.pureTapVuL, this.pureTapVuR);
+      }
+      return { left: 0, right: 0, peakLeft: 0, peakRight: 0, bass: 0, bassPeak: 0, vocal: 0, highs: 0, metered: false };
+    }
+
     if (!this.vuAnalyserL || !this.vuAnalyserR || this.activeMode !== 'dsp') {
-      return { left: 0, right: 0, peakLeft: 0, peakRight: 0, bass: 0, bassPeak: 0, vocal: 0, metered: false };
+      return { left: 0, right: 0, peakLeft: 0, peakRight: 0, bass: 0, bassPeak: 0, vocal: 0, highs: 0, metered: false };
     }
-    const bufL = new Uint8Array(this.vuAnalyserL.fftSize);
-    const bufR = new Uint8Array(this.vuAnalyserR.fftSize);
-    this.vuAnalyserL.getByteTimeDomainData(bufL);
-    this.vuAnalyserR.getByteTimeDomainData(bufR);
-
-    const calcChannel = (buf: Uint8Array) => {
-      let sq = 0;
-      let peak = 0;
-      for (let i = 0; i < buf.length; i++) {
-        const v = (buf[i] - 128) / 128;
-        const absV = Math.abs(v);
-        if (absV > peak) peak = absV;
-        sq += v * v;
-      }
-      const rms = Math.min(1, Math.sqrt(sq / buf.length));
-      return { rms, peak: Math.min(1, Math.max(rms, peak)) };
-    };
-
-    const chL = calcChannel(bufL);
-    const chR = calcChannel(bufR);
-
-    let bass = (chL.rms + chR.rms) * 0.5;
-    let bassPeak = Math.max(chL.peak, chR.peak);
-    let vocal = bass * 0.85;
-
-    if (this.analyser) {
-      const bins = new Uint8Array(this.analyser.frequencyBinCount);
-      this.analyser.getByteFrequencyData(bins);
-      const sr = this.ctx?.sampleRate ?? 48000;
-      const binHz = sr / Math.max(1, this.analyser.fftSize);
-      const bassEnd = Math.max(1, Math.min(bins.length - 1, Math.round(160 / binHz)));
-      const vocalStart = Math.max(1, Math.min(bins.length - 1, Math.round(280 / binHz)));
-      const vocalEnd = Math.max(vocalStart, Math.min(bins.length - 1, Math.round(3200 / binHz)));
-      let bSum = 0;
-      let bMax = 0;
-      for (let i = 0; i <= bassEnd; i++) {
-        const v = bins[i] / 255;
-        bSum += v;
-        if (v > bMax) bMax = v;
-      }
-      const bAvg = bSum / Math.max(1, bassEnd + 1);
-      let vSum = 0;
-      for (let i = vocalStart; i <= vocalEnd; i++) {
-        vSum += bins[i] / 255;
-      }
-      const vAvg = vSum / Math.max(1, vocalEnd - vocalStart + 1);
-      bass = Math.min(1, bAvg);
-      bassPeak = Math.min(1, Math.max(bAvg, bMax));
-      vocal = Math.min(1, vAvg);
-    }
-
-    return {
-      left: chL.rms,
-      right: chR.rms,
-      peakLeft: chL.peak,
-      peakRight: chR.peak,
-      bass,
-      bassPeak,
-      vocal,
-      metered: true,
-    };
+    return this.extractAnalyzerBands(this.analyser, this.vuAnalyserL, this.vuAnalyserR);
   }
 
   /**
-   * Returns stereo broadband plus bass-kick (40–150 Hz) and vocal (300–3,200 Hz) energy (0..1)
-   * calibrated for dynamic visual response across both Android native PCM and WebAudio DSP paths.
+   * Returns stereo broadband plus sub-bass kick (28–115 Hz), top-8 vocal formants (320–3,000 Hz),
+   * and highs (4.5–12 kHz) calibrated across Android native PCM, WebAudio DSP, and Web Pure side-chain.
    */
   public getReactiveBeatLevels(nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now()): {
     left: number;
@@ -1777,10 +2070,12 @@ class VesperAudioEngine {
     bass: number;
     bassPeak: number;
     vocal: number;
+    highs: number;
     isPureFallback: boolean;
   } {
+    void nowMs;
     if (!this.isPlaying) {
-      return { left: 0, right: 0, bass: 0, bassPeak: 0, vocal: 0, isPureFallback: false };
+      return { left: 0, right: 0, bass: 0, bassPeak: 0, vocal: 0, highs: 0, isPureFallback: false };
     }
     const stereo = this.getStereoLevels();
     if (stereo.metered) {
@@ -1793,37 +2088,30 @@ class VesperAudioEngine {
         const crest = Math.max(0, Math.min(0.5, (peakDb - rmsDb - 2.0) / 13));
         return Math.min(1, body * 0.76 + crest * 0.58);
       };
-      const bassDyn = toDynamicEnergy(stereo.bass, stereo.bassPeak, -48, 44);
-      const bassPeakDyn = toDynamicEnergy(stereo.bassPeak, stereo.bassPeak, -46, 42);
-      const vocalDyn = toDynamicEnergy(stereo.vocal, stereo.vocal, -54, 48);
       return {
         left: toDynamicEnergy(stereo.left, stereo.peakLeft),
         right: toDynamicEnergy(stereo.right, stereo.peakRight),
-        bass: bassDyn,
-        bassPeak: Math.max(bassDyn, bassPeakDyn),
-        vocal: vocalDyn,
+        bass: stereo.bass,
+        bassPeak: Math.max(stereo.bass, stereo.bassPeak),
+        vocal: stereo.vocal,
+        highs: stereo.highs,
         isPureFallback: false,
       };
     }
-    const tSec = Math.max(0, this.getLiveTimeSec() ?? nowMs / 1000);
-    const rate = Math.max(0.5, Math.min(2.0, this.playbackSpeed || 1));
-    const beatPhase = tSec * 1.9 * rate * Math.PI * 2;
-    const kickEnv = Math.pow(Math.max(0, Math.sin(beatPhase)), 4);
-    const vocalWave = 0.16 + 0.14 * Math.sin(tSec * 0.82 * rate + 0.9);
-    const groove = 0.14 + 0.08 * Math.sin(tSec * 1.1 * rate + 0.5) + kickEnv * 0.28;
-    const pan = 0.06 * Math.sin(tSec * 0.75 * rate);
     return {
-      left: Math.min(0.7, Math.max(0.06, groove + pan)),
-      right: Math.min(0.7, Math.max(0.06, groove - pan)),
-      bass: Math.min(0.75, 0.1 + kickEnv * 0.45),
-      bassPeak: Math.min(0.85, 0.12 + kickEnv * 0.55),
-      vocal: Math.min(0.65, Math.max(0.06, vocalWave)),
+      left: 0,
+      right: 0,
+      bass: 0,
+      bassPeak: 0,
+      vocal: 0,
+      highs: 0,
       isPureFallback: true,
     };
   }
 
   private stopBothElements(): void {
     if (this.pureMediaEl) this.pureMediaEl.pause();
+    if (this.pureTapEl) this.pureTapEl.pause();
     if (this.standbyEl) this.standbyEl.pause();
     if (this.dspMediaEl) this.dspMediaEl.pause();
     if (this.dspStandbyEl) this.dspStandbyEl.pause();

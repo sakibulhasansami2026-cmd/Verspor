@@ -86,5 +86,29 @@
         <action android:name="android.intent.action.MEDIA_BUTTON" />
       </intent-filter>
     </service>
+
+    <receiver
+      android:name="com.vesper.hifi.widget.VesperCompactWidgetProvider"
+      android:exported="true"
+      android:label="Verspor Hi-Fi Compact">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data
+        android:name="android.appwidget.provider"
+        android:resource="@xml/widget_vesper_compact_info" />
+    </receiver>
+
+    <receiver
+      android:name="com.vesper.hifi.widget.VesperCardWidgetProvider"
+      android:exported="true"
+      android:label="Verspor Hi-Fi Card">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data
+        android:name="android.appwidget.provider"
+        android:resource="@xml/widget_vesper_card_info" />
+    </receiver>
   </application>
 </manifest>

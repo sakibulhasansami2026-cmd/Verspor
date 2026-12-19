@@ -49,6 +49,7 @@ import androidx.media.session.MediaButtonReceiver
 import com.vesper.hifi.MainActivity
 import com.vesper.hifi.R
 import com.vesper.hifi.usb.UsbUacHardwareController
+import com.vesper.hifi.widget.VesperWidgetUpdater
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executors
@@ -1683,6 +1684,7 @@ class VesperMediaService : Service() {
     if (specLine.isNotBlank()) {
       lastSpecLine = specLine
     }
+    VesperWidgetUpdater.updateProgressOnly(this, positionMs, durationMs, isPlaying)
 
     if (trackChanged) {
       cachedBitmap = null
@@ -1812,6 +1814,31 @@ class VesperMediaService : Service() {
     lastNotifiedDurationMs = durationMs
     lastNotifiedPlaying = isPlaying
     lastNotifiedArtwork = resolvedArtwork
+
+    val widgetPosMs = if (nativePlaybackActive && isPrepared) {
+      if (usingDspEngine) {
+        dspEngine.getCurrentPositionMs().coerceAtLeast(0L)
+      } else {
+        try {
+          (mediaPlayer?.currentPosition ?: 0).toLong().coerceAtLeast(0L)
+        } catch (_: Exception) {
+          0L
+        }
+      }
+    } else {
+      0L
+    }
+    VesperWidgetUpdater.updateFromPlayback(
+      context = this,
+      title = title,
+      artist = artist,
+      album = album,
+      specLine = lastSpecLine,
+      isPlaying = isPlaying,
+      durationMs = durationMs,
+      positionMs = widgetPosMs,
+      artwork = artwork ?: resolvedArtwork
+    )
   }
 
   private fun buildMediaNotification(
@@ -1990,6 +2017,17 @@ class VesperMediaService : Service() {
     } else {
       notificationManager.cancel(NOTIFICATION_ID)
     }
+    VesperWidgetUpdater.updateFromPlayback(
+      context = this,
+      title = lastTitle,
+      artist = lastArtist,
+      album = lastAlbum,
+      specLine = lastSpecLine,
+      isPlaying = false,
+      durationMs = lastNotifiedDurationMs,
+      positionMs = 0L,
+      artwork = cachedBitmap
+    )
   }
 
   private fun ensureChannel() {

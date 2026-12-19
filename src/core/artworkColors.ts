@@ -180,9 +180,12 @@ export async function extractArtworkPalette(
           ctx.drawImage(img, 0, 0, size, size);
           const data = ctx.getImageData(0, 0, size, size).data;
 
-          // Bin colors into 12 hue buckets + keep track of best vibrant samples
+          // Bin colors into 12 hue buckets + measure overall chromatic richness
           const buckets: Array<{ weight: number; rSum: number; gSum: number; bSum: number }> =
             Array.from({ length: 12 }, () => ({ weight: 0, rSum: 0, gSum: 0, bSum: 0 }));
+          let validPixels = 0;
+          let chromaticPixels = 0;
+          let satSum = 0;
 
           for (let i = 0; i < data.length; i += 4) {
             const a = data[i + 3];
@@ -193,12 +196,24 @@ export async function extractArtworkPalette(
             const { h, s, l } = rgbToHsl(r, g, b);
             // Skip near-black and near-white background pixels unless saturated
             if ((l < 0.08 || l > 0.93) && s < 0.25) continue;
+            validPixels++;
+            satSum += s;
+            if (s >= 0.16) chromaticPixels++;
             const bucketIdx = Math.floor(((h % 360) / 360) * 12) % 12;
-            const weight = 0.25 + s * 1.8 + (1 - Math.abs(l - 0.5)) * 0.6;
+            const weight = (s < 0.12 ? 0.05 : 0.25 + s * 2.0) + (1 - Math.abs(l - 0.5)) * 0.45;
             buckets[bucketIdx].weight += weight;
             buckets[bucketIdx].rSum += r * weight;
             buckets[bucketIdx].gSum += g * weight;
             buckets[bucketIdx].bSum += b * weight;
+          }
+
+          const avgSat = validPixels > 0 ? satSum / validPixels : 0;
+          const chromaticRatio = validPixels > 0 ? chromaticPixels / validPixels : 0;
+          // Pure B&W / grayscale album art (like monochrome photography): avoid magnifying JPEG compression tints
+          if (validPixels > 0 && avgSat < 0.11 && chromaticRatio < 0.14) {
+            const monoFallback = deriveHarmonicPalette(fallbackHex, seedKey || artUrl);
+            resolve(monoFallback);
+            return;
           }
 
           const ranked = buckets
@@ -219,16 +234,21 @@ export async function extractArtworkPalette(
           }
 
           const primary = ranked[0].hex;
-          // Pick secondary with distinct hue bucket distance >= 2 if available
+          const minSecondaryWeight = ranked[0].weight * 0.18;
+          // Pick secondary only if meaningfully present in the cover, else derive harmonic complement
           const secCandidate =
             ranked.find((r) => {
+              if (r.weight < minSecondaryWeight) return false;
               const dist = Math.abs(r.idx - ranked[0].idx);
               return Math.min(dist, 12 - dist) >= 2;
-            }) ?? ranked[1];
+            }) ?? ranked.find((r) => r.hex !== primary && r.weight >= minSecondaryWeight);
           const tertCandidate =
             ranked.find(
-              (r) => r.hex !== primary && (!secCandidate || r.hex !== secCandidate.hex)
-            ) ?? ranked[2];
+              (r) =>
+                r.weight >= minSecondaryWeight * 0.8 &&
+                r.hex !== primary &&
+                (!secCandidate || r.hex !== secCandidate.hex)
+            );
 
           const harmonic = deriveHarmonicPalette(primary);
           resolve({

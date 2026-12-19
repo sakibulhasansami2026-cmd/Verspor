@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ArrowLeft, Check, ChevronRight, Volume2 } from 'lucide-react';
+import { ArrowLeft, Check, ChevronRight, Headphones, Volume2 } from 'lucide-react';
 import { getSystemAudioEffectsInfo, openSystemAudioEffectsPanel } from '../../core/androidBridge';
 import {
   LYRICS_ANIMATION_OPTIONS,
@@ -7,6 +7,7 @@ import {
   resolveOtherAppAudioMode,
 } from '../../core/libraryEngine';
 import type {
+  AmbientSoundClarity,
   AmbientSoundMode,
   CoverArtStyle,
   DacDeviceProfile,
@@ -32,6 +33,7 @@ interface PlaybackSettingsPageProps {
   onSelectRepeatMode: (mode: RepeatMode) => void;
   onOpenEqualizer: () => void;
   onOpenDac: () => void;
+  onOpenEarBalanceTest?: () => void;
   onOpenStats: () => void;
   onBack: () => void;
 }
@@ -88,6 +90,7 @@ export function PlaybackSettingsPage({
   onSelectRepeatMode,
   onOpenEqualizer,
   onOpenDac,
+  onOpenEarBalanceTest,
   onOpenStats,
   onBack,
 }: PlaybackSettingsPageProps) {
@@ -352,7 +355,13 @@ export function PlaybackSettingsPage({
                   max={2.0}
                   step={0.05}
                   value={dsp.playbackSpeed}
-                  onChange={(e) => onUpdateDsp({ playbackSpeed: Number(e.target.value) })}
+                  onChange={(e) => {
+                    const nextSpeed = Number(e.target.value);
+                    onUpdateDsp({
+                      playbackSpeed: nextSpeed,
+                      pureMode: nextSpeed === 1 ? dsp.pureMode : false,
+                    });
+                  }}
                   className="vesper-slider w-full"
                 />
               </div>
@@ -486,6 +495,32 @@ export function PlaybackSettingsPage({
                   </div>
                 )}
               </div>
+
+              {onOpenEarBalanceTest && (
+                <button
+                  type="button"
+                  onClick={onOpenEarBalanceTest}
+                  className="flex w-full items-center justify-between gap-3 pt-4 text-left hover:opacity-90"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl"
+                      style={{ backgroundColor: `${accentColor}20`, color: accentColor }}
+                    >
+                      <Headphones className="h-4 w-4" aria-hidden="true" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                        20s Ear Balance &amp; Treble Test
+                      </div>
+                      <div className="text-xs text-slate-500 dark:text-zinc-400">
+                        Safe L/R tone check to calibrate stereo balance and airy treble tilt
+                      </div>
+                    </div>
+                  </div>
+                  <ChevronRight className="h-4 w-4 shrink-0 text-slate-400 dark:text-zinc-500" aria-hidden="true" />
+                </button>
+              )}
             </div>
           </div>
 
@@ -500,18 +535,20 @@ export function PlaybackSettingsPage({
                   Background Atmosphere (Offline)
                 </div>
                 <div className="text-xs text-slate-500 dark:text-zinc-400">
-                  Mix subtle Rain, Vinyl Crackle, Cafe, or Deep Noise beneath your tracks
+                  Wide stereo Rain, Ocean, Stream, Vinyl, Cafe, or Velvet Noise layered clearly above music
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 {(
                   [
                     { id: 'off', label: 'Off' },
-                    { id: 'rain', label: 'Rain' },
-                    { id: 'vinyl', label: 'Vinyl' },
-                    { id: 'cafe', label: 'Cafe' },
-                    { id: 'brown-noise', label: 'Deep Noise' },
+                    { id: 'rain', label: 'Crisp Rain' },
+                    { id: 'ocean', label: 'Ocean' },
+                    { id: 'stream', label: 'Stream' },
+                    { id: 'vinyl', label: 'Warm Vinyl' },
+                    { id: 'cafe', label: 'Cozy Cafe' },
+                    { id: 'brown-noise', label: 'Velvet Noise' },
                   ] as { id: AmbientSoundMode; label: string }[]
                 ).map((opt) => {
                   const active = (settings.ambientSoundMode ?? 'off') === opt.id;
@@ -534,20 +571,53 @@ export function PlaybackSettingsPage({
               </div>
 
               {settings.ambientSoundMode && settings.ambientSoundMode !== 'off' && (
-                <div className="flex items-center gap-3 pt-1">
-                  <span className="text-xs text-slate-500 dark:text-zinc-400 shrink-0">Ambience Mix</span>
-                  <input
-                    type="range"
-                    aria-label="Ambient soundscape level"
-                    min={5}
-                    max={80}
-                    value={settings.ambientSoundVolumePct ?? 28}
-                    onChange={(e) => onUpdateSettings({ ambientSoundVolumePct: Number(e.target.value) })}
-                    className="vesper-slider flex-1 min-w-0"
-                  />
-                  <span className="font-mono text-xs tabular-nums text-slate-700 dark:text-zinc-200 w-10 text-right">
-                    {settings.ambientSoundVolumePct ?? 28}%
-                  </span>
+                <div className="space-y-3 pt-1">
+                  <div className="flex items-center gap-3">
+                    <span className="text-xs text-slate-500 dark:text-zinc-400 shrink-0">Ambience Mix</span>
+                    <input
+                      type="range"
+                      aria-label="Ambient soundscape level"
+                      min={5}
+                      max={100}
+                      value={settings.ambientSoundVolumePct ?? 42}
+                      onChange={(e) => onUpdateSettings({ ambientSoundVolumePct: Number(e.target.value) })}
+                      className="vesper-slider flex-1 min-w-0"
+                    />
+                    <span className="font-mono text-xs tabular-nums text-slate-700 dark:text-zinc-200 w-10 text-right">
+                      {settings.ambientSoundVolumePct ?? 42}%
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs text-slate-500 dark:text-zinc-400">
+                      Frequency Presence
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {(
+                        [
+                          { id: 'warm', label: 'Warm' },
+                          { id: 'balanced', label: 'Balanced' },
+                          { id: 'crisp', label: 'Crisp Air' },
+                        ] as { id: AmbientSoundClarity; label: string }[]
+                      ).map((tone) => {
+                        const active = (settings.ambientSoundClarity ?? 'crisp') === tone.id;
+                        return (
+                          <button
+                            key={tone.id}
+                            type="button"
+                            onClick={() => onUpdateSettings({ ambientSoundClarity: tone.id })}
+                            style={active ? { backgroundColor: accentColor, color: '#ffffff' } : undefined}
+                            className={`min-h-[32px] rounded-xl px-2.5 text-[11px] font-semibold transition-colors ${
+                              active
+                                ? 'shadow-sm'
+                                : 'border border-slate-200 dark:border-white/[0.1] bg-slate-100/70 dark:bg-white/[0.06] text-slate-700 dark:text-zinc-300'
+                            }`}
+                          >
+                            {tone.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </div>
               )}
             </div>
@@ -671,14 +741,16 @@ export function PlaybackSettingsPage({
 
               <div className="flex items-center justify-between gap-3 pt-4">
                 <div className="min-w-0">
-                  <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">Skip silence</div>
+                  <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                    Skip dead air (Smart Silence Trimmer)
+                  </div>
                   <div className="text-xs text-slate-500 dark:text-zinc-400">
-                    Trim silent lead-in and lead-out gaps when DSP is active
+                    Auto-skip silent intro/outro gaps below -58 / -54 dBFS with zero FLAC/PCM quality loss
                   </div>
                 </div>
                 <GreenSwitch
                   checked={settings.skipSilence}
-                  label="Skip silence"
+                  label="Skip dead air"
                   onToggle={() => onUpdateSettings({ skipSilence: !settings.skipSilence })}
                 />
               </div>
