@@ -32,12 +32,14 @@ import {
 } from './core/artworkColors';
 import {
   checkNativeAudioPermission,
+  engageNativePocketGuardLock,
   getNativeAppVersionInfo,
   getNativeUsbHardwareStatus,
   getPlatformScanMode,
   hasNativePlaybackEngine,
   isAndroidUserAgent,
   notifyNativePlaybackState,
+  releaseNativePocketGuardLock,
   requestNativeAudioPermission,
   requestNativeUsbHardwareAccess,
   saveNativeLocalBackup,
@@ -493,6 +495,8 @@ export default function App() {
     root.classList.toggle('dark', effectiveThemeMode !== 'light');
     root.dataset.appStyle = theme.appStyle;
     root.dataset.noBlur = theme.alwaysUseBlur ? 'false' : 'true';
+    root.dataset.flatLayout = theme.flatLayout ? 'true' : 'false';
+    vesperAudio.setMeshSyncOffsetMs(theme.meshSyncOffsetMs ?? 0);
     root.style.setProperty('--vesper-accent', effectiveAccent);
 
     const isLightMat = effectiveThemeMode === 'light';
@@ -572,6 +576,7 @@ export default function App() {
       alwaysUseBlur: theme.alwaysUseBlur,
       glassOutlines: theme.glassOutlines,
     });
+    root.classList.toggle('vesper-android-webview', hasNativePlaybackEngine());
     root.style.setProperty('--vesper-glass-outline-alpha', String(glassTokens.outlineAlpha));
     root.style.setProperty('--vesper-ui-scale', `${theme.interfaceScalePct}%`);
     root.style.setProperty(
@@ -614,6 +619,8 @@ export default function App() {
     theme.glassClarityPct,
     theme.glassOutlines,
     theme.alwaysUseBlur,
+    theme.flatLayout,
+    theme.meshSyncOffsetMs,
     theme.useSystemFont,
     theme.customFontDataUrl,
     theme.customFontName,
@@ -1501,6 +1508,7 @@ export default function App() {
       } else if (action === 'focus_duck') {
         vesperAudio.setFocusDuckFactor(0.2);
       } else if (action === 'focus_pause') {
+        vesperAudio.setFocusDuckFactor(1.0);
         if (isPlayingRef.current) {
           pausedByWebFocus = true;
           setIsPlaying(false);
@@ -1598,7 +1606,6 @@ export default function App() {
     };
     win.__vesperHandleBack = () => {
       if (pocketGuardOpen) {
-        setPocketGuardOpen(false);
         return true;
       }
       if (pendingLoudStep !== null) {
@@ -1813,29 +1820,90 @@ export default function App() {
     isPlaying,
   ]);
 
-  // Accelerometer Shake-to-Skip listener
+  // Accelerometer Shake-to-Skip listener (gravity-compensated, 2-spike confirmation, configurable sensitivity)
   useEffect(() => {
     if (!persisted.librarySettings.shakeToSkipEnabled || typeof window === 'undefined') {
       return;
     }
-    let lastShakeAt = 0;
+    const sensPct = Math.max(10, Math.min(100, persisted.librarySettings.shakeSensitivityPct ?? 45));
+    // 10% -> 26.4 m/s² (hard shake), 45% -> 20.8 m/s² (firm shake), 100% -> 12.0 m/s² (light shake)
+    const threshold = 28 - (sensPct / 100) * 16;
+
+    let gravX = 0;
+    let gravY = 0;
+    let gravZ = 0;
+    let gravityInitialized = false;
+    let firstPeakAt = 0;
+    let lastPeakAt = 0;
+    let lastSkipAt = 0;
+
     const onMotion = (e: DeviceMotionEvent) => {
-      const acc = e.acceleration ?? e.accelerationIncludingGravity;
-      if (!acc) return;
-      const x = acc.x ?? 0;
-      const y = acc.y ?? 0;
-      const z = acc.z ?? 0;
-      const magnitude = Math.sqrt(x * x + y * y + z * z);
-      const threshold = e.acceleration ? 15 : 22.5;
+      const lin = e.acceleration;
+      const hasLinear =
+        lin !== null &&
+        typeof lin.x === 'number' &&
+        Number.isFinite(lin.x) &&
+        typeof lin.y === 'number' &&
+        Number.isFinite(lin.y) &&
+        typeof lin.z === 'number' &&
+        Number.isFinite(lin.z);
+
+      let ax = 0;
+      let ay = 0;
+      let az = 0;
+
+      if (hasLinear && lin) {
+        ax = lin.x!;
+        ay = lin.y!;
+        az = lin.z!;
+      } else {
+        const gAcc = e.accelerationIncludingGravity;
+        if (
+          !gAcc ||
+          typeof gAcc.x !== 'number' ||
+          !Number.isFinite(gAcc.x) ||
+          typeof gAcc.y !== 'number' ||
+          !Number.isFinite(gAcc.y) ||
+          typeof gAcc.z !== 'number' ||
+          !Number.isFinite(gAcc.z)
+        ) {
+          return;
+        }
+        if (!gravityInitialized) {
+          gravX = gAcc.x;
+          gravY = gAcc.y;
+          gravZ = gAcc.z;
+          gravityInitialized = true;
+          return;
+        }
+        // High-pass isolate user motion by subtracting low-pass gravity estimate
+        gravX = gravX * 0.85 + gAcc.x * 0.15;
+        gravY = gravY * 0.85 + gAcc.y * 0.15;
+        gravZ = gravZ * 0.85 + gAcc.z * 0.15;
+        ax = gAcc.x - gravX;
+        ay = gAcc.y - gravY;
+        az = gAcc.z - gravZ;
+      }
+
+      const magnitude = Math.sqrt(ax * ax + ay * ay + az * az);
+      if (magnitude < threshold) return;
+
       const now = Date.now();
-      if (magnitude >= threshold && now - lastShakeAt > 2200) {
-        lastShakeAt = now;
+      if (now - lastSkipAt < 2500) return;
+      if (now - lastPeakAt < 80) return; // debounce single impulse samples
+      lastPeakAt = now;
+
+      if (firstPeakAt > 0 && now - firstPeakAt <= 550) {
+        firstPeakAt = 0;
+        lastSkipAt = now;
         handleNextRef.current();
+      } else {
+        firstPeakAt = now;
       }
     };
     window.addEventListener('devicemotion', onMotion);
     return () => window.removeEventListener('devicemotion', onMotion);
-  }, [persisted.librarySettings.shakeToSkipEnabled]);
+  }, [persisted.librarySettings.shakeToSkipEnabled, persisted.librarySettings.shakeSensitivityPct]);
 
   const applyValidatedVolumeStep = useCallback(
     (clampedStep: number) => {
@@ -2892,6 +2960,9 @@ export default function App() {
         animationSpeedPct={theme.animationSpeedPct}
         heroAnimations={theme.heroAnimations}
         meshBeatPulse={theme.meshBeatPulse !== false}
+        meshBrightnessPct={theme.meshBrightnessPct ?? 100}
+        meshSensitivityPct={theme.meshSensitivityPct ?? 55}
+        meshSyncOffsetMs={theme.meshSyncOffsetMs ?? 0}
       />
 
       {/* Hidden zero-upload local folder input (Desktop/Browser directory scan) */}
@@ -3199,7 +3270,10 @@ export default function App() {
               onToggleVocalRemover={() =>
                 handleUpdateDsp({ vocalRemoverEnabled: !persisted.dsp.vocalRemoverEnabled })
               }
-              onOpenPocketGuard={() => setPocketGuardOpen(true)}
+              onOpenPocketGuard={() => {
+                setPocketGuardOpen(true);
+                engageNativePocketGuardLock();
+              }}
               onUpdateAmbientSound={(patch) => handleUpdateLibrarySettings(patch)}
               onUpdateDsp={handleUpdateDsp}
               usbDacConnected={isUsbDacConnected}
@@ -3610,7 +3684,13 @@ export default function App() {
           isPlaying={isPlaying}
           currentTimeSec={currentTimeSec}
           accentColor={effectiveAccent}
-          onUnlock={() => setPocketGuardOpen(false)}
+          onTogglePlay={handleTogglePlay}
+          onPrev={handlePrev}
+          onNext={handleNext}
+          onUnlock={() => {
+            setPocketGuardOpen(false);
+            releaseNativePocketGuardLock();
+          }}
         />
       </div>
     </div>

@@ -2,13 +2,11 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
-  Disc3,
   FolderSync,
   Globe,
   Info,
   LayoutGrid,
   Lock,
-  Maximize2,
   Mic2,
   Pause,
   Play,
@@ -399,16 +397,6 @@ export const NowPlayingView = memo(function NowPlayingView({
   };
 
   const activeModeObj = PLAY_MODES.find((m) => m.id === repeatMode) ?? PLAY_MODES[1];
-  const lyricsSourceBadge =
-    track.lyricsSource === 'embedded'
-      ? 'Embedded'
-      : track.lyricsSource === 'sidecar-lrc'
-      ? '.LRC File'
-      : track.lyricsSource === 'online'
-      ? 'Online'
-      : track.lyricsSource === 'manual'
-      ? 'Imported'
-      : 'None';
 
   const handleCoverPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (showArtworkLyrics) return;
@@ -504,42 +492,31 @@ export const NowPlayingView = memo(function NowPlayingView({
     ? 'Phone System EQ'
     : 'Studio DSP';
 
-  const renderLyricsOverlay = (compact = false) => {
+  const handleControlCardTapToDismissLyrics = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!showArtworkLyrics) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, input, select, textarea, a, [role="slider"], #now-playing-seek')) {
+      return;
+    }
+    setShowArtworkLyrics(false);
+  };
+
+  const renderLyricsOverlay = (compact = false, posterStage = false) => {
     if (!allowCoverLyrics || !showArtworkLyrics) return null;
     return (
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`absolute inset-0 z-20 flex flex-col text-white ${compact ? 'p-3' : 'p-4 sm:p-5'}`}
+        className={
+          posterStage
+            ? 'relative z-20 flex h-full w-full max-w-xl flex-col overflow-hidden rounded-3xl border border-white/15 px-5 py-3 text-white shadow-2xl'
+            : `absolute inset-0 z-20 flex flex-col text-white ${compact ? 'px-3 py-2.5' : 'px-4 py-3 sm:px-5 sm:py-4'}`
+        }
         style={{
-          background: `linear-gradient(165deg, rgba(12,14,22,0.72) 0%, ${track.dominantColor}48 52%, rgba(10,12,18,0.92) 100%)`,
+          background: `linear-gradient(165deg, rgba(12,14,22,0.74) 0%, ${track.dominantColor}44 52%, rgba(10,12,18,0.92) 100%)`,
           backdropFilter: isMaterial ? undefined : 'blur(10px)',
         }}
         data-testid="artwork-lyrics-overlay"
       >
-        <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/15 shrink-0">
-          <span className="text-[11px] font-medium tracking-wide text-white/80 truncate">
-            Lyrics · {lyricsSourceBadge}
-          </span>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={onOpenFullLyrics}
-              className="inline-flex items-center gap-1 text-[11px] font-semibold hover:underline"
-              style={{ color: accentColor }}
-            >
-              <Maximize2 className="h-3 w-3" aria-hidden="true" />
-              <span>Full</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowArtworkLyrics(false)}
-              aria-label="Close lyrics overlay and show album cover"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-white/15 text-white hover:bg-white/25 shrink-0"
-            >
-              <X className="h-4 w-4" aria-hidden="true" />
-            </button>
-          </div>
-        </div>
         <div
           ref={artworkScrollRef}
           onWheel={() => {
@@ -548,7 +525,7 @@ export const NowPlayingView = memo(function NowPlayingView({
           onTouchMove={() => {
             artworkUserPauseRef.current = Date.now() + 3000;
           }}
-          className="spotify-lyrics-mask min-h-0 flex-1 overflow-y-auto py-4 pr-1 space-y-2.5"
+          className="spotify-lyrics-mask min-h-0 flex-1 overflow-y-auto py-3 pr-1 space-y-2"
         >
           {lyrics.length > 0 ? (
             lyrics.map((line, idx) => {
@@ -564,7 +541,7 @@ export const NowPlayingView = memo(function NowPlayingView({
                   data-anim={animStyle}
                   data-state={lineState}
                   className={`vesper-lyric-line block w-full text-left rounded-lg px-1.5 py-0.5 font-display ${
-                    compact ? 'text-sm' : 'text-base sm:text-lg'
+                    compact ? 'text-xs sm:text-sm' : 'text-sm sm:text-base'
                   } leading-snug ${isActive ? 'font-bold text-white' : 'font-medium text-white'}`}
                 >
                   {line.words && isActive ? (
@@ -608,16 +585,6 @@ export const NowPlayingView = memo(function NowPlayingView({
               </button>
             </div>
           )}
-        </div>
-        <div className="pt-2 border-t border-white/15 flex items-center justify-between gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => setShowArtworkLyrics(false)}
-            className="inline-flex items-center gap-1 text-[11px] font-medium text-white/80 hover:text-white"
-          >
-            <Disc3 className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Show Cover</span>
-          </button>
         </div>
       </div>
     );
@@ -1274,14 +1241,19 @@ export const NowPlayingView = memo(function NowPlayingView({
                   </div>
                 )}
               </button>
-              {renderLyricsOverlay(false)}
             </div>
 
             {topHeaderBar}
             {layoutQuickDock}
 
-            {/* Spacer pushing poster console to bottom */}
-            <div className="flex-1 min-h-[160px] pointer-events-none" />
+            {/* Bounded Middle Poster Stage (hosts inline lyrics strictly clear of top header & bottom console) */}
+            <div
+              className={`relative z-10 flex-1 min-h-[150px] flex items-stretch justify-center px-5 sm:px-8 py-2.5 overflow-hidden ${
+                allowCoverLyrics && showArtworkLyrics ? 'max-h-[46dvh]' : 'pointer-events-none'
+              }`}
+            >
+              {renderLyricsOverlay(false, true)}
+            </div>
 
             {/* Anchored Bottom Edge Poster Console */}
             <div className="relative z-20 mx-auto w-full max-w-2xl px-5 sm:px-8 pb-6 sm:pb-8 space-y-5">
@@ -1317,6 +1289,7 @@ export const NowPlayingView = memo(function NowPlayingView({
               </div>
 
               <div
+                onClick={handleControlCardTapToDismissLyrics}
                 className={
                   isMaterial
                     ? 'rounded-3xl p-4 border border-[var(--mat-border)] space-y-4'
@@ -1434,8 +1407,10 @@ export const NowPlayingView = memo(function NowPlayingView({
                     {specLine}
                   </div>
                 </div>
-                {renderWaveformScrubber(false)}
-                {renderTransportRow('center', false)}
+                <div onClick={handleControlCardTapToDismissLyrics} className="space-y-4">
+                  {renderWaveformScrubber(false)}
+                  {renderTransportRow('center', false)}
+                </div>
               </div>
             </div>
             <div className="pb-4" />
@@ -1489,7 +1464,7 @@ export const NowPlayingView = memo(function NowPlayingView({
                   }}
                 />
 
-                <div className="space-y-4 pt-1">
+                <div onClick={handleControlCardTapToDismissLyrics} className="space-y-4 pt-1">
                   {renderWaveformScrubber(false)}
                   {renderTransportRow('editorial', false)}
                 </div>
@@ -1530,6 +1505,7 @@ export const NowPlayingView = memo(function NowPlayingView({
                 {/* Right / Bottom Zone: High-DPI Compact Transport Console */}
                 <div className="md:col-span-7">
                   <div
+                    onClick={handleControlCardTapToDismissLyrics}
                     className={`rounded-2xl p-3.5 sm:p-4 space-y-3 ${
                       isMaterial
                         ? 'border border-[var(--mat-border)]'
@@ -1663,8 +1639,10 @@ export const NowPlayingView = memo(function NowPlayingView({
                     {specLine} · {routeLine}
                   </div>
                 </div>
-                {renderWaveformScrubber(false)}
-                {renderTransportRow('deck', false)}
+                <div onClick={handleControlCardTapToDismissLyrics} className="space-y-4">
+                  {renderWaveformScrubber(false)}
+                  {renderTransportRow('deck', false)}
+                </div>
               </div>
             </div>
             <div className="pb-4" />
@@ -1722,7 +1700,7 @@ export const NowPlayingView = memo(function NowPlayingView({
               </div>
 
               {/* Scrubber & Primary Transport */}
-              <div className="space-y-4 pb-2">
+              <div onClick={handleControlCardTapToDismissLyrics} className="space-y-4 pb-2">
                 {renderWaveformScrubber(false)}
                 {renderTransportRow('center', false)}
               </div>
@@ -1739,15 +1717,15 @@ export const NowPlayingView = memo(function NowPlayingView({
             {layoutQuickDock}
 
             <div className="mx-auto flex w-full max-w-xl flex-1 flex-col items-center justify-center px-5 sm:px-8 py-4 gap-6 sm:gap-7">
-              {/* Floating Center Art with Dynamic Radial Aura Glow (WebView hardware-safe, zero blur-3xl clip) */}
+              {/* Floating Center Art with Seamless Multi-Stop Radial Aura Glow (zero visible boundary edge) */}
               <div className="relative flex items-center justify-center">
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute -inset-14 rounded-full transition-[opacity,transform] duration-700"
+                  className="pointer-events-none absolute -inset-28 sm:-inset-36 transition-[opacity,transform] duration-700"
                   style={{
-                    opacity: isPlaying ? (isMaterial ? 0.56 : 0.86) : isMaterial ? 0.34 : 0.52,
-                    transform: isPlaying ? 'scale(1.05) translateZ(0)' : 'scale(0.96) translateZ(0)',
-                    background: `radial-gradient(circle, ${palettePrimary}cc 0%, ${paletteSecondary}75 38%, ${palettePrimary}24 62%, transparent 74%)`,
+                    opacity: isPlaying ? (isMaterial ? 0.42 : 0.68) : isMaterial ? 0.24 : 0.42,
+                    transform: isPlaying ? 'scale(1.04)' : 'scale(0.96)',
+                    background: `radial-gradient(circle closest-side, ${palettePrimary}7a 0%, ${paletteSecondary}42 32%, ${palettePrimary}1a 56%, ${palettePrimary}08 74%, transparent 100%)`,
                   }}
                 />
                 {renderInteractiveCoverButton(
@@ -1772,6 +1750,7 @@ export const NowPlayingView = memo(function NowPlayingView({
 
               {/* Docked Pure Transport Console */}
               <div
+                onClick={handleControlCardTapToDismissLyrics}
                 className={`w-full rounded-[28px] p-4 sm:p-5 space-y-4 ${
                   isMaterial ? 'border border-[var(--mat-border)]' : 'vesper-glass'
                 }`}

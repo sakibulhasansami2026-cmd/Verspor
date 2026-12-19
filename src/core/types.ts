@@ -263,6 +263,10 @@ export interface ThemeSettings {
   customFontDataUrl: string | null;
   heroAnimations: boolean;
   meshBeatPulse?: boolean;
+  meshBrightnessPct?: number; // 20..160
+  meshSensitivityPct?: number; // 10..100
+  meshSyncOffsetMs?: number; // -150..350
+  flatLayout?: boolean;
   animationSpeedPct: number; // 50..150
   interfaceScalePct: number; // 85..110
   backgroundStyle?: BackgroundStyle;
@@ -335,6 +339,7 @@ export interface LibrarySettings {
   ambientSoundMode?: AmbientSoundMode;
   ambientSoundVolumePct?: number; // 0..80
   shakeToSkipEnabled?: boolean;
+  shakeSensitivityPct?: number; // 10..100
 }
 
 export interface FolderNode {

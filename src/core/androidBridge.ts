@@ -57,6 +57,18 @@ export interface NativePlaybackSnapshot {
   peakR?: number;
 }
 
+export interface LiveAudioMeterSample {
+  active: boolean;
+  rmsL: number;
+  rmsR: number;
+  peakL: number;
+  peakR: number;
+  bass: number;
+  bassPeak: number;
+  vocal: number;
+  outputLatencyMs: number;
+}
+
 export interface NativeUsbHardwareStatus {
   usbConnected: boolean;
   usbExclusive: boolean;
@@ -114,6 +126,7 @@ export interface VesperAndroidBridgeApi {
   ) => boolean;
   controlNativePlayback?: (action: string, value: number, extraJson: string) => boolean;
   getNativePlaybackSnapshot?: () => string;
+  getLiveAudioMeter?: (extraOffsetMs: number) => string;
   getAppVersionInfo?: () => string;
   downloadAndInstallApk?: (apkUrl: string, versionName: string) => boolean;
   openSystemAudioEffects?: () => boolean;
@@ -128,6 +141,8 @@ export interface VesperAndroidBridgeApi {
   fetchHttpsGetAsync?: (requestId: string, url: string) => void;
   saveTextDownloadFile?: (content: string, fileName: string, subFolder: string, mimeType: string) => string;
   shareTextFile?: (content: string, fileName: string, title: StringOrStr, mimeType: string) => boolean;
+  engagePocketGuardLock?: () => boolean;
+  releasePocketGuardLock?: () => void;
 }
 
 type StringOrStr = string;
@@ -462,6 +477,35 @@ export function getNativePlaybackSnapshot(): NativePlaybackSnapshot | null {
   }
 }
 
+export function getNativeLiveAudioMeter(extraOffsetMs = 0): LiveAudioMeterSample | null {
+  const bridge = getAndroidBridge();
+  if (!bridge?.getLiveAudioMeter) return null;
+  try {
+    const safeOffset = Math.max(-150, Math.min(350, Math.round(Number(extraOffsetMs) || 0)));
+    const raw = bridge.getLiveAudioMeter(safeOffset);
+    const parsed = JSON.parse(raw) as Partial<LiveAudioMeterSample>;
+    if (!parsed || typeof parsed.active !== 'boolean') return null;
+    const clamp01 = (v: unknown) =>
+      typeof v === 'number' && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0;
+    return {
+      active: parsed.active,
+      rmsL: clamp01(parsed.rmsL),
+      rmsR: clamp01(parsed.rmsR),
+      peakL: clamp01(parsed.peakL),
+      peakR: clamp01(parsed.peakR),
+      bass: clamp01(parsed.bass),
+      bassPeak: clamp01(parsed.bassPeak),
+      vocal: clamp01(parsed.vocal),
+      outputLatencyMs:
+        typeof parsed.outputLatencyMs === 'number' && Number.isFinite(parsed.outputLatencyMs)
+          ? Math.max(0, Math.round(parsed.outputLatencyMs))
+          : 32,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function notifyNativePlaybackState(params: {
   track: Track | null;
   isPlaying: boolean;
@@ -788,4 +832,25 @@ export function shareNativeTextFile(params: {
     return false;
   }
 }
+
+export function engageNativePocketGuardLock(): boolean {
+  const bridge = getAndroidBridge();
+  if (!bridge?.engagePocketGuardLock) return false;
+  try {
+    return Boolean(bridge.engagePocketGuardLock());
+  } catch {
+    return false;
+  }
+}
+
+export function releaseNativePocketGuardLock(): void {
+  const bridge = getAndroidBridge();
+  if (!bridge?.releasePocketGuardLock) return;
+  try {
+    bridge.releasePocketGuardLock();
+  } catch {
+    // Ignore bridge error
+  }
+}
+
 

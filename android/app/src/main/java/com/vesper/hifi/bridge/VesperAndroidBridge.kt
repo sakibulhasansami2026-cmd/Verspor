@@ -41,6 +41,9 @@ class VesperAndroidBridge(
   ) -> Boolean,
   private val onControlNativePlayback: (action: String, value: Double, extraJson: String) -> Boolean,
   private val onGetNativeSnapshot: () -> String,
+  private val onGetLiveAudioMeter: (extraOffsetMs: Int) -> String = {
+    "{\"active\":false,\"rmsL\":0,\"rmsR\":0,\"peakL\":0,\"peakR\":0,\"bass\":0,\"bassPeak\":0,\"vocal\":0,\"outputLatencyMs\":32}"
+  },
   private val onRequestUsbPermission: (UsbDevice) -> Unit,
   private val onDownloadAndInstallApk: (apkUrl: String, versionName: String) -> Boolean,
   private val onSetHardwareVolume: (step100: Int, vendorId: Int, productId: Int, exclusive: Boolean) -> Int,
@@ -58,7 +61,9 @@ class VesperAndroidBridge(
   private val onSyncSystemBars: (bgHex: String, isLight: Boolean) -> Unit = { _, _ -> },
   private val onFetchHttpsGetAsync: (requestId: String, url: String) -> Unit = { _, _ -> },
   private val onSaveTextDownloadFile: (content: String, fileName: String, subFolder: String, mimeType: String) -> String = { _, _, _, _ -> "{\"ok\":false}" },
-  private val onShareTextFile: (content: String, fileName: String, title: String, mimeType: String) -> Boolean = { _, _, _, _ -> false }
+  private val onShareTextFile: (content: String, fileName: String, title: String, mimeType: String) -> Boolean = { _, _, _, _ -> false },
+  private val onEngagePocketGuardLock: () -> Boolean = { false },
+  private val onReleasePocketGuardLock: () -> Unit = {}
 ) {
   @JavascriptInterface
   fun hasAudioPermission(): Boolean {
@@ -292,6 +297,11 @@ class VesperAndroidBridge(
   }
 
   @JavascriptInterface
+  fun getLiveAudioMeter(extraOffsetMs: Int): String {
+    return onGetLiveAudioMeter(extraOffsetMs)
+  }
+
+  @JavascriptInterface
   fun updateMediaNotification(payloadJson: String) {
     try {
       onUpdateMediaNotification(JSONObject(payloadJson))
@@ -392,6 +402,16 @@ class VesperAndroidBridge(
   @JavascriptInterface
   fun shareTextFile(content: String, fileName: String, title: String, mimeType: String): Boolean {
     return onShareTextFile(content, fileName, title, mimeType)
+  }
+
+  @JavascriptInterface
+  fun engagePocketGuardLock(): Boolean {
+    return onEngagePocketGuardLock()
+  }
+
+  @JavascriptInterface
+  fun releasePocketGuardLock() {
+    onReleasePocketGuardLock()
   }
 
   private fun isUsbAudioDevice(udev: UsbDevice): Boolean {

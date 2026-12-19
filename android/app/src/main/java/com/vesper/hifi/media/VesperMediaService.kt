@@ -129,6 +129,7 @@ class VesperMediaService : Service() {
   private var userPausedExplicitly: Boolean = false
   private var pausedByTransientFocus: Boolean = false
   private var audioFocusGranted: Boolean = false
+  private var audioFocusBuiltForPause: Boolean? = null
 
   private var volumeProvider: VolumeProviderCompat? = null
   private var remoteVolumeRoutingActive: Boolean = false
@@ -658,13 +659,16 @@ class VesperMediaService : Service() {
             ignoreAudioFocus = obj.optBoolean("ignoreAudioFocus", ignoreAudioFocus)
             otherAppAudioMode = if (ignoreAudioFocus) "ignore" else "pause"
           }
-          if (resolveFocusMode() == "ignore") {
+          if (resolveFocusMode() != "duck") {
             duckedByFocus = false
             dspEngine.setDuckGainFactor(1.0)
             try {
               mediaPlayer?.setVolume(1f, 1f)
             } catch (_: Exception) {
             }
+          }
+          if (audioFocusGranted && audioFocusBuiltForPause != (resolveFocusMode() == "pause")) {
+            requestAudioFocus()
           }
           currentDspConfig = VesperPcmDspEngine.parseDspConfig(obj).copy(
             pureMode = pureMode,
@@ -875,6 +879,13 @@ class VesperMediaService : Service() {
       .put("peakL", peak.first)
       .put("peakR", peak.second)
       .toString()
+  }
+
+  fun getLiveAudioMeterJson(extraOffsetMs: Int = 0): String {
+    if (!nativePlaybackActive || !usingDspEngine || !isPrepared || !desiredPlaying) {
+      return "{\"active\":false,\"rmsL\":0,\"rmsR\":0,\"peakL\":0,\"peakR\":0,\"bass\":0,\"bassPeak\":0,\"vocal\":0,\"outputLatencyMs\":32}"
+    }
+    return dspEngine.getLiveAudioMeterJson(extraOffsetMs)
   }
 
   private fun currentTrack(): NativeTrack? = queue.getOrNull(currentIndex)
@@ -1890,8 +1901,15 @@ class VesperMediaService : Service() {
   }
 
   private fun requestAudioFocus() {
+    val wantsPauseWhenDucked = resolveFocusMode() == "pause"
     val res = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-      if (audioFocusRequest == null) {
+      if (audioFocusRequest == null || audioFocusBuiltForPause != wantsPauseWhenDucked) {
+        audioFocusRequest?.let { prev ->
+          try {
+            audioManager.abandonAudioFocusRequest(prev)
+          } catch (_: Exception) {
+          }
+        }
         audioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
           .setAudioAttributes(
             AudioAttributes.Builder()
@@ -1899,10 +1917,11 @@ class VesperMediaService : Service() {
               .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
               .build()
           )
-          .setWillPauseWhenDucked(false)
+          .setWillPauseWhenDucked(wantsPauseWhenDucked)
           .setAcceptsDelayedFocusGain(true)
           .setOnAudioFocusChangeListener(audioFocusListener, mainHandler)
           .build()
+        audioFocusBuiltForPause = wantsPauseWhenDucked
       }
       audioFocusRequest?.let { audioManager.requestAudioFocus(it) } ?: AudioManager.AUDIOFOCUS_REQUEST_FAILED
     } else {

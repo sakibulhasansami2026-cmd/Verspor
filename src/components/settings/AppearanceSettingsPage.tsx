@@ -976,24 +976,118 @@ export function AppearanceSettingsPage({
               </p>
 
               {(theme.backgroundStyle ?? 'ambient') === 'mesh-wave' && (
-                <div className="flex items-center justify-between gap-3 border-t border-slate-200/70 dark:border-white/[0.06] pt-3.5">
-                  <div className="min-w-0">
-                    <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
-                      Beat-reactive mesh pulse
+                <div className="space-y-4 border-t border-slate-200/70 dark:border-white/[0.06] pt-3.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                        Beat-reactive mesh pulse
+                      </div>
+                      <div className="text-xs text-slate-500 dark:text-zinc-400">
+                        Turn off for calm motion without pulsing to audio beats
+                      </div>
                     </div>
-                    <div className="text-xs text-slate-500 dark:text-zinc-400">
-                      Turn off for calm motion without pulsing to audio beats
+                    <GreenSwitch
+                      checked={theme.meshBeatPulse !== false}
+                      label="Beat-reactive mesh pulse"
+                      onToggle={() =>
+                        onUpdateTheme({ meshBeatPulse: !(theme.meshBeatPulse !== false) })
+                      }
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex justify-between text-xs">
+                      <span className="text-slate-700 dark:text-zinc-300">Live Mesh brightness</span>
+                      <span className="font-mono tabular-nums text-slate-500 dark:text-zinc-400">
+                        {theme.meshBrightnessPct ?? 100}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="Live Mesh brightness"
+                      min={20}
+                      max={160}
+                      step={5}
+                      value={theme.meshBrightnessPct ?? 100}
+                      onChange={(e) => onUpdateTheme({ meshBrightnessPct: Number(e.target.value) })}
+                      className="vesper-slider w-full"
+                    />
+                    <div className="flex justify-between text-[11px] text-slate-500 dark:text-zinc-400">
+                      <span>Subtle (20%)</span>
+                      <span>Vivid (160%)</span>
                     </div>
                   </div>
-                  <GreenSwitch
-                    checked={theme.meshBeatPulse !== false}
-                    label="Beat-reactive mesh pulse"
-                    onToggle={() =>
-                      onUpdateTheme({ meshBeatPulse: !(theme.meshBeatPulse !== false) })
-                    }
-                  />
+
+                  {theme.meshBeatPulse !== false && (
+                    <div className="space-y-1.5">
+                      <div className="flex justify-between text-xs">
+                        <span className="text-slate-700 dark:text-zinc-300">Live Mesh beat sensitivity</span>
+                        <span className="font-mono tabular-nums text-slate-500 dark:text-zinc-400">
+                          {theme.meshSensitivityPct ?? 55}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        aria-label="Live Mesh beat sensitivity"
+                        min={10}
+                        max={100}
+                        step={5}
+                        value={theme.meshSensitivityPct ?? 55}
+                        onChange={(e) => onUpdateTheme({ meshSensitivityPct: Number(e.target.value) })}
+                        className="vesper-slider w-full"
+                      />
+                      <div className="flex justify-between text-[11px] text-slate-500 dark:text-zinc-400">
+                        <span>Calm (heavy kicks)</span>
+                        <span>Very reactive</span>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="space-y-1.5">
+                    <div className="flex justify-between text-xs">
+                      <span className="text-slate-700 dark:text-zinc-300">Visual Sync Offset</span>
+                      <span className="font-mono tabular-nums text-slate-500 dark:text-zinc-400">
+                        {(theme.meshSyncOffsetMs ?? 0) === 0
+                          ? 'Auto (0ms)'
+                          : `${(theme.meshSyncOffsetMs ?? 0) > 0 ? '+' : ''}${theme.meshSyncOffsetMs ?? 0}ms`}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="Visual Sync Offset"
+                      min={-150}
+                      max={350}
+                      step={10}
+                      value={theme.meshSyncOffsetMs ?? 0}
+                      onChange={(e) => onUpdateTheme({ meshSyncOffsetMs: Number(e.target.value) })}
+                      className="vesper-slider w-full"
+                    />
+                    <div className="flex justify-between text-[11px] text-slate-500 dark:text-zinc-400">
+                      <span>−150ms (earlier)</span>
+                      <span>+350ms (delay)</span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+                      Auto-detects Bluetooth/wired latency. Slide + if visuals hit early on TWS earbuds, or − if late.
+                    </p>
+                  </div>
                 </div>
               )}
+
+              <div className="flex items-center justify-between gap-3 border-t border-slate-200/70 dark:border-white/[0.06] pt-3.5">
+                <div className="min-w-0">
+                  <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                    Flat borderless layout
+                  </div>
+                  <div className="text-xs text-slate-500 dark:text-zinc-400">
+                    Remove outer box cards around settings &amp; lists for a clean flat look
+                  </div>
+                </div>
+                <GreenSwitch
+                  checked={Boolean(theme.flatLayout)}
+                  label="Flat borderless layout"
+                  onToggle={() => onUpdateTheme({ flatLayout: !theme.flatLayout })}
+                />
+              </div>
 
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200/70 dark:border-white/[0.06] pt-3.5">
                 <div className="min-w-0">

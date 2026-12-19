@@ -143,6 +143,10 @@ export const DEFAULT_LIBRARY_SETTINGS: LibrarySettings = {
     customFontDataUrl: null,
     heroAnimations: true,
     meshBeatPulse: true,
+    meshBrightnessPct: 100,
+    meshSensitivityPct: 55,
+    meshSyncOffsetMs: 0,
+    flatLayout: false,
     animationSpeedPct: 100,
     interfaceScalePct: 100,
     backgroundStyle: 'ambient',
@@ -202,9 +206,15 @@ export const DEFAULT_LIBRARY_SETTINGS: LibrarySettings = {
   ambientSoundMode: 'off',
   ambientSoundVolumePct: 28,
   shakeToSkipEnabled: false,
+  shakeSensitivityPct: 45,
 };
 
 const DEFAULT_INTERNAL_DAC_ID = 'internal-ldac';
+
+export function sanitizeMeshSyncOffsetMs(raw: unknown): number {
+  const n = Number(raw);
+  return Number.isFinite(n) ? Math.max(-150, Math.min(350, Math.round(n))) : 0;
+}
 
 export function sanitizeDspSettings(
   raw: Partial<DspSettings> | undefined | null,
@@ -315,10 +325,26 @@ export function loadPersistedState(): PersistedState {
         volumeLongPressSkip: parsed.librarySettings?.volumeLongPressSkip ?? false,
         otherAppAudioMode: resolveOtherAppAudioMode(parsed.librarySettings),
         ignoreAudioFocus: resolveOtherAppAudioMode(parsed.librarySettings) === 'ignore',
+        shakeSensitivityPct: Math.max(
+          10,
+          Math.min(100, Number(parsed.librarySettings?.shakeSensitivityPct) || DEFAULT_LIBRARY_SETTINGS.shakeSensitivityPct!)
+        ),
         theme: {
           ...DEFAULT_LIBRARY_SETTINGS.theme,
           ...parsed.librarySettings?.theme,
           meshBeatPulse: parsed.librarySettings?.theme?.meshBeatPulse ?? true,
+          meshBrightnessPct: Math.max(
+            20,
+            Math.min(160, Number(parsed.librarySettings?.theme?.meshBrightnessPct) || 100)
+          ),
+          meshSensitivityPct: Math.max(
+            10,
+            Math.min(100, Number(parsed.librarySettings?.theme?.meshSensitivityPct) || 55)
+          ),
+          meshSyncOffsetMs: sanitizeMeshSyncOffsetMs(
+            parsed.librarySettings?.theme?.meshSyncOffsetMs
+          ),
+          flatLayout: Boolean(parsed.librarySettings?.theme?.flatLayout),
         },
       },
       repeatMode: parsed.repeatMode || 'folder',
@@ -435,12 +461,28 @@ export function parseLocalBackup(
               ...payload.librarySettings,
               otherAppAudioMode: resolvedFocusMode,
               ignoreAudioFocus: resolvedFocusMode === 'ignore',
+              shakeSensitivityPct: Math.max(
+                10,
+                Math.min(100, Number(payload.librarySettings.shakeSensitivityPct) || DEFAULT_LIBRARY_SETTINGS.shakeSensitivityPct!)
+              ),
               theme: {
                 ...DEFAULT_LIBRARY_SETTINGS.theme,
                 ...payload.librarySettings.theme,
                 meshBeatPulse:
                   payload.librarySettings.theme?.meshBeatPulse ??
                   DEFAULT_LIBRARY_SETTINGS.theme.meshBeatPulse,
+                meshBrightnessPct: Math.max(
+                  20,
+                  Math.min(160, Number(payload.librarySettings.theme?.meshBrightnessPct) || 100)
+                ),
+                meshSensitivityPct: Math.max(
+                  10,
+                  Math.min(100, Number(payload.librarySettings.theme?.meshSensitivityPct) || 55)
+                ),
+                meshSyncOffsetMs: sanitizeMeshSyncOffsetMs(
+                  payload.librarySettings.theme?.meshSyncOffsetMs
+                ),
+                flatLayout: Boolean(payload.librarySettings.theme?.flatLayout),
               },
             };
           })()

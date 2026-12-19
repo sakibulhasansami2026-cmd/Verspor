@@ -1144,22 +1144,49 @@ export function PlaybackSettingsPage({
                 />
               </div>
 
-              <div className="flex items-center justify-between gap-3 pt-4">
-                <div className="min-w-0">
-                  <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
-                    Shake phone to skip track
+              <div className="pt-4 space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                      Shake phone to skip track
+                    </div>
+                    <div className="text-xs text-slate-500 dark:text-zinc-400">
+                      Requires two firm shakes within half a second to skip to the next track
+                    </div>
                   </div>
-                  <div className="text-xs text-slate-500 dark:text-zinc-400">
-                    Firmly shake your phone to skip to the next track
-                  </div>
+                  <GreenSwitch
+                    checked={Boolean(settings.shakeToSkipEnabled)}
+                    label="Shake phone to skip next track"
+                    onToggle={() =>
+                      onUpdateSettings({ shakeToSkipEnabled: !settings.shakeToSkipEnabled })
+                    }
+                  />
                 </div>
-                <GreenSwitch
-                  checked={Boolean(settings.shakeToSkipEnabled)}
-                  label="Shake phone to skip next track"
-                  onToggle={() =>
-                    onUpdateSettings({ shakeToSkipEnabled: !settings.shakeToSkipEnabled })
-                  }
-                />
+
+                {settings.shakeToSkipEnabled && (
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-xs">
+                      <span className="text-slate-700 dark:text-zinc-300">Shake sensitivity</span>
+                      <span className="font-mono tabular-nums text-slate-500">
+                        {settings.shakeSensitivityPct ?? 45}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="Shake sensitivity"
+                      min={10}
+                      max={100}
+                      step={5}
+                      value={settings.shakeSensitivityPct ?? 45}
+                      onChange={(e) => onUpdateSettings({ shakeSensitivityPct: Number(e.target.value) })}
+                      className="vesper-slider w-full"
+                    />
+                    <div className="flex justify-between text-[11px] text-slate-500 dark:text-zinc-400">
+                      <span>Hard shake</span>
+                      <span>Lighter shake</span>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="pt-4 space-y-3">
@@ -1181,12 +1208,12 @@ export function PlaybackSettingsPage({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div className="space-y-1">
                       <div className="flex justify-between text-xs">
-                        <span className="text-slate-700 dark:text-zinc-300">Sensitivity</span>
+                        <span className="text-slate-700 dark:text-zinc-300">Beat haptic sensitivity</span>
                         <span className="font-mono tabular-nums text-slate-500">{settings.hapticsSensitivityPct}%</span>
                       </div>
                       <input
                         type="range"
-                        aria-label="Haptics sensitivity"
+                        aria-label="Beat haptic sensitivity"
                         min={10}
                         max={100}
                         step={5}

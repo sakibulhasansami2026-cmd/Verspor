@@ -62,6 +62,20 @@
       </intent-filter>
     </receiver>
 
+    <receiver
+      android:name="com.vesper.hifi.lock.VesperDeviceAdminReceiver"
+      android:description="@string/pocket_guard_admin_desc"
+      android:exported="true"
+      android:label="@string/pocket_guard_admin_label"
+      android:permission="android.permission.BIND_DEVICE_ADMIN">
+      <meta-data
+        android:name="android.app.device_admin"
+        android:resource="@xml/device_admin" />
+      <intent-filter>
+        <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+      </intent-filter>
+    </receiver>
+
     <service
       android:name="com.vesper.hifi.media.VesperMediaService"
       android:exported="false"

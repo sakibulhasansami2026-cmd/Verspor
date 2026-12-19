@@ -74,9 +74,13 @@ export function SignalChainMeter({
     }
 
     let rafId = 0;
+    let lastTickTs = 0;
     let lastUiUpdate = 0;
 
     const tick = (now: number) => {
+      const dtSec = lastTickTs > 0 ? Math.min(0.1, Math.max(0.004, (now - lastTickTs) / 1000)) : 0.016;
+      lastTickTs = now;
+
       const stereo = vesperAudio.getStereoLevels();
       const rawLeftDb = linearToDb(stereo.left);
       const rawRightDb = linearToDb(stereo.right);
@@ -84,21 +88,30 @@ export function SignalChainMeter({
       const rawPeakRightDb = linearToDb(stereo.peakRight);
       const holder = peakHoldRef.current;
 
-      holder.barL = rawLeftDb >= holder.barL ? rawLeftDb : Math.max(rawLeftDb, holder.barL - 0.85);
-      holder.barR = rawRightDb >= holder.barR ? rawRightDb : Math.max(rawRightDb, holder.barR - 0.85);
+      // Frame-rate independent RMS/bar ballistics (fast attack, smooth ~26 dB/s fall)
+      const barFall = dtSec * 26;
+      const barRise = 1 - Math.exp(-dtSec / 0.032);
+      holder.barL = rawLeftDb >= holder.barL
+        ? holder.barL + (rawLeftDb - holder.barL) * barRise
+        : Math.max(rawLeftDb, holder.barL - barFall);
+      holder.barR = rawRightDb >= holder.barR
+        ? holder.barR + (rawRightDb - holder.barR) * barRise
+        : Math.max(rawRightDb, holder.barR - barFall);
 
-      if (rawPeakLeftDb >= holder.l || now - holder.lTs > 1400) {
+      // Peak hold 1.2s, then smooth 14 dB/s fall
+      const peakFall = dtSec * 14;
+      if (rawPeakLeftDb >= holder.l) {
         holder.l = rawPeakLeftDb;
         holder.lTs = now;
-      } else {
-        holder.l = Math.max(rawPeakLeftDb, holder.l - 0.45);
+      } else if (now - holder.lTs > 1200) {
+        holder.l = Math.max(rawPeakLeftDb, holder.l - peakFall);
       }
 
-      if (rawPeakRightDb >= holder.r || now - holder.rTs > 1400) {
+      if (rawPeakRightDb >= holder.r) {
         holder.r = rawPeakRightDb;
         holder.rTs = now;
-      } else {
-        holder.r = Math.max(rawPeakRightDb, holder.r - 0.45);
+      } else if (now - holder.rTs > 1200) {
+        holder.r = Math.max(rawPeakRightDb, holder.r - peakFall);
       }
 
       if (rawPeakLeftDb > -0.35 || rawPeakRightDb > -0.35) {
@@ -106,7 +119,7 @@ export function SignalChainMeter({
       }
       const clippingRisk = now - holder.clipTs < 1800 && holder.clipTs > 0;
 
-      if (now - lastUiUpdate >= 45) {
+      if (now - lastUiUpdate >= 33) {
         lastUiUpdate = now;
         setLevels({
           leftDb: holder.barL,
@@ -181,7 +194,7 @@ export function SignalChainMeter({
         </div>
         <div className="relative h-2.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-black/40 border border-slate-300/60 dark:border-white/[0.08]">
           <div
-            className="h-full rounded-full transition-[width] duration-75"
+            className="h-full rounded-full"
             style={{
               width: `${fillPct}%`,
               background:
@@ -267,6 +280,15 @@ export function SignalChainMeter({
         )}
         {renderChannelBar('CH-L', levels.leftDb, levels.peakLeftDb)}
         {renderChannelBar('CH-R', levels.rightDb, levels.peakRightDb)}
+        <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-slate-400 dark:text-zinc-500 px-0.5 pt-0.5">
+          <span>-60</span>
+          <span>-48</span>
+          <span>-36</span>
+          <span>-24</span>
+          <span>-12</span>
+          <span>-6</span>
+          <span>0</span>
+        </div>
       </div>
     </div>
   );

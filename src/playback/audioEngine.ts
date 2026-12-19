@@ -19,6 +19,7 @@ import type {
 import {
   controlNativePlaybackOnAndroid,
   getAndroidBridge,
+  getNativeLiveAudioMeter,
   getNativePlaybackSnapshot,
   hasNativePlaybackEngine,
   isNativeAndroidMediaUri,
@@ -134,6 +135,12 @@ class VesperAudioEngine {
   private nativeRmsR = 0;
   private nativePeakL = 0;
   private nativePeakR = 0;
+  private nativeBass = 0;
+  private nativeBassPeak = 0;
+  private nativeVocal = 0;
+  private nativeOutputLatencyMs = 32;
+  private nativeHasLiveMeter = false;
+  private meshSyncOffsetMs = 0;
   private standbyEl: HTMLAudioElement | null = null;
   private standbyTrackId: string | null = null;
   private standbySrc: string | null = null;
@@ -164,6 +171,17 @@ class VesperAudioEngine {
     return this.nativeTrackId;
   }
 
+  public setMeshSyncOffsetMs(offsetMs: number): void {
+    const num = Number(offsetMs);
+    this.meshSyncOffsetMs = Number.isFinite(num)
+      ? Math.max(-150, Math.min(350, Math.round(num)))
+      : 0;
+  }
+
+  public getDetectedOutputLatencyMs(): number {
+    return this.nativeOutputLatencyMs;
+  }
+
   public syncNativeSnapshot(snapshot: NativePlaybackSnapshot): void {
     if (!snapshot.nativeActive) return;
     this.activeMode = 'native';
@@ -175,21 +193,23 @@ class VesperAudioEngine {
     if (snapshot.durationSec > 0) {
       this.nativeDurationSec = snapshot.durationSec;
     }
-    if (typeof snapshot.rmsL === 'number' && Number.isFinite(snapshot.rmsL)) {
-      this.nativeRmsL = Math.min(1, Math.max(0, snapshot.rmsL));
-    }
-    if (typeof snapshot.rmsR === 'number' && Number.isFinite(snapshot.rmsR)) {
-      this.nativeRmsR = Math.min(1, Math.max(0, snapshot.rmsR));
-    }
-    if (typeof snapshot.peakL === 'number' && Number.isFinite(snapshot.peakL)) {
-      this.nativePeakL = Math.min(1, Math.max(0, snapshot.peakL));
-    } else if (typeof snapshot.rmsL === 'number' && Number.isFinite(snapshot.rmsL)) {
-      this.nativePeakL = this.nativeRmsL;
-    }
-    if (typeof snapshot.peakR === 'number' && Number.isFinite(snapshot.peakR)) {
-      this.nativePeakR = Math.min(1, Math.max(0, snapshot.peakR));
-    } else if (typeof snapshot.rmsR === 'number' && Number.isFinite(snapshot.rmsR)) {
-      this.nativePeakR = this.nativeRmsR;
+    if (!this.nativeHasLiveMeter) {
+      if (typeof snapshot.rmsL === 'number' && Number.isFinite(snapshot.rmsL)) {
+        this.nativeRmsL = Math.min(1, Math.max(0, snapshot.rmsL));
+      }
+      if (typeof snapshot.rmsR === 'number' && Number.isFinite(snapshot.rmsR)) {
+        this.nativeRmsR = Math.min(1, Math.max(0, snapshot.rmsR));
+      }
+      if (typeof snapshot.peakL === 'number' && Number.isFinite(snapshot.peakL)) {
+        this.nativePeakL = Math.min(1, Math.max(0, snapshot.peakL));
+      } else if (typeof snapshot.rmsL === 'number' && Number.isFinite(snapshot.rmsL)) {
+        this.nativePeakL = this.nativeRmsL;
+      }
+      if (typeof snapshot.peakR === 'number' && Number.isFinite(snapshot.peakR)) {
+        this.nativePeakR = Math.min(1, Math.max(0, snapshot.peakR));
+      } else if (typeof snapshot.rmsR === 'number' && Number.isFinite(snapshot.rmsR)) {
+        this.nativePeakR = this.nativeRmsR;
+      }
     }
     this.lastClockMs = performance.now();
   }
@@ -1490,17 +1510,19 @@ class VesperAudioEngine {
         this.nativePosSec = Math.max(0, snap.positionSec || 0);
         this.lastClockMs = performance.now();
         if (snap.durationSec > 0) this.nativeDurationSec = snap.durationSec;
-        if (typeof snap.rmsL === 'number' && Number.isFinite(snap.rmsL)) {
-          this.nativeRmsL = Math.min(1, Math.max(0, snap.rmsL));
-        }
-        if (typeof snap.rmsR === 'number' && Number.isFinite(snap.rmsR)) {
-          this.nativeRmsR = Math.min(1, Math.max(0, snap.rmsR));
-        }
-        if (typeof snap.peakL === 'number' && Number.isFinite(snap.peakL)) {
-          this.nativePeakL = Math.min(1, Math.max(0, snap.peakL));
-        }
-        if (typeof snap.peakR === 'number' && Number.isFinite(snap.peakR)) {
-          this.nativePeakR = Math.min(1, Math.max(0, snap.peakR));
+        if (!this.nativeHasLiveMeter) {
+          if (typeof snap.rmsL === 'number' && Number.isFinite(snap.rmsL)) {
+            this.nativeRmsL = Math.min(1, Math.max(0, snap.rmsL));
+          }
+          if (typeof snap.rmsR === 'number' && Number.isFinite(snap.rmsR)) {
+            this.nativeRmsR = Math.min(1, Math.max(0, snap.rmsR));
+          }
+          if (typeof snap.peakL === 'number' && Number.isFinite(snap.peakL)) {
+            this.nativePeakL = Math.min(1, Math.max(0, snap.peakL));
+          }
+          if (typeof snap.peakR === 'number' && Number.isFinite(snap.peakR)) {
+            this.nativePeakR = Math.min(1, Math.max(0, snap.peakR));
+          }
         }
         return this.nativePosSec;
       }
@@ -1603,32 +1625,68 @@ class VesperAudioEngine {
     right: number;
     peakLeft: number;
     peakRight: number;
+    bass: number;
+    bassPeak: number;
+    vocal: number;
     metered: boolean;
   } {
     if (!this.isPlaying) {
-      return { left: 0, right: 0, peakLeft: 0, peakRight: 0, metered: false };
+      this.nativeBass = 0;
+      this.nativeBassPeak = 0;
+      this.nativeVocal = 0;
+      return { left: 0, right: 0, peakLeft: 0, peakRight: 0, bass: 0, bassPeak: 0, vocal: 0, metered: false };
     }
     if (this.activeMode === 'native') {
       const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      if (now - this.lastNativePollMs >= 28) {
+      if (now - this.lastNativePollMs >= 16) {
         this.lastNativePollMs = now;
-        const snap = getNativePlaybackSnapshot();
-        if (snap && snap.nativeActive) {
-          if (typeof snap.rmsL === 'number' && Number.isFinite(snap.rmsL)) {
-            this.nativeRmsL = Math.min(1, Math.max(0, snap.rmsL));
-          }
-          if (typeof snap.rmsR === 'number' && Number.isFinite(snap.rmsR)) {
-            this.nativeRmsR = Math.min(1, Math.max(0, snap.rmsR));
-          }
-          if (typeof snap.peakL === 'number' && Number.isFinite(snap.peakL)) {
-            this.nativePeakL = Math.min(1, Math.max(0, snap.peakL));
+        const meter = getNativeLiveAudioMeter(this.meshSyncOffsetMs);
+        if (meter) {
+          this.nativeHasLiveMeter = true;
+          this.nativeOutputLatencyMs = meter.outputLatencyMs;
+          if (meter.active) {
+            this.nativeRmsL = meter.rmsL;
+            this.nativeRmsR = meter.rmsR;
+            this.nativePeakL = Math.max(meter.rmsL, meter.peakL);
+            this.nativePeakR = Math.max(meter.rmsR, meter.peakR);
+            this.nativeBass = meter.bass;
+            this.nativeBassPeak = Math.max(meter.bass, meter.bassPeak);
+            this.nativeVocal = meter.vocal;
           } else {
-            this.nativePeakL = this.nativeRmsL;
+            this.nativeRmsL = 0;
+            this.nativeRmsR = 0;
+            this.nativePeakL = 0;
+            this.nativePeakR = 0;
+            this.nativeBass = 0;
+            this.nativeBassPeak = 0;
+            this.nativeVocal = 0;
           }
-          if (typeof snap.peakR === 'number' && Number.isFinite(snap.peakR)) {
-            this.nativePeakR = Math.min(1, Math.max(0, snap.peakR));
-          } else {
-            this.nativePeakR = this.nativeRmsR;
+        } else {
+          // Graceful fallback for older APK builds without getLiveAudioMeter
+          this.nativeHasLiveMeter = false;
+          const snap = getNativePlaybackSnapshot();
+          if (snap && snap.nativeActive) {
+            if (typeof snap.rmsL === 'number' && Number.isFinite(snap.rmsL)) {
+              this.nativeRmsL = Math.min(1, Math.max(0, snap.rmsL));
+            }
+            if (typeof snap.rmsR === 'number' && Number.isFinite(snap.rmsR)) {
+              this.nativeRmsR = Math.min(1, Math.max(0, snap.rmsR));
+            }
+            if (typeof snap.peakL === 'number' && Number.isFinite(snap.peakL)) {
+              this.nativePeakL = Math.min(1, Math.max(0, snap.peakL));
+            } else {
+              this.nativePeakL = this.nativeRmsL;
+            }
+            if (typeof snap.peakR === 'number' && Number.isFinite(snap.peakR)) {
+              this.nativePeakR = Math.min(1, Math.max(0, snap.peakR));
+            } else {
+              this.nativePeakR = this.nativeRmsR;
+            }
+            const mid = (this.nativeRmsL + this.nativeRmsR) * 0.5;
+            const pk = Math.max(this.nativePeakL, this.nativePeakR);
+            this.nativeBass = mid;
+            this.nativeBassPeak = pk;
+            this.nativeVocal = mid * 0.85;
           }
         }
       }
@@ -1637,11 +1695,14 @@ class VesperAudioEngine {
         right: this.nativeRmsR,
         peakLeft: Math.max(this.nativeRmsL, this.nativePeakL),
         peakRight: Math.max(this.nativeRmsR, this.nativePeakR),
+        bass: this.nativeBass,
+        bassPeak: Math.max(this.nativeBass, this.nativeBassPeak),
+        vocal: this.nativeVocal,
         metered: true,
       };
     }
     if (!this.vuAnalyserL || !this.vuAnalyserR || this.activeMode !== 'dsp') {
-      return { left: 0, right: 0, peakLeft: 0, peakRight: 0, metered: false };
+      return { left: 0, right: 0, peakLeft: 0, peakRight: 0, bass: 0, bassPeak: 0, vocal: 0, metered: false };
     }
     const bufL = new Uint8Array(this.vuAnalyserL.fftSize);
     const bufR = new Uint8Array(this.vuAnalyserR.fftSize);
@@ -1663,53 +1724,100 @@ class VesperAudioEngine {
 
     const chL = calcChannel(bufL);
     const chR = calcChannel(bufR);
+
+    let bass = (chL.rms + chR.rms) * 0.5;
+    let bassPeak = Math.max(chL.peak, chR.peak);
+    let vocal = bass * 0.85;
+
+    if (this.analyser) {
+      const bins = new Uint8Array(this.analyser.frequencyBinCount);
+      this.analyser.getByteFrequencyData(bins);
+      const sr = this.ctx?.sampleRate ?? 48000;
+      const binHz = sr / Math.max(1, this.analyser.fftSize);
+      const bassEnd = Math.max(1, Math.min(bins.length - 1, Math.round(160 / binHz)));
+      const vocalStart = Math.max(1, Math.min(bins.length - 1, Math.round(280 / binHz)));
+      const vocalEnd = Math.max(vocalStart, Math.min(bins.length - 1, Math.round(3200 / binHz)));
+      let bSum = 0;
+      let bMax = 0;
+      for (let i = 0; i <= bassEnd; i++) {
+        const v = bins[i] / 255;
+        bSum += v;
+        if (v > bMax) bMax = v;
+      }
+      const bAvg = bSum / Math.max(1, bassEnd + 1);
+      let vSum = 0;
+      for (let i = vocalStart; i <= vocalEnd; i++) {
+        vSum += bins[i] / 255;
+      }
+      const vAvg = vSum / Math.max(1, vocalEnd - vocalStart + 1);
+      bass = Math.min(1, bAvg);
+      bassPeak = Math.min(1, Math.max(bAvg, bMax));
+      vocal = Math.min(1, vAvg);
+    }
+
     return {
       left: chL.rms,
       right: chR.rms,
       peakLeft: chL.peak,
       peakRight: chR.peak,
+      bass,
+      bassPeak,
+      vocal,
       metered: true,
     };
   }
 
   /**
-   * Returns stereo beat energy (0..1) for visual lighting layers.
-   * Applies calibrated dB-scaled dynamics so quiet passages breathe gently without pinning 100%,
-   * and synthesizes a smooth speed-locked harmonic pulse only when Pure Direct Web bypass has no PCM tap.
+   * Returns stereo broadband plus bass-kick (40–150 Hz) and vocal (300–3,200 Hz) energy (0..1)
+   * calibrated for dynamic visual response across both Android native PCM and WebAudio DSP paths.
    */
   public getReactiveBeatLevels(nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now()): {
     left: number;
     right: number;
+    bass: number;
+    bassPeak: number;
+    vocal: number;
     isPureFallback: boolean;
   } {
     if (!this.isPlaying) {
-      return { left: 0, right: 0, isPureFallback: false };
+      return { left: 0, right: 0, bass: 0, bassPeak: 0, vocal: 0, isPureFallback: false };
     }
     const stereo = this.getStereoLevels();
     if (stereo.metered) {
-      const toMusicalBeat = (rms: number, peak: number) => {
-        if (rms <= 0.002 && peak <= 0.003) return 0;
-        const rmsDb = 20 * Math.log10(Math.max(0.002, rms));
-        const peakDb = 20 * Math.log10(Math.max(0.002, peak));
-        const body = Math.max(0, Math.min(1, (rmsDb + 44) / 38));
-        const transient = Math.max(0, Math.min(0.32, (peakDb - rmsDb - 3) / 18));
-        return Math.min(0.95, body * 0.72 + transient);
+      const toDynamicEnergy = (rms: number, peak: number, floorDb = -52, spanDb = 50) => {
+        if (rms <= 0.0014 && peak <= 0.002) return 0;
+        const rmsDb = 20 * Math.log10(Math.max(0.0014, rms));
+        const peakDb = 20 * Math.log10(Math.max(0.0014, peak));
+        const normRms = Math.max(0, Math.min(1, (rmsDb - floorDb) / spanDb));
+        const body = Math.pow(normRms, 1.38);
+        const crest = Math.max(0, Math.min(0.5, (peakDb - rmsDb - 2.0) / 13));
+        return Math.min(1, body * 0.76 + crest * 0.58);
       };
+      const bassDyn = toDynamicEnergy(stereo.bass, stereo.bassPeak, -48, 44);
+      const bassPeakDyn = toDynamicEnergy(stereo.bassPeak, stereo.bassPeak, -46, 42);
+      const vocalDyn = toDynamicEnergy(stereo.vocal, stereo.vocal, -54, 48);
       return {
-        left: toMusicalBeat(stereo.left, stereo.peakLeft),
-        right: toMusicalBeat(stereo.right, stereo.peakRight),
+        left: toDynamicEnergy(stereo.left, stereo.peakLeft),
+        right: toDynamicEnergy(stereo.right, stereo.peakRight),
+        bass: bassDyn,
+        bassPeak: Math.max(bassDyn, bassPeakDyn),
+        vocal: vocalDyn,
         isPureFallback: false,
       };
     }
     const tSec = Math.max(0, this.getLiveTimeSec() ?? nowMs / 1000);
     const rate = Math.max(0.5, Math.min(2.0, this.playbackSpeed || 1));
-    const beatPhase = tSec * 2.0 * rate * Math.PI * 2;
-    const kickEnv = Math.pow(Math.max(0, Math.sin(beatPhase)), 3);
-    const groove = 0.22 + 0.14 * Math.sin(tSec * 1.4 * rate + 0.5) + kickEnv * 0.36;
-    const pan = 0.10 * Math.sin(tSec * 0.85 * rate);
+    const beatPhase = tSec * 1.9 * rate * Math.PI * 2;
+    const kickEnv = Math.pow(Math.max(0, Math.sin(beatPhase)), 4);
+    const vocalWave = 0.16 + 0.14 * Math.sin(tSec * 0.82 * rate + 0.9);
+    const groove = 0.14 + 0.08 * Math.sin(tSec * 1.1 * rate + 0.5) + kickEnv * 0.28;
+    const pan = 0.06 * Math.sin(tSec * 0.75 * rate);
     return {
-      left: Math.min(0.85, Math.max(0.12, groove + pan)),
-      right: Math.min(0.85, Math.max(0.12, groove - pan)),
+      left: Math.min(0.7, Math.max(0.06, groove + pan)),
+      right: Math.min(0.7, Math.max(0.06, groove - pan)),
+      bass: Math.min(0.75, 0.1 + kickEnv * 0.45),
+      bassPeak: Math.min(0.85, 0.12 + kickEnv * 0.55),
+      vocal: Math.min(0.65, Math.max(0.06, vocalWave)),
       isPureFallback: true,
     };
   }

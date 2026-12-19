@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Lock, Music2, Unlock } from 'lucide-react';
+import { Lock, Music2, Pause, Play, SkipBack, SkipForward, Unlock } from 'lucide-react';
 import { formatDuration } from '../core/libraryEngine';
 import type { Track } from '../core/types';
 
@@ -9,6 +9,9 @@ interface PocketGuardOverlayProps {
   isPlaying: boolean;
   currentTimeSec: number;
   accentColor: string;
+  onTogglePlay: () => void;
+  onPrev: () => void;
+  onNext: () => void;
   onUnlock: () => void;
 }
 
@@ -18,10 +21,14 @@ export function PocketGuardOverlay({
   isPlaying,
   currentTimeSec,
   accentColor,
+  onTogglePlay,
+  onPrev,
+  onNext,
   onUnlock,
 }: PocketGuardOverlayProps) {
   const [holdProgress, setHoldProgress] = useState(0);
   const [slidePct, setSlidePct] = useState(0);
+  const [slidePx, setSlidePx] = useState(0);
   const [clockText, setClockText] = useState(() =>
     new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
   );
@@ -34,6 +41,7 @@ export function PocketGuardOverlay({
     if (!open) {
       setHoldProgress(0);
       setSlidePct(0);
+      setSlidePx(0);
       if (holdTimerRef.current) {
         window.clearInterval(holdTimerRef.current);
         holdTimerRef.current = null;
@@ -80,9 +88,11 @@ export function PocketGuardOverlay({
     const dx = Math.max(0, Math.min(usable, clientX - rect.left - 28));
     const pct = Math.round((dx / usable) * 100);
     setSlidePct(pct);
+    setSlidePx(dx);
     if (pct >= 88) {
       slidingRef.current = false;
       setSlidePct(0);
+      setSlidePx(0);
       onUnlock();
     }
   };
@@ -106,26 +116,72 @@ export function PocketGuardOverlay({
         </div>
       </div>
 
-      {/* Center Minimal Track Telemetry */}
-      <div className="w-full max-w-sm rounded-3xl border border-white/[0.08] bg-zinc-950/90 p-5 text-center space-y-2">
-        <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-2xl bg-white/[0.05]">
-          <Music2 className="h-5 w-5" style={{ color: accentColor }} aria-hidden="true" />
-        </div>
-        <div className="truncate font-display text-base font-bold text-white">
-          {track?.title ?? 'Verspor Hi-Fi'}
-        </div>
-        <div className="truncate text-xs text-zinc-400">
-          {track?.artist ?? 'Lossless Audio'}
-        </div>
-        {track && (
-          <div className="font-mono text-[11px] tabular-nums text-zinc-500">
-            {isPlaying ? 'Playing' : 'Paused'} · {formatDuration(currentTimeSec)} /{' '}
-            {formatDuration(track.durationSec)}
+      {/* Center Minimal Track Telemetry + Quick Transport */}
+      <div className="w-full max-w-sm rounded-3xl border border-white/[0.1] bg-zinc-950/90 p-5 text-center space-y-4">
+        <div className="space-y-1.5">
+          <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-2xl bg-white/[0.05]">
+            <Music2 className="h-5 w-5" style={{ color: accentColor }} aria-hidden="true" />
           </div>
-        )}
+          <div className="truncate font-display text-base font-bold text-white">
+            {track?.title ?? 'Verspor Hi-Fi'}
+          </div>
+          <div className="truncate text-xs text-zinc-400">
+            {track?.artist ?? 'Lossless Audio'}
+          </div>
+          {track && (
+            <div className="font-mono text-[11px] tabular-nums text-zinc-500">
+              {isPlaying ? 'Playing' : 'Paused'} · {formatDuration(currentTimeSec)} /{' '}
+              {formatDuration(track.durationSec)}
+            </div>
+          )}
+        </div>
+
+        {/* Transport Controls inside Pocket Guard */}
+        <div className="flex items-center justify-center gap-5 pt-1">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onPrev();
+            }}
+            aria-label="Previous track"
+            className="flex h-12 w-12 items-center justify-center rounded-full border border-white/[0.12] bg-white/[0.06] text-white hover:bg-white/[0.14] active:scale-95 transition-transform"
+          >
+            <SkipBack className="h-5 w-5 fill-current" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onTogglePlay();
+            }}
+            aria-label={isPlaying ? 'Pause' : 'Play'}
+            style={{ backgroundColor: accentColor }}
+            className="flex h-14 w-14 items-center justify-center rounded-full text-zinc-950 shadow-lg hover:brightness-110 active:scale-95 transition-transform"
+          >
+            {isPlaying ? (
+              <Pause className="h-6 w-6 fill-current" aria-hidden="true" />
+            ) : (
+              <Play className="h-6 w-6 fill-current translate-x-0.5" aria-hidden="true" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onNext();
+            }}
+            aria-label="Next track"
+            className="flex h-12 w-12 items-center justify-center rounded-full border border-white/[0.12] bg-white/[0.06] text-white hover:bg-white/[0.14] active:scale-95 transition-transform"
+          >
+            <SkipForward className="h-5 w-5 fill-current" aria-hidden="true" />
+          </button>
+        </div>
       </div>
 
-      {/* Dual Unlock Zone: Slide Track OR Hold Button 1s */}
+      {/* Mandatory Unlock Formality: Slide Track OR Hold Button 1s */}
       <div className="w-full max-w-sm space-y-4 pb-6">
         <div
           ref={trackRef}
@@ -142,10 +198,12 @@ export function PocketGuardOverlay({
           onPointerUp={() => {
             slidingRef.current = false;
             setSlidePct(0);
+            setSlidePx(0);
           }}
           onPointerCancel={() => {
             slidingRef.current = false;
             setSlidePct(0);
+            setSlidePx(0);
           }}
           className="relative flex h-14 items-center rounded-full border border-white/[0.14] bg-zinc-900/90 px-1.5 overflow-hidden"
         >
@@ -157,7 +215,7 @@ export function PocketGuardOverlay({
             className="relative z-10 flex h-11 w-11 items-center justify-center rounded-full text-zinc-950 shadow-lg"
             style={{
               backgroundColor: accentColor,
-              transform: `translateX(${(slidePct / 100) * 230}px)`,
+              transform: `translateX(${slidePx}px)`,
             }}
           >
             <Unlock className="h-5 w-5" aria-hidden="true" />

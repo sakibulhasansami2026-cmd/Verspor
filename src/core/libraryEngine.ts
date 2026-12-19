@@ -1270,7 +1270,7 @@ export function computeGlassSurfaceTokens(params: {
     const midAlpha = Math.round(surfaceAlpha * (params.alwaysUseBlur ? 0.92 : 0.84) * 1000) / 1000;
     const botAlpha = Math.round(surfaceAlpha * 0.96 * 1000) / 1000;
     const subtleAlpha = Math.round((surfaceAlpha * 0.86 + (params.alwaysUseBlur ? 0.04 : 0)) * 1000) / 1000;
-    const barAlpha = params.alwaysUseBlur ? Math.max(surfaceAlpha, 0.78) : surfaceAlpha;
+    const barAlpha = params.alwaysUseBlur ? Math.max(surfaceAlpha, 0.84) : surfaceAlpha;
     const barMidAlpha = Math.round(barAlpha * (params.alwaysUseBlur ? 0.94 : 0.84) * 1000) / 1000;
     const barBotAlpha = Math.round(barAlpha * 0.97 * 1000) / 1000;
     const outlineAlpha = params.glassOutlines
@@ -1305,7 +1305,7 @@ export function computeGlassSurfaceTokens(params: {
   const midAlpha = Math.round(surfaceAlpha * (params.alwaysUseBlur ? 0.92 : 0.86) * 1000) / 1000;
   const botAlpha = Math.round(surfaceAlpha * 0.96 * 1000) / 1000;
   const subtleAlpha = Math.round((surfaceAlpha * 0.86 + (params.alwaysUseBlur ? 0.04 : 0)) * 1000) / 1000;
-  const barAlpha = params.alwaysUseBlur ? Math.max(surfaceAlpha, 0.74) : surfaceAlpha;
+  const barAlpha = params.alwaysUseBlur ? Math.max(surfaceAlpha, 0.82) : surfaceAlpha;
   const barMidAlpha = Math.round(barAlpha * (params.alwaysUseBlur ? 0.94 : 0.86) * 1000) / 1000;
   const barBotAlpha = Math.round(barAlpha * 0.97 * 1000) / 1000;
   const outlineAlpha = params.glassOutlines

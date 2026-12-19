@@ -14,6 +14,9 @@ interface AmbientBackdropProps {
   animationSpeedPct: number;
   heroAnimations?: boolean;
   meshBeatPulse?: boolean;
+  meshBrightnessPct?: number;
+  meshSensitivityPct?: number;
+  meshSyncOffsetMs?: number;
 }
 
 function hexToRgbTuple(hex: string): [number, number, number] {
@@ -38,13 +41,18 @@ export function AmbientBackdrop({
   animationSpeedPct,
   heroAnimations = true,
   meshBeatPulse = true,
+  meshBrightnessPct = 100,
+  meshSensitivityPct = 55,
+  meshSyncOffsetMs = 0,
 }: AmbientBackdropProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const animStateRef = useRef({
     phase: 0.4,
-    smoothed: 0.16,
-    slowAvg: 0.15,
+    smoothedBass: 0.14,
+    slowBassAvg: 0.12,
     kick: 0,
+    vocalGlow: 0.1,
+    slowVocalAvg: 0.1,
     stereo: 0,
     lastTickMs: 0,
   });
@@ -95,10 +103,11 @@ export function AmbientBackdrop({
       coreAlpha: number,
       midAlpha: number
     ) => {
-      const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(20, radius));
+      const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(24, radius));
       grad.addColorStop(0, rgbaFromTuple(rgb, coreAlpha));
-      grad.addColorStop(0.45, rgbaFromTuple(rgb, midAlpha));
-      grad.addColorStop(0.82, rgbaFromTuple(rgb, midAlpha * 0.24));
+      grad.addColorStop(0.32, rgbaFromTuple(rgb, coreAlpha * 0.62));
+      grad.addColorStop(0.62, rgbaFromTuple(rgb, midAlpha * 0.42));
+      grad.addColorStop(0.85, rgbaFromTuple(rgb, midAlpha * 0.11));
       grad.addColorStop(1, rgbaFromTuple(rgb, 0));
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -106,126 +115,192 @@ export function AmbientBackdrop({
 
     const drawFrame = (now: number) => {
       const state = animStateRef.current;
-      const dtSec = state.lastTickMs > 0 ? Math.min(0.12, (now - state.lastTickMs) / 1000) : 0.032;
+      const dtSec = state.lastTickMs > 0 ? Math.min(0.1, Math.max(0.004, (now - state.lastTickMs) / 1000)) : 0.032;
       state.lastTickMs = now;
 
       const userSpeed = Math.max(0.5, Math.min(1.6, (animationSpeedPct || 100) / 100));
-      const motionRate = heroAnimations ? (isPlaying ? 1.0 : 0.36) * userSpeed : 0.14;
+      const motionRate = heroAnimations ? (isPlaying ? 0.92 : 0.30) * userSpeed : 0.12;
+
+      const brightnessScale = Math.max(0.2, Math.min(1.6, (meshBrightnessPct ?? 100) / 100));
+      const sensNorm = Math.max(0.1, Math.min(1.0, (meshSensitivityPct ?? 55) / 100));
+      // Low sensitivity = higher threshold & gentler gain; high sensitivity = punchy & responsive
+      const kickThreshold = 0.082 - sensNorm * 0.068; // 0.075 (10%) .. 0.014 (100%)
+      const kickGain = 1.65 + sensNorm * 3.15; // 1.96 (10%) .. 4.80 (100%)
+      const bodyWeight = 0.14 + sensNorm * 0.28;
 
       if (isPlaying && meshBeatPulse) {
-        const { left, right } = vesperAudio.getReactiveBeatLevels(now);
-        const peak = Math.max(left, right);
-        const harmonic = 0.20 + 0.10 * Math.sin(now * 0.0024) + 0.06 * Math.cos(now * 0.0041);
-        const target = Math.min(0.95, Math.max(harmonic, peak));
-        state.smoothed = state.smoothed * 0.72 + target * 0.28;
-        state.slowAvg = state.slowAvg * 0.92 + state.smoothed * 0.08;
-        state.kick = Math.max(0, state.smoothed - state.slowAvg);
-        const stereoTarget = Math.max(-1, Math.min(1, (right - left) * 1.8));
-        state.stereo = state.stereo * 0.78 + stereoTarget * 0.22;
+        const { left, right, bass, bassPeak, vocal, isPureFallback } = vesperAudio.getReactiveBeatLevels(now);
+        const bassEnergy = Math.min(1, Math.max(0, bass * 0.58 + bassPeak * 0.42));
+        const bassFastAlpha = 1 - Math.exp(-dtSec / 0.032);
+        const bassSlowAlpha = 1 - Math.exp(-dtSec / (isPureFallback ? 0.85 : 1.25));
+        state.smoothedBass += (bassEnergy - state.smoothedBass) * bassFastAlpha;
+        // Initialize slow average cleanly on track start so there's no false opening burst
+        if (state.slowBassAvg <= 0.005 && bassEnergy > 0.02) {
+          state.slowBassAvg = bassEnergy;
+        } else {
+          state.slowBassAvg += (bassEnergy - state.slowBassAvg) * bassSlowAlpha;
+        }
+        // Bass kick transient tuned by sensitivity slider (crisp ~25ms attack, ~220ms release)
+        const bassDelta = bassEnergy - state.slowBassAvg;
+        const kickTarget = isPureFallback
+          ? Math.max(0, Math.min(0.85, bassDelta * (1.25 + sensNorm * 1.35)))
+          : Math.max(0, Math.min(1, (bassDelta - kickThreshold) * (kickGain * 1.1)));
+        if (kickTarget > state.kick) {
+          state.kick += (kickTarget - state.kick) * (1 - Math.exp(-dtSec / 0.025));
+        } else {
+          state.kick *= Math.exp(-dtSec / 0.22);
+        }
+
+        // Smooth vocal glow envelope (300–3,200 Hz) — ~110ms attack, ~320ms release
+        const vocalSlowAlpha = 1 - Math.exp(-dtSec / 1.6);
+        if (state.slowVocalAvg <= 0.005 && vocal > 0.02) {
+          state.slowVocalAvg = vocal;
+        } else {
+          state.slowVocalAvg += (vocal - state.slowVocalAvg) * vocalSlowAlpha;
+        }
+        const vocalLift = Math.max(0, vocal - state.slowVocalAvg * 0.45);
+        const vocalTarget = isPureFallback
+          ? Math.max(0, Math.min(0.65, vocal))
+          : Math.max(0, Math.min(1, vocalLift * (1.25 + sensNorm * 0.95)));
+        if (vocalTarget > state.vocalGlow) {
+          state.vocalGlow += (vocalTarget - state.vocalGlow) * (1 - Math.exp(-dtSec / 0.11));
+        } else {
+          state.vocalGlow *= Math.exp(-dtSec / 0.32);
+        }
+
+        const stereoRaw = Math.max(-1, Math.min(1, (right - left) * (1.6 + sensNorm * 1.3)));
+        state.stereo += (stereoRaw - state.stereo) * (1 - Math.exp(-dtSec / 0.16));
       } else if (!meshBeatPulse) {
-        state.smoothed = 0;
-        state.slowAvg = 0;
-        state.kick = 0;
-        state.stereo = 0;
+        const decay = Math.exp(-dtSec / 0.32);
+        state.smoothedBass *= decay;
+        state.slowBassAvg *= decay;
+        state.kick *= decay;
+        state.vocalGlow *= decay;
+        state.slowVocalAvg *= decay;
+        state.stereo *= decay;
       } else {
-        const idleBreath = 0.14 + 0.06 * Math.sin(now * 0.0014);
-        state.smoothed = state.smoothed * 0.9 + idleBreath * 0.1;
-        state.kick = state.kick * 0.85;
-        state.stereo = state.stereo * 0.85;
+        const decay = Math.exp(-dtSec / 0.42);
+        state.smoothedBass *= decay;
+        state.slowBassAvg *= decay;
+        state.kick *= decay;
+        state.vocalGlow *= decay;
+        state.slowVocalAvg *= decay;
+        state.stereo *= decay;
       }
 
-      const beat = meshBeatPulse ? Math.min(0.95, state.smoothed * 0.72 + state.kick * 1.35) : 0;
-      state.phase += dtSec * (0.58 + beat * 0.62) * motionRate;
+      // Separate punchy bass kick pulse from smooth vocal ambient breathing
+      const kickPulse = meshBeatPulse
+        ? Math.min(1, state.kick * (0.85 + sensNorm * 0.45) + Math.max(0, state.smoothedBass - 0.2) * (bodyWeight * 0.72))
+        : 0;
+      const vocalWarmth = meshBeatPulse
+        ? Math.min(1, state.vocalGlow * (0.68 + sensNorm * 0.36))
+        : 0;
+      const combinedMotion = Math.min(1, kickPulse * 0.72 + vocalWarmth * 0.35);
+      state.phase += dtSec * (0.44 + combinedMotion * 0.46) * motionRate;
       const p = state.phase;
 
       const w = canvas.width;
       const h = canvas.height;
-      const coverDim = Math.max(w * 1.05, h * 0.68);
-      const kickOffsetX = state.stereo * w * 0.08;
-      const kickOffsetY = -state.kick * h * 0.07;
+      const coverDim = Math.max(w * 0.92, h * 0.56);
+      const kickOffsetX = state.stereo * w * 0.068;
+      const kickOffsetY = -state.kick * h * 0.056;
 
       // Paint an opaque base canvas fill before blending orbs so Android WebView Skia
-      // handles 'screen' compositing identically to desktop Chromium with zero transparent cutouts.
+      // handles compositing identically to desktop Chromium with zero transparent cutouts.
       ctx.globalCompositeOperation = 'source-over';
-      ctx.fillStyle = isLight ? '#f4f6fc' : isAmoled ? '#020205' : '#0b0e18';
+      ctx.fillStyle = isLight ? '#f4f6fb' : isAmoled ? '#020205' : '#0a0d16';
       ctx.fillRect(0, 0, w, h);
 
       if (isLight) {
-        // Luminous watercolor mesh wash for Daylight clarity (no 'screen' washout on bright paper)
-        const baseScale = 1 + beat * 0.20;
-        const alphaBoost = isPlaying ? 0.66 + beat * 0.18 : 0.56;
+        // Soft airy watercolor wash for Daylight clarity: bass kick expands orbs, vocal lifts warmth
+        const baseScale = 1 + kickPulse * 0.16;
+        const alphaBase = Math.min(
+          0.86,
+          (isPlaying ? 0.33 + kickPulse * 0.11 + vocalWarmth * 0.12 : 0.28) * brightnessScale
+        );
 
         drawOrb(
-          w * (0.24 + 0.22 * Math.sin(p * 0.92)) + kickOffsetX,
-          h * (0.22 + 0.18 * Math.cos(p * 0.78)) + kickOffsetY,
-          coverDim * 0.88 * baseScale,
+          w * (0.24 + 0.20 * Math.sin(p * 0.88)) + kickOffsetX,
+          h * (0.22 + 0.16 * Math.cos(p * 0.74)) + kickOffsetY,
+          coverDim * 0.84 * baseScale,
           rgb1,
-          alphaBoost,
-          alphaBoost * 0.56
+          alphaBase,
+          alphaBase * 0.62
         );
         drawOrb(
-          w * (0.78 + 0.20 * Math.cos(p * 0.81 + 1.4)) - kickOffsetX,
-          h * (0.74 + 0.18 * Math.sin(p * 0.88 + 0.8)) - kickOffsetY,
-          coverDim * 0.84 * (1 + beat * 0.24),
+          w * (0.78 + 0.18 * Math.cos(p * 0.79 + 1.4)) - kickOffsetX,
+          h * (0.74 + 0.16 * Math.sin(p * 0.84 + 0.8)) - kickOffsetY,
+          coverDim * 0.80 * (1 + kickPulse * 0.19),
           rgb2,
-          alphaBoost * 0.94,
-          alphaBoost * 0.52
+          alphaBase * (0.90 + vocalWarmth * 0.08),
+          alphaBase * 0.58
         );
         drawOrb(
-          w * (0.52 + 0.25 * Math.sin(p * 1.15 + 2.6)) + kickOffsetX * 0.6,
-          h * (0.48 + 0.22 * Math.cos(p * 1.05 + 1.9)) + kickOffsetY * 0.8,
-          coverDim * 0.76 * (1 + beat * 0.28),
+          w * (0.50 + 0.22 * Math.sin(p * 1.08 + 2.6)) + kickOffsetX * 0.6,
+          h * (0.48 + 0.20 * Math.cos(p * 0.98 + 1.9)) + kickOffsetY * 0.7,
+          coverDim * 0.74 * (1 + kickPulse * 0.18 + vocalWarmth * 0.07),
           rgb3,
-          alphaBoost * 0.82,
-          alphaBoost * 0.44
+          alphaBase * (0.74 + vocalWarmth * 0.20),
+          alphaBase * 0.54
         );
         drawOrb(
-          w * (0.72 + 0.18 * Math.cos(p * 0.66 + 4.1)),
-          h * (0.20 + 0.16 * Math.sin(p * 0.74 + 3.1)),
-          coverDim * 0.70 * (1 + beat * 0.20),
+          w * (0.70 + 0.16 * Math.cos(p * 0.64 + 4.1)),
+          h * (0.22 + 0.14 * Math.sin(p * 0.72 + 3.1)),
+          coverDim * 0.66 * (1 + vocalWarmth * 0.18 + kickPulse * 0.08),
           rgbAcc,
-          alphaBoost * 0.68,
-          alphaBoost * 0.34
+          alphaBase * (0.62 + vocalWarmth * 0.22),
+          alphaBase * 0.44
         );
       } else {
-        // Dark & AMOLED rich screen-blended nebula waves over opaque dark canvas
-        const baseIntensity = isAmoled ? (isPlaying ? 0.60 : 0.42) : isPlaying ? 0.76 : 0.54;
-        const pulseMult = Math.min(0.98, baseIntensity + beat * 0.22);
+        // Dark & AMOLED velvety screen-blended nebula: crisp bass kick punch + smooth vocal glow lift
+        const baseIntensity = isAmoled ? (isPlaying ? 0.25 : 0.19) : isPlaying ? 0.33 : 0.25;
+        const pulseMult = Math.min(
+          0.92,
+          (baseIntensity + kickPulse * 0.18 + vocalWarmth * 0.16) * brightnessScale
+        );
 
         ctx.globalCompositeOperation = 'screen';
         drawOrb(
-          w * (0.22 + 0.24 * Math.sin(p * 0.92)) + kickOffsetX,
-          h * (0.22 + 0.18 * Math.cos(p * 0.78)) + kickOffsetY,
-          coverDim * 0.92 * (1 + beat * 0.24),
+          w * (0.22 + 0.22 * Math.sin(p * 0.86)) + kickOffsetX,
+          h * (0.22 + 0.16 * Math.cos(p * 0.74)) + kickOffsetY,
+          coverDim * 0.86 * (1 + kickPulse * 0.20),
           rgb1,
-          pulseMult * 0.90,
-          pulseMult * 0.48
+          pulseMult * 0.96,
+          pulseMult * 0.64
         );
         drawOrb(
-          w * (0.78 + 0.22 * Math.cos(p * 0.82 + 1.5)) - kickOffsetX,
-          h * (0.76 + 0.18 * Math.sin(p * 0.88 + 0.7)) - kickOffsetY,
-          coverDim * 0.88 * (1 + beat * 0.28),
+          w * (0.78 + 0.20 * Math.cos(p * 0.78 + 1.5)) - kickOffsetX,
+          h * (0.76 + 0.16 * Math.sin(p * 0.82 + 0.7)) - kickOffsetY,
+          coverDim * 0.82 * (1 + kickPulse * 0.22),
           rgb2,
-          pulseMult * 0.86,
-          pulseMult * 0.45
+          pulseMult * (0.88 + vocalWarmth * 0.08),
+          pulseMult * 0.58
         );
         drawOrb(
-          w * (0.48 + 0.26 * Math.sin(p * 1.18 + 2.5)) + kickOffsetX * 0.7,
-          h * (0.48 + 0.24 * Math.cos(p * 1.02 + 1.8)) + kickOffsetY,
-          coverDim * 0.80 * (1 + beat * 0.32),
+          w * (0.48 + 0.24 * Math.sin(p * 1.12 + 2.5)) + kickOffsetX * 0.65,
+          h * (0.48 + 0.20 * Math.cos(p * 0.96 + 1.8)) + kickOffsetY * 0.85,
+          coverDim * 0.74 * (1 + kickPulse * 0.18 + vocalWarmth * 0.10),
           rgb3,
-          pulseMult * 0.82,
-          pulseMult * 0.42
+          pulseMult * (0.74 + vocalWarmth * 0.24),
+          pulseMult * 0.52
         );
         drawOrb(
-          w * (0.74 + 0.19 * Math.cos(p * 0.68 + 4.2)),
-          h * (0.22 + 0.17 * Math.sin(p * 0.76 + 3.0)),
-          coverDim * 0.72 * (1 + beat * 0.22),
+          w * (0.72 + 0.17 * Math.cos(p * 0.64 + 4.2)),
+          h * (0.22 + 0.15 * Math.sin(p * 0.72 + 3.0)),
+          coverDim * 0.66 * (1 + vocalWarmth * 0.20 + kickPulse * 0.08),
           rgbAcc,
-          pulseMult * 0.70,
-          pulseMult * 0.34
+          pulseMult * (0.62 + vocalWarmth * 0.26),
+          pulseMult * 0.44
         );
         ctx.globalCompositeOperation = 'source-over';
+
+        // Soft outer atmospheric vignette so colors melt seamlessly into the dark canvas
+        const vig = ctx.createRadialGradient(w * 0.5, h * 0.44, Math.min(w, h) * 0.18, w * 0.5, h * 0.5, Math.max(w, h) * 0.78);
+        vig.addColorStop(0, 'rgba(6, 8, 14, 0)');
+        vig.addColorStop(0.68, isAmoled ? 'rgba(2, 2, 5, 0.28)' : 'rgba(8, 10, 18, 0.22)');
+        vig.addColorStop(1, isAmoled ? 'rgba(2, 2, 5, 0.68)' : 'rgba(8, 10, 18, 0.48)');
+        ctx.fillStyle = vig;
+        ctx.fillRect(0, 0, w, h);
       }
     };
 
@@ -234,8 +309,9 @@ export function AmbientBackdrop({
 
     let rafId = 0;
     let lastDraw = 0;
+    const minFrameMs = isPlaying && meshBeatPulse ? 16 : 32;
     const loop = (now: number) => {
-      if (now - lastDraw >= 32) {
+      if (now - lastDraw >= minFrameMs) {
         lastDraw = now;
         drawFrame(now);
       }
@@ -247,7 +323,22 @@ export function AmbientBackdrop({
       window.removeEventListener('resize', syncCanvasDims);
       window.cancelAnimationFrame(rafId);
     };
-  }, [backgroundStyle, c1, c2, c3, cAccent, isLight, isAmoled, isPlaying, animationSpeedPct, heroAnimations, meshBeatPulse]);
+  }, [
+    backgroundStyle,
+    c1,
+    c2,
+    c3,
+    cAccent,
+    isLight,
+    isAmoled,
+    isPlaying,
+    animationSpeedPct,
+    heroAnimations,
+    meshBeatPulse,
+    meshBrightnessPct,
+    meshSensitivityPct,
+    meshSyncOffsetMs,
+  ]);
 
   if (backgroundStyle === 'wallpaper' && customWallpaperDataUrl) {
     return (

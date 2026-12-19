@@ -47,7 +47,7 @@ import {
   volumeStepToDb,
 } from './libraryEngine';
 import { DEFAULT_EQ_PRESETS, DEFAULT_EXCLUDED_FOLDERS, DEFAULT_PARAMETRIC_BANDS, SEED_DAC_DEVICES, SEED_TRACKS } from './seedLibrary';
-import { DEFAULT_DSP_SETTINGS, DEFAULT_LIBRARY_SETTINGS, loadPersistedState, parseLocalBackup, sanitizeDspSettings, type PersistedState } from './persistence';
+import { DEFAULT_DSP_SETTINGS, DEFAULT_LIBRARY_SETTINGS, loadPersistedState, parseLocalBackup, sanitizeDspSettings, sanitizeMeshSyncOffsetMs, type PersistedState } from './persistence';
 import { inferDacCapabilities, isLikelyExternalUsbAudioLabel } from './usbDetector';
 import { mergeScannedTracks } from './localScanner';
 import { resolveAbsoluteArtworkUrl } from '../playback/mediaSession';
@@ -988,5 +988,59 @@ test('sanitizeDspSettings and parseLocalBackup keep invalid playbackSpeed/pitchS
   if (restored.ok) {
     assert.equal(restored.state.dsp.playbackSpeed, 2.0);
     assert.equal(restored.state.dsp.pitchSemitones, -12);
+  }
+});
+
+test('sanitizeMeshSyncOffsetMs and backup restore preserve negative/zero values and clamp -150..350', () => {
+  assert.equal(sanitizeMeshSyncOffsetMs(undefined), 0);
+  assert.equal(sanitizeMeshSyncOffsetMs(null), 0);
+  assert.equal(sanitizeMeshSyncOffsetMs(NaN), 0);
+  assert.equal(sanitizeMeshSyncOffsetMs(0), 0);
+  assert.equal(sanitizeMeshSyncOffsetMs(-90), -90);
+  assert.equal(sanitizeMeshSyncOffsetMs(180), 180);
+  assert.equal(sanitizeMeshSyncOffsetMs(-400), -150);
+  assert.equal(sanitizeMeshSyncOffsetMs(999), 350);
+
+  const fallback = loadPersistedState();
+  const negBackup = parseLocalBackup(
+    JSON.stringify({
+      format: 'verspor-local-backup',
+      version: 1,
+      payload: {
+        librarySettings: {
+          ...DEFAULT_LIBRARY_SETTINGS,
+          theme: {
+            ...DEFAULT_LIBRARY_SETTINGS.theme,
+            meshSyncOffsetMs: -80,
+          },
+        },
+      },
+    }),
+    fallback
+  );
+  assert.equal(negBackup.ok, true);
+  if (negBackup.ok) {
+    assert.equal(negBackup.state.librarySettings.theme.meshSyncOffsetMs, -80);
+  }
+
+  const clampedBackup = parseLocalBackup(
+    JSON.stringify({
+      format: 'verspor-local-backup',
+      version: 1,
+      payload: {
+        librarySettings: {
+          ...DEFAULT_LIBRARY_SETTINGS,
+          theme: {
+            ...DEFAULT_LIBRARY_SETTINGS.theme,
+            meshSyncOffsetMs: 600,
+          },
+        },
+      },
+    }),
+    fallback
+  );
+  assert.equal(clampedBackup.ok, true);
+  if (clampedBackup.ok) {
+    assert.equal(clampedBackup.state.librarySettings.theme.meshSyncOffsetMs, 350);
   }
 });

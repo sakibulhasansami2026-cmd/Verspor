@@ -2,7 +2,9 @@ package com.vesper.hifi
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.app.PendingIntent
+import android.app.admin.DevicePolicyManager
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ComponentName
@@ -35,6 +37,7 @@ import android.util.Size
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.View
+import android.view.WindowManager
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -53,6 +56,7 @@ import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewFeature
 import com.vesper.hifi.bridge.VesperAndroidBridge
+import com.vesper.hifi.lock.VesperDeviceAdminReceiver
 import com.vesper.hifi.media.VesperMediaService
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
@@ -74,6 +78,7 @@ class MainActivity : AppCompatActivity() {
   private var serviceBound = false
   private var filePathCallback: ValueCallback<Array<Uri>>? = null
   private var pendingInstallApkFile: File? = null
+  @Volatile private var pocketGuardActive: Boolean = false
   private val nativeHttpExecutor = Executors.newFixedThreadPool(3)
   private val volumeKeyHandler = Handler(Looper.getMainLooper())
   private var pendingVolumeLongPressKeyCode: Int = 0
@@ -128,6 +133,13 @@ class MainActivity : AppCompatActivity() {
           "permission_required",
           "Please allow installing updates from Verspor in Android Settings."
         )
+      }
+    }
+
+  private val deviceAdminLauncher =
+    registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+      if (result.resultCode == Activity.RESULT_OK && pocketGuardActive) {
+        lockDeviceNowIfPermitted()
       }
     }
 
@@ -227,6 +239,10 @@ class MainActivity : AppCompatActivity() {
   @SuppressLint("SetJavaScriptEnabled")
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    window.setFlags(
+      WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+      WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
+    )
     WindowCompat.setDecorFitsSystemWindows(window, true)
 
     assetLoader = WebViewAssetLoader.Builder()
@@ -235,6 +251,7 @@ class MainActivity : AppCompatActivity() {
       .build()
 
     webView = WebView(this).apply {
+      setLayerType(View.LAYER_TYPE_HARDWARE, null)
       overScrollMode = View.OVER_SCROLL_NEVER
       isVerticalScrollBarEnabled = false
       isHorizontalScrollBarEnabled = false
@@ -323,6 +340,10 @@ class MainActivity : AppCompatActivity() {
       onGetNativeSnapshot = {
         mediaService?.getPlaybackSnapshotJson() ?: "{}"
       },
+      onGetLiveAudioMeter = { offsetMs ->
+        mediaService?.getLiveAudioMeterJson(offsetMs)
+          ?: "{\"active\":false,\"rmsL\":0,\"rmsR\":0,\"peakL\":0,\"peakR\":0,\"bass\":0,\"bassPeak\":0,\"vocal\":0,\"outputLatencyMs\":32}"
+      },
       onRequestUsbPermission = { usbDevice ->
         runOnUiThread {
           requestUsbPermission(usbDevice)
@@ -385,6 +406,12 @@ class MainActivity : AppCompatActivity() {
       },
       onShareTextFile = { content, fileName, title, mimeType ->
         shareTextFileSheet(content, fileName, title, mimeType)
+      },
+      onEngagePocketGuardLock = {
+        engagePocketGuardLock()
+      },
+      onReleasePocketGuardLock = {
+        releasePocketGuardLock()
       }
     )
     webView.addJavascriptInterface(bridge, "VesperAndroidBridge")
@@ -1414,6 +1441,68 @@ class MainActivity : AppCompatActivity() {
       true
     } catch (_: Exception) {
       false
+    }
+  }
+
+  private fun applyShowWhenLocked(enabled: Boolean) {
+    try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+        setShowWhenLocked(enabled)
+      }
+      @Suppress("DEPRECATION")
+      if (enabled) {
+        window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
+      } else {
+        window.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
+      }
+    } catch (_: Exception) {
+    }
+  }
+
+  private fun lockDeviceNowIfPermitted(): Boolean {
+    return try {
+      val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager ?: return false
+      val admin = ComponentName(this, VesperDeviceAdminReceiver::class.java)
+      if (dpm.isAdminActive(admin)) {
+        dpm.lockNow()
+        true
+      } else {
+        false
+      }
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  private fun engagePocketGuardLock(): Boolean {
+    pocketGuardActive = true
+    runOnUiThread {
+      applyShowWhenLocked(true)
+      try {
+        val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+        val admin = ComponentName(this, VesperDeviceAdminReceiver::class.java)
+        if (dpm != null && dpm.isAdminActive(admin)) {
+          dpm.lockNow()
+        } else if (dpm != null) {
+          val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+            putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, admin)
+            putExtra(
+              DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+              getString(R.string.pocket_guard_admin_desc)
+            )
+          }
+          deviceAdminLauncher.launch(intent)
+        }
+      } catch (_: Exception) {
+      }
+    }
+    return true
+  }
+
+  private fun releasePocketGuardLock() {
+    pocketGuardActive = false
+    runOnUiThread {
+      applyShowWhenLocked(false)
     }
   }
 
