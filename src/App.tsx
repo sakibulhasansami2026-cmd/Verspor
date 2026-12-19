@@ -482,6 +482,7 @@ export default function App() {
       : theme.accentColor;
   const effectiveAccent = ensureReadableAccentHex(rawAccent, effectiveThemeMode);
   const accentInkColor = getContrastTextColor(effectiveAccent);
+  const isMaterial = theme.appStyle === 'material';
 
   // Follow OS dark/light preference when theme.mode === 'system'
   useEffect(() => {
@@ -3008,7 +3009,6 @@ export default function App() {
     );
   }
 
-  const isMaterial = theme.appStyle === 'material';
   const customRootSurface = resolveRootSurfacePalette(theme.appStyle, effectiveThemeMode);
   const rootSurfaceClass = customRootSurface
     ? effectiveThemeMode === 'light'

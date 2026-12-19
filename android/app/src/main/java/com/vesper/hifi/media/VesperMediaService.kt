@@ -2019,12 +2019,12 @@ class VesperMediaService : Service() {
     }
     VesperWidgetUpdater.updateFromPlayback(
       context = this,
-      title = lastTitle,
-      artist = lastArtist,
-      album = lastAlbum,
+      title = lastTitle.orEmpty(),
+      artist = lastArtist.orEmpty(),
+      album = lastAlbum.orEmpty(),
       specLine = lastSpecLine,
       isPlaying = false,
-      durationMs = lastNotifiedDurationMs,
+      durationMs = lastNotifiedDurationMs.coerceAtLeast(0L),
       positionMs = 0L,
       artwork = cachedBitmap
     )
