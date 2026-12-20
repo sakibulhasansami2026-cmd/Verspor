@@ -96,6 +96,7 @@ interface NowPlayingViewProps {
   onRemoveQueueItem: (index: number) => void;
   onEditTags: (track: Track) => void;
   onSaveLrc?: (trackId: string, lrcText: string) => void;
+  onSaveAndEmbedLrc?: (trackId: string, lrcText: string) => Promise<void>;
   onTogglePureMode: () => void;
   onConnectUsbDac: () => void;
   onOpenDacPanel: () => void;
@@ -191,6 +192,7 @@ export const NowPlayingView = memo(function NowPlayingView({
   onRemoveQueueItem,
   onEditTags,
   onSaveLrc,
+  onSaveAndEmbedLrc,
   onTogglePureMode,
   onConnectUsbDac,
   onOpenDacPanel,
@@ -1953,6 +1955,7 @@ export const NowPlayingView = memo(function NowPlayingView({
         onSaveLrc={(trackId, lrcText) => {
           onSaveLrc?.(trackId, lrcText);
         }}
+        onSaveAndEmbedLrc={onSaveAndEmbedLrc}
       />
 
       <ShareCardModal

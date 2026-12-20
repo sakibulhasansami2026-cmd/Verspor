@@ -63,7 +63,9 @@ class VesperAndroidBridge(
   private val onSaveTextDownloadFile: (content: String, fileName: String, subFolder: String, mimeType: String) -> String = { _, _, _, _ -> "{\"ok\":false}" },
   private val onShareTextFile: (content: String, fileName: String, title: String, mimeType: String) -> Boolean = { _, _, _, _ -> false },
   private val onEngagePocketGuardLock: () -> Boolean = { false },
-  private val onReleasePocketGuardLock: () -> Unit = {}
+  private val onReleasePocketGuardLock: () -> Unit = {},
+  private val onEmbedMetadataInAudioFileAsync: (requestId: String, trackIdOrUri: String, payloadJson: String) -> Unit = { _, _, _ -> },
+  private val onRequestBatchMediaWriteAsync: (requestId: String, trackIdsJson: String) -> Unit = { _, _ -> }
 ) {
   @JavascriptInterface
   fun hasAudioPermission(): Boolean {
@@ -98,7 +100,9 @@ class VesperAndroidBridge(
       MediaStore.Audio.Media.DISPLAY_NAME,
       MediaStore.Audio.Media.SIZE,
       MediaStore.Audio.Media.TRACK,
-      MediaStore.Audio.Media.YEAR
+      MediaStore.Audio.Media.YEAR,
+      MediaStore.Audio.Media.DATE_ADDED,
+      MediaStore.Audio.Media.DATE_MODIFIED
     )
 
     val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0"
@@ -107,7 +111,7 @@ class VesperAndroidBridge(
       projection,
       selection,
       null,
-      "${MediaStore.Audio.Media.DATA} ASC"
+      "${MediaStore.Audio.Media.DATE_ADDED} DESC, ${MediaStore.Audio.Media._ID} DESC"
     )?.use { cursor ->
       val colId = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
       val colTitle = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
@@ -120,6 +124,8 @@ class VesperAndroidBridge(
       val colSize = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.SIZE)
       val colTrack = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TRACK)
       val colYear = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.YEAR)
+      val colDateAdded = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_ADDED)
+      val colDateModified = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_MODIFIED)
 
       while (cursor.moveToNext()) {
         val id = cursor.getLong(colId)
@@ -128,6 +134,16 @@ class VesperAndroidBridge(
         val albumId = cursor.getLong(colAlbumId)
         val rawDurationMs = cursor.getLong(colDuration)
         val fileSizeBytes = cursor.getLong(colSize)
+        val dateAddedSec = if (colDateAdded >= 0) cursor.getLong(colDateAdded) else 0L
+        val dateModifiedSec = if (colDateModified >= 0) cursor.getLong(colDateModified) else 0L
+        val addedAtMs = when {
+          dateAddedSec > 0L -> dateAddedSec * 1000L
+          dateModifiedSec > 0L -> dateModifiedSec * 1000L
+          else -> {
+            val lm = File(path).lastModified()
+            if (lm > 0L) lm else 0L
+          }
+        }
         val specs = com.vesper.hifi.media.AudioHeaderProbe.probeFileCached(
           context = context,
           path = path,
@@ -151,6 +167,7 @@ class VesperAndroidBridge(
           .put("channels", specs.channels)
           .put("trackNumber", cursor.getInt(colTrack) % 1000)
           .put("year", cursor.getInt(colYear))
+          .put("addedAt", addedAtMs)
         results.put(obj)
       }
     }
@@ -412,6 +429,16 @@ class VesperAndroidBridge(
   @JavascriptInterface
   fun releasePocketGuardLock() {
     onReleasePocketGuardLock()
+  }
+
+  @JavascriptInterface
+  fun embedMetadataInAudioFileAsync(requestId: String, trackIdOrUri: String, payloadJson: String) {
+    onEmbedMetadataInAudioFileAsync(requestId, trackIdOrUri, payloadJson)
+  }
+
+  @JavascriptInterface
+  fun requestBatchMediaWriteAsync(requestId: String, trackIdsJson: String) {
+    onRequestBatchMediaWriteAsync(requestId, trackIdsJson)
   }
 
   private fun isUsbAudioDevice(udev: UsbDevice): Boolean {

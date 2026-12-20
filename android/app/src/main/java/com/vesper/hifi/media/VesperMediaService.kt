@@ -309,7 +309,7 @@ class VesperMediaService : Service() {
         publishCurrentNativeState(notifyUi = true, forceStateSync = false)
       }
       if (nativePlaybackActive && desiredPlaying) {
-        mainHandler.postDelayed(this, 80L)
+        mainHandler.postDelayed(this, 220L)
       }
     }
   }
@@ -875,6 +875,8 @@ class VesperMediaService : Service() {
       )
       .put("bitPerfectMixerActive", usingDspEngine && isPrepared && dspEngine.isBitPerfectMixerActive())
       .put("mixerModeLabel", if (usingDspEngine && isPrepared) dspEngine.getMixerModeLabel() else JSONObject.NULL)
+      .put("bufferCapacityMs", if (usingDspEngine && isPrepared) dspEngine.getBufferCapacityMs() else JSONObject.NULL)
+      .put("underrunCount", if (usingDspEngine && isPrepared) dspEngine.getUnderrunCount() else 0)
       .put("rmsL", rms.first)
       .put("rmsR", rms.second)
       .put("peakL", peak.first)
@@ -1907,8 +1909,16 @@ class VesperMediaService : Service() {
           val raw = Base64.decode(artUrl.substring(base64Idx + 7), Base64.DEFAULT)
           BitmapFactory.decodeByteArray(raw, 0, raw.size)
         }
+        artUrl.contains("/vesper-track-art/") -> {
+          val mediaId = artUrl.substringAfterLast("/vesper-track-art/").substringBefore('?').toLongOrNull() ?: return null
+          val mediaUri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, mediaId)
+          val embedded = AudioTagWriter.extractEmbeddedCover(this, mediaUri)
+          if (embedded != null) {
+            BitmapFactory.decodeByteArray(embedded.first, 0, embedded.first.size)
+          } else null
+        }
         artUrl.contains("/vesper-art/") -> {
-          val albumId = artUrl.substringAfterLast("/vesper-art/").toLongOrNull() ?: return null
+          val albumId = artUrl.substringAfterLast("/vesper-art/").substringBefore('?').toLongOrNull() ?: return null
           if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val albumUri = ContentUris.withAppendedId(MediaStore.Audio.Albums.EXTERNAL_CONTENT_URI, albumId)
             contentResolver.loadThumbnail(albumUri, Size(512, 512), null)

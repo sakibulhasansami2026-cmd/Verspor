@@ -25,6 +25,7 @@ interface HomeViewProps {
   currentTrack: Track | null;
   isPlaying: boolean;
   isScanning: boolean;
+  scanStatusNotice?: string | null;
   storagePermissionGranted: boolean;
   savedFolderLabel: string | null;
   localTrackCount: number;
@@ -55,6 +56,7 @@ export const HomeView = memo(function HomeView({
   currentTrack,
   isPlaying,
   isScanning,
+  scanStatusNotice = null,
   storagePermissionGranted,
   savedFolderLabel,
   localTrackCount,
@@ -165,7 +167,7 @@ export const HomeView = memo(function HomeView({
           {savedFolderLabel ? `Connected: ${savedFolderLabel}` : 'Scan Device Music'}
         </div>
         <div className="text-xs text-slate-500 dark:text-zinc-400">
-          Grant folder access once to index FLAC &amp; local audio offline.
+          {scanStatusNotice || 'Grant folder access once to index FLAC & local audio offline.'}
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -772,7 +774,7 @@ export const HomeView = memo(function HomeView({
                 {savedFolderLabel ? `Connected: ${savedFolderLabel}` : 'Scan Device Music'}
               </div>
               <div className="text-xs text-slate-500 dark:text-zinc-400">
-                Grant folder access once to index FLAC & local audio offline.
+                {scanStatusNotice || 'Grant folder access once to index FLAC & local audio offline.'}
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1505,7 +1507,8 @@ export const HomeView = memo(function HomeView({
               {savedFolderLabel ? `Connected: ${savedFolderLabel}` : 'Load Device Music & Storage Permission'}
             </div>
             <div className="text-xs leading-relaxed text-slate-500 dark:text-zinc-400">
-              Scan your music folder or multi-select all FLAC/audio files once; tracks stay cached offline automatically.
+              {scanStatusNotice ||
+                'Scan your music folder or multi-select all FLAC/audio files once; tracks stay cached offline automatically.'}
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">

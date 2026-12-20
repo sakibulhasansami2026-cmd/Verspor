@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.PendingIntent
+import android.app.RecoverableSecurityException
 import android.app.admin.DevicePolicyManager
 import android.content.BroadcastReceiver
 import android.content.ClipData
@@ -46,6 +47,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -57,7 +59,9 @@ import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewFeature
 import com.vesper.hifi.bridge.VesperAndroidBridge
 import com.vesper.hifi.lock.VesperDeviceAdminReceiver
+import com.vesper.hifi.media.AudioTagWriter
 import com.vesper.hifi.media.VesperMediaService
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -72,12 +76,22 @@ import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
 
+  private data class PendingMediaWrite(
+    val requestId: String,
+    val mediaId: Long?,
+    val mediaUri: Uri,
+    val tempFile: File,
+    val format: String,
+    val embeddedArt: Boolean
+  )
+
   private lateinit var webView: WebView
   private lateinit var assetLoader: WebViewAssetLoader
   private var mediaService: VesperMediaService? = null
   private var serviceBound = false
   private var filePathCallback: ValueCallback<Array<Uri>>? = null
-  private var pendingInstallApkFile: File? = null
+  @Volatile private var pendingMediaWrite: PendingMediaWrite? = null
+  @Volatile private var pendingBatchPermissionReqId: String? = null
   @Volatile private var pocketGuardActive: Boolean = false
   private val nativeHttpExecutor = Executors.newFixedThreadPool(3)
   private val volumeKeyHandler = Handler(Looper.getMainLooper())
@@ -117,30 +131,89 @@ class MainActivity : AppCompatActivity() {
 
   private val filePickerLauncher =
     registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-      filePathCallback?.onReceiveValue(uris.toTypedArray())
+      val result = if (uris.isNullOrEmpty()) null else uris.toTypedArray()
+      filePathCallback?.onReceiveValue(result)
       filePathCallback = null
     }
 
-  private val unknownSourcesLauncher =
+  private val singleFilePickerLauncher =
+    registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+      val result = if (uri == null) null else arrayOf(uri)
+      filePathCallback?.onReceiveValue(result)
+      filePathCallback = null
+    }
+
+  private fun resolveFileChooserMimeTypes(acceptTypes: Array<String>?): Array<String> {
+    val normalized = (acceptTypes ?: emptyArray())
+      .flatMap { it.split(",") }
+      .map { it.trim().lowercase() }
+      .filter { it.isNotEmpty() }
+
+    if (normalized.isEmpty()) {
+      return arrayOf("*/*")
+    }
+
+    val wantsImage = normalized.any {
+      it.startsWith("image/") || it == ".jpg" || it == ".jpeg" || it == ".png" || it == ".webp"
+    }
+    val wantsAudio = normalized.any {
+      it.startsWith("audio/") ||
+        it == ".flac" || it == ".mp3" || it == ".wav" || it == ".m4a" ||
+        it == ".aac" || it == ".alac" || it == ".opus" || it == ".ogg" ||
+        it == ".dsf" || it == ".dff" || it == ".aiff"
+    }
+    val wantsTextOrLyrics = normalized.any {
+      it.startsWith("text/") ||
+        it == ".lrc" || it == ".txt" || it == ".cue" || it == ".m3u" ||
+        it == ".m3u8" || it == ".json" || it == "application/json" ||
+        it == "application/octet-stream"
+    }
+
+    return when {
+      wantsImage && !wantsAudio -> arrayOf("image/*")
+      wantsTextOrLyrics && !wantsAudio -> arrayOf("text/plain", "text/*", "application/octet-stream", "*/*")
+      wantsAudio -> arrayOf("audio/*", "*/*")
+      else -> arrayOf("*/*")
+    }
+  }
+
+  private val deviceAdminLauncher =
     registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-      val apkFile = pendingInstallApkFile ?: return@registerForActivityResult
-      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()) {
-        pendingInstallApkFile = null
-        launchApkInstallerIntent(apkFile)
+      // Check actual admin state directly in case OEM settings returns a non-OK result code
+      if (isDeviceAdminActive() && pocketGuardActive) {
+        lockDeviceNowIfPermitted()
+      }
+    }
+
+  private val mediaWriteLauncher =
+    registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+      val pending = pendingMediaWrite ?: return@registerForActivityResult
+      pendingMediaWrite = null
+      if (result.resultCode == Activity.RESULT_OK) {
+        nativeHttpExecutor.execute {
+          finalizePendingMediaWrite(pending)
+        }
       } else {
-        notifyApkUpdateProgress(
-          100,
-          "permission_required",
-          "Please allow installing updates from Verspor in Android Settings."
+        try {
+          pending.tempFile.delete()
+        } catch (_: Exception) {
+        }
+        notifyEmbedTagsResult(
+          pending.requestId,
+          JSONObject()
+            .put("ok", false)
+            .put("error", "Write permission denied by user.")
+            .toString()
         )
       }
     }
 
-  private val deviceAdminLauncher =
-    registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-      if (result.resultCode == Activity.RESULT_OK && pocketGuardActive) {
-        lockDeviceNowIfPermitted()
-      }
+  private val batchMediaWriteLauncher =
+    registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+      val reqId = pendingBatchPermissionReqId ?: return@registerForActivityResult
+      pendingBatchPermissionReqId = null
+      val granted = result.resultCode == Activity.RESULT_OK
+      notifyBatchWritePermissionResult(reqId, granted)
     }
 
   private val usbReceiver = object : BroadcastReceiver() {
@@ -256,17 +329,18 @@ class MainActivity : AppCompatActivity() {
       isVerticalScrollBarEnabled = false
       isHorizontalScrollBarEnabled = false
       isHapticFeedbackEnabled = true
-      setBackgroundColor(Color.parseColor("#090A0F"))
+      setBackgroundColor(Color.parseColor("#06070C"))
     }
     setContentView(webView)
-    syncNativeSystemBars("#090A0F", false)
+    syncNativeSystemBars("#06070C", false)
 
     webView.settings.apply {
       javaScriptEnabled = true
       domStorageEnabled = true
       databaseEnabled = true
       mediaPlaybackRequiresUserGesture = false
-      allowFileAccess = true
+      allowFileAccess = false
+      allowContentAccess = false
       mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
       setSupportZoom(false)
       builtInZoomControls = false
@@ -412,6 +486,12 @@ class MainActivity : AppCompatActivity() {
       },
       onReleasePocketGuardLock = {
         releasePocketGuardLock()
+      },
+      onEmbedMetadataInAudioFileAsync = { requestId, trackIdOrUri, payloadJson ->
+        embedMetadataInAudioFileAsync(requestId, trackIdOrUri, payloadJson)
+      },
+      onRequestBatchMediaWriteAsync = { requestId, trackIdsJson ->
+        requestBatchMediaWriteAsync(requestId, trackIdsJson)
       }
     )
     webView.addJavascriptInterface(bridge, "VesperAndroidBridge")
@@ -424,9 +504,20 @@ class MainActivity : AppCompatActivity() {
       ): Boolean {
         filePathCallback?.onReceiveValue(null)
         filePathCallback = callback
-        val mimeTypes = arrayOf("audio/*", "*/*")
-        filePickerLauncher.launch(mimeTypes)
-        return true
+        val mimeTypes = resolveFileChooserMimeTypes(params?.acceptTypes)
+        val allowMultiple = params?.mode == FileChooserParams.MODE_OPEN_MULTIPLE
+        return try {
+          if (allowMultiple) {
+            filePickerLauncher.launch(mimeTypes)
+          } else {
+            singleFilePickerLauncher.launch(mimeTypes)
+          }
+          true
+        } catch (_: Throwable) {
+          filePathCallback?.onReceiveValue(null)
+          filePathCallback = null
+          false
+        }
       }
     }
 
@@ -455,6 +546,13 @@ class MainActivity : AppCompatActivity() {
           val albumId = path.removePrefix("/vesper-art/").toLongOrNull()
           if (albumId != null) {
             return serveAlbumArt(albumId)
+          }
+        }
+
+        if (url.host == "appassets.androidplatform.net" && path.startsWith("/vesper-track-art/")) {
+          val mediaId = path.removePrefix("/vesper-track-art/").toLongOrNull()
+          if (mediaId != null) {
+            return serveTrackArt(mediaId)
           }
         }
 
@@ -583,10 +681,11 @@ class MainActivity : AppCompatActivity() {
 
   private fun startForegroundMediaServiceCompat() {
     val serviceIntent = Intent(this, VesperMediaService::class.java)
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-      ContextCompat.startForegroundService(this, serviceIntent)
-    } else {
+    try {
+      // MainActivity is visible here, so startService avoids ForegroundServiceDidNotStartInTimeException
+      // if startNativeQueue returns false; VesperMediaService promotes itself to foreground when playing.
       startService(serviceIntent)
+    } catch (_: Exception) {
     }
   }
 
@@ -715,9 +814,14 @@ class MainActivity : AppCompatActivity() {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         val albumUri = ContentUris.withAppendedId(MediaStore.Audio.Albums.EXTERNAL_CONTENT_URI, albumId)
         val bmp = contentResolver.loadThumbnail(albumUri, Size(512, 512), null)
-        val baos = ByteArrayOutputStream()
-        bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, baos)
-        WebResourceResponse("image/jpeg", null, 200, "OK", headers, ByteArrayInputStream(baos.toByteArray()))
+        val jpegBytes = try {
+          val baos = ByteArrayOutputStream()
+          bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, baos)
+          baos.toByteArray()
+        } finally {
+          if (!bmp.isRecycled) bmp.recycle()
+        }
+        WebResourceResponse("image/jpeg", null, 200, "OK", headers, ByteArrayInputStream(jpegBytes))
       } else {
         val legacyUri = Uri.parse("content://media/external/audio/albumart/$albumId")
         val stream = contentResolver.openInputStream(legacyUri) ?: return null
@@ -728,110 +832,58 @@ class MainActivity : AppCompatActivity() {
     }
   }
 
+  private fun serveTrackArt(mediaId: Long): WebResourceResponse? {
+    return try {
+      val headers = mapOf(
+        "Access-Control-Allow-Origin" to "*",
+        "Cache-Control" to "no-store"
+      )
+      val mediaUri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, mediaId)
+      val embedded = AudioTagWriter.extractEmbeddedCover(this, mediaUri)
+      if (embedded != null) {
+        return WebResourceResponse(
+          embedded.second,
+          null,
+          200,
+          "OK",
+          headers,
+          ByteArrayInputStream(embedded.first)
+        )
+      }
+      var albumId: Long? = null
+      contentResolver.query(mediaUri, arrayOf(MediaStore.Audio.Media.ALBUM_ID), null, null, null)?.use { c ->
+        if (c.moveToFirst()) albumId = c.getLong(0)
+      }
+      albumId?.let { serveAlbumArt(it) }
+    } catch (_: Exception) {
+      null
+    }
+  }
+
   private fun startApkUpdateDownload(apkUrl: String, versionName: String): Boolean {
-    if (!apkUrl.startsWith("https://")) {
+    val cleanUrl = apkUrl.trim()
+    if (!cleanUrl.startsWith("https://")) {
       notifyApkUpdateProgress(0, "error", "Update URL must start with https://")
       return false
     }
-    Thread {
-      var conn: HttpURLConnection? = null
-      try {
-        notifyApkUpdateProgress(4, "downloading", "Connecting to update server...")
-        var currentUrl = apkUrl
-        var redirects = 0
-        while (redirects < 6) {
-          val opened = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
-            instanceFollowRedirects = false
-            connectTimeout = 15000
-            readTimeout = 30000
-            requestMethod = "GET"
-          }
-          val code = opened.responseCode
-          if (code in 300..399) {
-            val loc = opened.getHeaderField("Location")
-            opened.disconnect()
-            if (loc.isNullOrBlank() || !loc.startsWith("https://")) {
-              throw IllegalStateException("Redirect target must use HTTPS")
-            }
-            currentUrl = loc
-            redirects++
-          } else {
-            conn = opened
-            break
-          }
-        }
-        val activeConn = conn ?: throw IllegalStateException("Too many redirects")
-        if (activeConn.responseCode !in 200..299) {
-          throw IllegalStateException("Download failed (HTTP ${activeConn.responseCode})")
-        }
-        val updatesDir = File(cacheDir, "updates").apply { mkdirs() }
-        val targetApk = File(updatesDir, "vesper-hifi-update.apk")
-        val totalBytes = activeConn.contentLengthLong
-        var downloaded = 0L
-        var lastPct = -1
-
-        activeConn.inputStream.use { input ->
-          FileOutputStream(targetApk).use { output ->
-            val buf = ByteArray(16384)
-            while (true) {
-              val read = input.read(buf)
-              if (read <= 0) break
-              output.write(buf, 0, read)
-              downloaded += read
-              if (totalBytes > 0) {
-                val pct = ((downloaded * 100L) / totalBytes).toInt().coerceIn(5, 99)
-                if (pct != lastPct && (pct % 5 == 0 || pct == 99)) {
-                  lastPct = pct
-                  notifyApkUpdateProgress(pct, "downloading", "Downloading v$versionName ($pct%)...")
-                }
-              }
-            }
-            output.flush()
-          }
-        }
-
-        notifyApkUpdateProgress(100, "installing", "Opening Android package installer...")
-        runOnUiThread {
-          installApkOrRequestPermission(targetApk)
-        }
-      } catch (e: Exception) {
-        notifyApkUpdateProgress(0, "error", e.message ?: "Failed to download APK update.")
-      } finally {
-        try {
-          conn?.disconnect()
-        } catch (_: Exception) {
-        }
+    return try {
+      val parsed = Uri.parse(cleanUrl)
+      val host = parsed.host
+      if (host.isNullOrBlank()) {
+        notifyApkUpdateProgress(0, "error", "Invalid update link.")
+        return false
       }
-    }.start()
-    return true
-  }
-
-  private fun installApkOrRequestPermission(apkFile: File) {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
-      pendingInstallApkFile = apkFile
-      notifyApkUpdateProgress(
-        100,
-        "permission_required",
-        "Enable 'Install unknown apps' for Verspor Hi-Fi to finish updating."
-      )
-      val intent = Intent(
-        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-        Uri.parse("package:$packageName")
-      )
-      unknownSourcesLauncher.launch(intent)
-      return
+      // Open update link safely in the system browser instead of requesting REQUEST_INSTALL_PACKAGES
+      val viewIntent = Intent(Intent.ACTION_VIEW, parsed).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      startActivity(viewIntent)
+      notifyApkUpdateProgress(100, "installing", "Opening v$versionName download link in your browser...")
+      true
+    } catch (e: Exception) {
+      notifyApkUpdateProgress(0, "error", e.message ?: "Unable to open update link.")
+      false
     }
-    launchApkInstallerIntent(apkFile)
-  }
-
-  private fun launchApkInstallerIntent(apkFile: File) {
-    val contentUri = FileProvider.getUriForFile(this, "$packageName.fileprovider", apkFile)
-    val installIntent = Intent(Intent.ACTION_VIEW).apply {
-      setDataAndType(contentUri, "application/vnd.android.package-archive")
-      addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
-    startActivity(installIntent)
   }
 
   private fun notifyApkUpdateProgress(percent: Int, phase: String, message: String) {
@@ -846,6 +898,12 @@ class MainActivity : AppCompatActivity() {
   }
 
   override fun onDestroy() {
+    volumeKeyHandler.removeCallbacksAndMessages(null)
+    try {
+      filePathCallback?.onReceiveValue(null)
+    } catch (_: Exception) {
+    }
+    filePathCallback = null
     try {
       unregisterReceiver(usbReceiver)
     } catch (_: Exception) {
@@ -854,12 +912,19 @@ class MainActivity : AppCompatActivity() {
       unregisterReceiver(volumeReceiver)
     } catch (_: Exception) {
     }
-    val audioMgr = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    audioMgr.unregisterAudioDeviceCallback(audioDeviceCallback)
+    try {
+      val audioMgr = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+      audioMgr.unregisterAudioDeviceCallback(audioDeviceCallback)
+    } catch (_: Exception) {
+    }
     if (serviceBound) {
-      unbindService(serviceConnection)
+      try {
+        unbindService(serviceConnection)
+      } catch (_: Exception) {
+      }
       serviceBound = false
     }
+    nativeHttpExecutor.shutdownNow()
     super.onDestroy()
   }
 
@@ -1459,6 +1524,16 @@ class MainActivity : AppCompatActivity() {
     }
   }
 
+  private fun isDeviceAdminActive(): Boolean {
+    return try {
+      val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager ?: return false
+      val admin = ComponentName(this, VesperDeviceAdminReceiver::class.java)
+      dpm.isAdminActive(admin)
+    } catch (_: Exception) {
+      false
+    }
+  }
+
   private fun lockDeviceNowIfPermitted(): Boolean {
     return try {
       val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager ?: return false
@@ -1469,6 +1544,8 @@ class MainActivity : AppCompatActivity() {
       } else {
         false
       }
+    } catch (_: SecurityException) {
+      false
     } catch (_: Exception) {
       false
     }
@@ -1477,7 +1554,16 @@ class MainActivity : AppCompatActivity() {
   private fun engagePocketGuardLock(): Boolean {
     pocketGuardActive = true
     runOnUiThread {
-      applyShowWhenLocked(true)
+      // Keep showWhenLocked false so DevicePolicyManager.lockNow() goes straight to the
+      // native Android lock screen without the WebView fighting the system keyguard.
+      applyShowWhenLocked(false)
+      try {
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val lp = window.attributes
+        lp.screenBrightness = 0.01f
+        window.attributes = lp
+      } catch (_: Exception) {
+      }
       try {
         val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
         val admin = ComponentName(this, VesperDeviceAdminReceiver::class.java)
@@ -1503,6 +1589,262 @@ class MainActivity : AppCompatActivity() {
     pocketGuardActive = false
     runOnUiThread {
       applyShowWhenLocked(false)
+      try {
+        val lp = window.attributes
+        lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        window.attributes = lp
+      } catch (_: Exception) {
+      }
+    }
+  }
+
+  private fun parseMediaId(raw: String): Long? {
+    val clean = raw.trim().substringBefore('?')
+    return when {
+      clean.startsWith("android-ms-") -> clean.removePrefix("android-ms-").toLongOrNull()
+      clean.contains("/vesper-media/") -> clean.substringAfterLast("/vesper-media/").toLongOrNull()
+      clean.startsWith("content://") -> clean.substringAfterLast('/').toLongOrNull()
+      else -> clean.toLongOrNull()
+    }
+  }
+
+  private fun resolveAudioUri(raw: String): Pair<Long?, Uri>? {
+    val trimmed = raw.trim()
+    val mediaId = parseMediaId(trimmed)
+    if (mediaId != null) {
+      return Pair(mediaId, ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, mediaId))
+    }
+    if (trimmed.startsWith("content://")) {
+      return Pair(null, Uri.parse(trimmed))
+    }
+    return null
+  }
+
+  private fun notifyEmbedTagsResult(requestId: String, jsonResult: String) {
+    val quotedId = JSONObject.quote(requestId)
+    val quotedRes = JSONObject.quote(jsonResult)
+    runOnUiThread {
+      if (::webView.isInitialized) {
+        webView.evaluateJavascript(
+          "window.__vesperOnEmbedTagsResult && window.__vesperOnEmbedTagsResult($quotedId, $quotedRes);",
+          null
+        )
+      }
+    }
+  }
+
+  private fun notifyBatchWritePermissionResult(requestId: String, granted: Boolean) {
+    val quotedId = JSONObject.quote(requestId)
+    runOnUiThread {
+      if (::webView.isInitialized) {
+        webView.evaluateJavascript(
+          "window.__vesperOnBatchWritePermissionResult && window.__vesperOnBatchWritePermissionResult($quotedId, $granted);",
+          null
+        )
+      }
+    }
+  }
+
+  private fun writeTempFileIntoMediaUri(mediaUri: Uri, tempFile: File) {
+    val pfd = contentResolver.openFileDescriptor(mediaUri, "rw")
+    if (pfd != null) {
+      pfd.use { descriptor ->
+        FileOutputStream(descriptor.fileDescriptor).use { fos ->
+          fos.channel.truncate(0L)
+          fos.channel.position(0L)
+          FileInputStream(tempFile).use { fis ->
+            val buf = ByteArray(65536)
+            while (true) {
+              val n = fis.read(buf)
+              if (n <= 0) break
+              fos.write(buf, 0, n)
+            }
+            fos.flush()
+            try {
+              descriptor.fileDescriptor.sync()
+            } catch (_: Exception) {
+            }
+          }
+        }
+      }
+      return
+    }
+    contentResolver.openOutputStream(mediaUri, "wt")?.use { out ->
+      FileInputStream(tempFile).use { fis ->
+        val buf = ByteArray(65536)
+        while (true) {
+          val n = fis.read(buf)
+          if (n <= 0) break
+          out.write(buf, 0, n)
+        }
+        out.flush()
+      }
+    } ?: throw IllegalStateException("Could not open writable stream for media file.")
+  }
+
+  private fun refreshMediaStoreAfterWrite(mediaUri: Uri) {
+    try {
+      @Suppress("DEPRECATION")
+      contentResolver.query(mediaUri, arrayOf(MediaStore.Audio.Media.DATA), null, null, null)?.use { c ->
+        if (c.moveToFirst()) {
+          val path = c.getString(0)
+          if (!path.isNullOrBlank()) {
+            MediaScannerConnection.scanFile(this, arrayOf(path), null, null)
+          }
+        }
+      }
+    } catch (_: Exception) {
+    }
+  }
+
+  private fun finalizePendingMediaWrite(pending: PendingMediaWrite) {
+    try {
+      writeTempFileIntoMediaUri(pending.mediaUri, pending.tempFile)
+      refreshMediaStoreAfterWrite(pending.mediaUri)
+      val freshArtUrl = if (pending.embeddedArt && pending.mediaId != null) {
+        "https://appassets.androidplatform.net/vesper-track-art/${pending.mediaId}?v=${System.currentTimeMillis()}"
+      } else {
+        null
+      }
+      val okJson = JSONObject()
+        .put("ok", true)
+        .put("format", pending.format)
+        .put("writtenToDisk", true)
+      if (freshArtUrl != null) {
+        okJson.put("artUrl", freshArtUrl)
+      }
+      notifyEmbedTagsResult(pending.requestId, okJson.toString())
+    } catch (e: Exception) {
+      notifyEmbedTagsResult(
+        pending.requestId,
+        JSONObject()
+          .put("ok", false)
+          .put("error", e.message ?: "Failed committing file changes.")
+          .toString()
+      )
+    } finally {
+      try {
+        pending.tempFile.delete()
+      } catch (_: Exception) {
+      }
+    }
+  }
+
+  private fun embedMetadataInAudioFileAsync(requestId: String, trackIdOrUri: String, payloadJson: String) {
+    nativeHttpExecutor.execute {
+      var tempOut: File? = null
+      try {
+        val resolved = resolveAudioUri(trackIdOrUri)
+          ?: throw IllegalArgumentException("Audio track URI is not a writable device MediaStore item.")
+        val (mediaId, mediaUri) = resolved
+        val req = AudioTagWriter.parseRequest(payloadJson)
+        val artPair = AudioTagWriter.resolveArtworkBytes(req)
+        tempOut = File(cacheDir, "tag_write_${System.nanoTime()}.tmp")
+        val format = AudioTagWriter.writeTaggedCopy(this, mediaUri, tempOut, req, artPair)
+        val pending = PendingMediaWrite(
+          requestId = requestId,
+          mediaId = mediaId,
+          mediaUri = mediaUri,
+          tempFile = tempOut,
+          format = format,
+          embeddedArt = artPair != null
+        )
+
+        try {
+          writeTempFileIntoMediaUri(mediaUri, tempOut)
+          refreshMediaStoreAfterWrite(mediaUri)
+          try {
+            tempOut.delete()
+          } catch (_: Exception) {
+          }
+          val freshArtUrl = if (artPair != null && mediaId != null) {
+            "https://appassets.androidplatform.net/vesper-track-art/$mediaId?v=${System.currentTimeMillis()}"
+          } else {
+            null
+          }
+          val okJson = JSONObject()
+            .put("ok", true)
+            .put("format", format)
+            .put("writtenToDisk", true)
+          if (freshArtUrl != null) {
+            okJson.put("artUrl", freshArtUrl)
+          }
+          notifyEmbedTagsResult(requestId, okJson.toString())
+        } catch (sec: SecurityException) {
+          val sender = when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> {
+              MediaStore.createWriteRequest(contentResolver, listOf(mediaUri)).intentSender
+            }
+            Build.VERSION.SDK_INT == Build.VERSION_CODES.Q && sec is RecoverableSecurityException -> {
+              sec.userAction.actionIntent.intentSender
+            }
+            else -> null
+          }
+          if (sender != null) {
+            pendingMediaWrite = pending
+            runOnUiThread {
+              try {
+                mediaWriteLauncher.launch(IntentSenderRequest.Builder(sender).build())
+              } catch (launchErr: Exception) {
+                pendingMediaWrite = null
+                try {
+                  tempOut.delete()
+                } catch (_: Exception) {
+                }
+                notifyEmbedTagsResult(
+                  requestId,
+                  JSONObject().put("ok", false).put("error", launchErr.message ?: "Write prompt failed.").toString()
+                )
+              }
+            }
+          } else {
+            throw sec
+          }
+        }
+      } catch (e: Exception) {
+        try {
+          tempOut?.delete()
+        } catch (_: Exception) {
+        }
+        notifyEmbedTagsResult(
+          requestId,
+          JSONObject()
+            .put("ok", false)
+            .put("error", e.message ?: "Failed embedding tags into audio file.")
+            .toString()
+        )
+      }
+    }
+  }
+
+  private fun requestBatchMediaWriteAsync(requestId: String, trackIdsJson: String) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+      notifyBatchWritePermissionResult(requestId, true)
+      return
+    }
+    try {
+      val arr = JSONArray(trackIdsJson)
+      val uris = ArrayList<Uri>(arr.length())
+      for (i in 0 until arr.length()) {
+        val raw = arr.optString(i)
+        resolveAudioUri(raw)?.second?.let { uris.add(it) }
+      }
+      if (uris.isEmpty()) {
+        notifyBatchWritePermissionResult(requestId, true)
+        return
+      }
+      val sender = MediaStore.createWriteRequest(contentResolver, uris).intentSender
+      pendingBatchPermissionReqId = requestId
+      runOnUiThread {
+        try {
+          batchMediaWriteLauncher.launch(IntentSenderRequest.Builder(sender).build())
+        } catch (_: Exception) {
+          pendingBatchPermissionReqId = null
+          notifyBatchWritePermissionResult(requestId, false)
+        }
+      }
+    } catch (_: Exception) {
+      notifyBatchWritePermissionResult(requestId, false)
     }
   }
 

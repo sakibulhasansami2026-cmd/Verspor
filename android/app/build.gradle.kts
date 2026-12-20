@@ -15,10 +15,32 @@ android {
     versionName = "1.0.0"
   }
 
+  signingConfigs {
+    val keystorePropsFile = rootProject.file("keystore.properties")
+    val keystoreProps = java.util.Properties().apply {
+      if (keystorePropsFile.exists()) {
+        keystorePropsFile.inputStream().use { load(it) }
+      }
+    }
+    val storePath = keystoreProps.getProperty("storeFile") ?: System.getenv("VESPER_KEYSTORE_PATH")
+    val storePass = keystoreProps.getProperty("storePassword") ?: System.getenv("VESPER_KEYSTORE_PASSWORD")
+    val aliasName = keystoreProps.getProperty("keyAlias") ?: System.getenv("VESPER_KEY_ALIAS")
+    val aliasPass = keystoreProps.getProperty("keyPassword") ?: System.getenv("VESPER_KEY_PASSWORD")
+    if (!storePath.isNullOrBlank() && !storePass.isNullOrBlank() && !aliasName.isNullOrBlank() && !aliasPass.isNullOrBlank()) {
+      create("release") {
+        storeFile = file(storePath)
+        storePassword = storePass
+        keyAlias = aliasName
+        keyPassword = aliasPass
+      }
+    }
+  }
+
   buildTypes {
     release {
       isMinifyEnabled = true
       isShrinkResources = true
+      signingConfigs.findByName("release")?.let { signingConfig = it }
       proguardFiles(
         getDefaultProguardFile("proguard-android-optimize.txt"),
         "proguard-rules.pro"
@@ -31,12 +53,12 @@ android {
   }
 
   compileOptions {
-    sourceCompatibility = JavaVersion.VERSION_21
-    targetCompatibility = JavaVersion.VERSION_21
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
   }
 
   kotlinOptions {
-    jvmTarget = "21"
+    jvmTarget = "17"
   }
 
   androidResources {

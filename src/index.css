@@ -776,15 +776,22 @@
   animation: vesper-marquee-pingpong var(--vesper-marquee-duration, 9s) ease-in-out infinite;
 }
 
-/* Verspor Hi-Fi quick launch emblem animation */
-@keyframes vesper-splash-pop {
+/* Verspor Hi-Fi seamless launch stage animations */
+@keyframes vesper-splash-aura-in {
   0% {
     opacity: 0;
-    transform: translate3d(0, 10px, 0) scale(0.9);
+    transform: scale(0.9);
   }
-  55% {
+  100% {
     opacity: 1;
-    transform: translate3d(0, -2px, 0) scale(1.02);
+    transform: scale(1.04);
+  }
+}
+
+@keyframes vesper-splash-mark-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.92);
   }
   100% {
     opacity: 1;
@@ -792,8 +799,52 @@
   }
 }
 
-.vesper-splash-emblem {
-  animation: vesper-splash-pop 680ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+@keyframes vesper-splash-word-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes vesper-splash-sweep-run {
+  0% {
+    transform: translate3d(-110%, 0, 0);
+  }
+  100% {
+    transform: translate3d(260%, 0, 0);
+  }
+}
+
+.vesper-splash-aura {
+  animation: vesper-splash-aura-in 950ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.vesper-splash-mark {
+  animation: vesper-splash-mark-in 620ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.vesper-splash-word {
+  opacity: 0;
+  animation: vesper-splash-word-in 540ms 140ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.vesper-splash-sweep {
+  animation: vesper-splash-sweep-run 920ms 120ms cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vesper-splash-aura,
+  .vesper-splash-mark,
+  .vesper-splash-word,
+  .vesper-splash-sweep {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
 }
 
 /* Live Ambient Mesh Wave GPU canvas layer */
@@ -1037,6 +1088,118 @@ input[type="range"].vesper-slider::-moz-range-thumb {
   background: #ffffff;
   border: 2.5px solid var(--vesper-accent, #3b82f6);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.38);
+}
+
+@keyframes vesper-story-arc-in-right {
+  0% {
+    opacity: 0;
+    transform: rotate(18deg) translate3d(46px, 20px, 0) scale(0.88);
+  }
+  62% {
+    opacity: 1;
+    transform: rotate(-1.4deg) translate3d(-3px, -2px, 0) scale(1.015);
+  }
+  100% {
+    opacity: 1;
+    transform: rotate(0deg) translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes vesper-story-arc-in-left {
+  0% {
+    opacity: 0;
+    transform: rotate(-18deg) translate3d(-46px, 20px, 0) scale(0.88);
+  }
+  62% {
+    opacity: 1;
+    transform: rotate(1.4deg) translate3d(3px, -2px, 0) scale(1.015);
+  }
+  100% {
+    opacity: 1;
+    transform: rotate(0deg) translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes vesper-story-scallop-enter {
+  0% {
+    opacity: 0;
+    transform: rotate(-75deg) scale(0.74);
+  }
+  70% {
+    opacity: 1;
+    transform: rotate(4deg) scale(1.03);
+  }
+  100% {
+    opacity: 1;
+    transform: rotate(0deg) scale(1);
+  }
+}
+
+@keyframes vesper-gear-cw {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes vesper-gear-ccw {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+.vesper-story-content-enter {
+  transform-origin: 50% 135%;
+  will-change: transform, opacity;
+}
+
+.vesper-story-content-enter[data-direction="1"] {
+  animation: vesper-story-arc-in-right 580ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.vesper-story-content-enter[data-direction="-1"] {
+  animation: vesper-story-arc-in-left 580ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.vesper-story-scallop-enter {
+  animation: vesper-story-scallop-enter 720ms cubic-bezier(0.18, 0.92, 0.28, 1) both;
+  transform-origin: center;
+  will-change: transform, opacity;
+}
+
+.vesper-gear-cw-slow {
+  animation: vesper-gear-cw 13s linear infinite;
+  transform-origin: center;
+  will-change: transform;
+}
+
+.vesper-gear-ccw-fast {
+  animation: vesper-gear-ccw 7.5s linear infinite;
+  transform-origin: center;
+  will-change: transform;
+}
+
+.vesper-gear-ccw-slow {
+  animation: vesper-gear-ccw 15s linear infinite;
+  transform-origin: center;
+  will-change: transform;
+}
+
+.vesper-gear-cw-med {
+  animation: vesper-gear-cw 9.5s linear infinite;
+  transform-origin: center;
+  will-change: transform;
+}
+
+.vesper-story-slow-spin {
+  animation: vesper-gear-cw 11s linear infinite;
+  transform-origin: center;
+  will-change: transform;
 }
 
 @media (prefers-reduced-motion: reduce) {

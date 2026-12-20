@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:id="@+id/widget_pill_root"
+  android:layout_width="match_parent"
+  android:layout_height="match_parent"
+  android:background="@drawable/widget_bg_pill"
+  android:gravity="center_vertical"
+  android:orientation="horizontal"
+  android:paddingStart="8dp"
+  android:paddingTop="6dp"
+  android:paddingEnd="8dp"
+  android:paddingBottom="6dp">
+
+  <ImageView
+    android:id="@+id/widget_pill_art"
+    android:layout_width="40dp"
+    android:layout_height="40dp"
+    android:background="@drawable/widget_art_placeholder"
+    android:contentDescription="@string/widget_art_desc"
+    android:scaleType="centerCrop"
+    android:src="@drawable/ic_notification_music" />
+
+  <LinearLayout
+    android:id="@+id/widget_pill_text_area"
+    android:layout_width="0dp"
+    android:layout_height="wrap_content"
+    android:layout_marginStart="10dp"
+    android:layout_marginEnd="8dp"
+    android:layout_weight="1"
+    android:orientation="vertical">
+
+    <TextView
+      android:id="@+id/widget_pill_title"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:ellipsize="end"
+      android:includeFontPadding="false"
+      android:maxLines="1"
+      android:text="@string/widget_idle_title"
+      android:textColor="#FFF8FAFC"
+      android:textSize="13sp"
+      android:textStyle="bold" />
+
+    <TextView
+      android:id="@+id/widget_pill_artist"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:layout_marginTop="2dp"
+      android:ellipsize="end"
+      android:includeFontPadding="false"
+      android:maxLines="1"
+      android:text="@string/widget_idle_subtitle"
+      android:textColor="#B8CBD5E1"
+      android:textSize="11sp" />
+  </LinearLayout>
+
+  <ImageButton
+    android:id="@+id/widget_pill_play_pause"
+    android:layout_width="40dp"
+    android:layout_height="40dp"
+    android:background="@drawable/widget_btn_play_bg"
+    android:contentDescription="@string/widget_play_pause_desc"
+    android:padding="10dp"
+    android:scaleType="fitCenter"
+    android:src="@drawable/ic_widget_play" />
+</LinearLayout>

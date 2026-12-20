@@ -1,8 +1,26 @@
 import type { ScannedFileEntry } from './folderHandles';
 import { inferCodecFromFilename } from './libraryEngine';
 import { saveLocalTracksToCache } from './localLibraryDb';
-import { classifyLyricsText, extractAudioTagsFromFile } from './tagParser';
+import {
+  classifyLyricsText,
+  extractAudioTagsFromFile,
+  readLyricsTextFromFile,
+} from './tagParser';
 import type { LyricsSource, Track } from './types';
+
+export interface LocalScanProgress {
+  phase: 'reading' | 'caching';
+  completed: number;
+  total: number;
+  currentFileName?: string;
+}
+
+export interface LocalScanOptions {
+  onProgress?: (progress: LocalScanProgress) => void;
+  signal?: AbortSignal;
+  concurrency?: number;
+  skipCache?: boolean;
+}
 
 const SUPPORTED_AUDIO_EXTENSIONS = new Set([
   'flac',
@@ -46,7 +64,10 @@ function getFolderAndBase(relPath: string, fallbackName: string): {
 const SUPPORTED_COVER_STEMS = new Set(['cover', 'folder', 'front', 'album', 'albumart', 'artwork']);
 const SUPPORTED_IMAGE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'webp']);
 
-export async function scanLocalEntries(entries: ScannedFileEntry[]): Promise<Track[]> {
+export async function scanLocalEntries(
+  entries: ScannedFileEntry[],
+  options?: LocalScanOptions
+): Promise<Track[]> {
   const lrcSidecars = new Map<string, File>();
   const lrcByFileStem = new Map<string, File>();
   const folderCovers = new Map<string, File>();
@@ -61,23 +82,26 @@ export async function scanLocalEntries(entries: ScannedFileEntry[]): Promise<Tra
     } else if (SUPPORTED_IMAGE_EXTENSIONS.has(ext)) {
       const { folderSegments, fileName } = getFolderAndBase(entry.relativePath, entry.file.name);
       const stem = stripExtension(fileName).toLowerCase();
-      if (SUPPORTED_COVER_STEMS.has(stem) || !folderCovers.has(folderSegments.toLowerCase())) {
-        const key = folderSegments.toLowerCase();
-        if (SUPPORTED_COVER_STEMS.has(stem) || !folderCovers.has(key)) {
-          folderCovers.set(key, entry.file);
-        }
+      const key = folderSegments.toLowerCase();
+      if (SUPPORTED_COVER_STEMS.has(stem) || !folderCovers.has(key)) {
+        folderCovers.set(key, entry.file);
       }
     } else if (SUPPORTED_AUDIO_EXTENSIONS.has(ext)) {
       audioEntries.push(entry);
     }
   }
 
-  const results: Track[] = [];
-  const cacheBatch: { track: Track; audioFile: File; artBlob: Blob | null }[] = [];
-  const stamp = Date.now();
+  const total = audioEntries.length;
+  if (total === 0) return [];
 
-  for (let i = 0; i < audioEntries.length; i++) {
-    const { file, relativePath } = audioEntries[i];
+  const results: Track[] = new Array(total);
+  const cacheBatch: { track: Track; audioFile: File; artBlob: Blob | null }[] = new Array(total);
+  const stamp = Date.now();
+  const concurrency = Math.max(1, Math.min(8, options?.concurrency ?? 4));
+  let completed = 0;
+
+  const processOne = async (index: number): Promise<void> => {
+    const { file, relativePath } = audioEntries[index];
     const { folderSegments, hasExplicitDirectory, fileName, sidecarKey } = getFolderAndBase(
       relativePath,
       file.name
@@ -100,7 +124,7 @@ export async function scanLocalEntries(entries: ScannedFileEntry[]): Promise<Tra
       lrcSidecars.get(sidecarKey) ?? lrcByFileStem.get(stripExtension(fileName).toLowerCase());
     if (sidecarFile) {
       try {
-        const sidecarText = await sidecarFile.text();
+        const sidecarText = await readLyricsTextFromFile(sidecarFile);
         const classified = classifyLyricsText(sidecarText);
         if (classified.lrcLyrics) {
           lrcLyrics = classified.lrcLyrics;
@@ -121,7 +145,7 @@ export async function scanLocalEntries(entries: ScannedFileEntry[]): Promise<Tra
         artBlob = new Blob([new Uint8Array(extracted.artworkBytes)], {
           type: extracted.artworkMime || 'image/jpeg',
         });
-        artUrl = URL.createObjectURL(artBlob);
+        artUrl = typeof URL !== 'undefined' && URL.createObjectURL ? URL.createObjectURL(artBlob) : null;
       } catch {
         artBlob = null;
         artUrl = null;
@@ -130,7 +154,10 @@ export async function scanLocalEntries(entries: ScannedFileEntry[]): Promise<Tra
       const folderCover = folderCovers.get(folderSegments.toLowerCase());
       if (folderCover) {
         artBlob = folderCover;
-        artUrl = URL.createObjectURL(folderCover);
+        artUrl =
+          typeof URL !== 'undefined' && URL.createObjectURL
+            ? URL.createObjectURL(folderCover)
+            : null;
       }
     }
 
@@ -147,7 +174,6 @@ export async function scanLocalEntries(entries: ScannedFileEntry[]): Promise<Tra
 
     const resolvedArtist = extracted.artist || inferredArtist;
     const resolvedAlbum = extracted.album || inferredAlbum;
-    // If Android picked files individually without folder tree, organize cleanly under Artist/Album
     const folderPath = hasExplicitDirectory
       ? `/Local Folder/${folderSegments}`
       : `/Device Audio/${sanitizeSegment(resolvedArtist, 'Unknown Artist')}/${sanitizeSegment(resolvedAlbum, 'Singles')}`;
@@ -164,7 +190,7 @@ export async function scanLocalEntries(entries: ScannedFileEntry[]): Promise<Tra
       album: resolvedAlbum,
       genre: extracted.genre || 'Local Audio',
       year: extracted.year || new Date(file.lastModified || stamp).getFullYear(),
-      trackNumber: extracted.trackNumber ?? i + 1,
+      trackNumber: extracted.trackNumber ?? index + 1,
       totalTracks: extracted.totalTracks,
       discNumber: extracted.discNumber ?? 1,
       totalDiscs: extracted.totalDiscs,
@@ -206,29 +232,76 @@ export async function scanLocalEntries(entries: ScannedFileEntry[]): Promise<Tra
       plainLyrics,
       lyricsSource,
       playCount: 0,
-      addedAt: file.lastModified || stamp,
+      addedAt: file.lastModified > 0 ? file.lastModified : Math.max(1, stamp - index),
       lastPlayedPositionSec: 0,
       isLocalFile: true,
-      objectUrl: URL.createObjectURL(file),
+      objectUrl:
+        typeof URL !== 'undefined' && URL.createObjectURL ? URL.createObjectURL(file) : undefined,
     };
 
-    results.push(track);
-    cacheBatch.push({ track, audioFile: file, artBlob });
+    results[index] = track;
+    cacheBatch[index] = { track, audioFile: file, artBlob };
+    completed += 1;
+    if (completed === total || completed % 4 === 0 || total <= 12) {
+      options?.onProgress?.({
+        phase: 'reading',
+        completed,
+        total,
+        currentFileName: fileName,
+      });
+    }
+  };
+
+  for (let start = 0; start < total; start += concurrency) {
+    if (options?.signal?.aborted) break;
+    const end = Math.min(total, start + concurrency);
+    const batch: Promise<void>[] = [];
+    for (let i = start; i < end; i++) {
+      batch.push(processOne(i));
+    }
+    await Promise.all(batch);
+    // Cooperatively yield to the UI thread between batches so large imports never freeze rendering
+    await new Promise<void>((r) => setTimeout(r, 0));
   }
 
-  // Persist scanned files + tags in IndexedDB so relaunch keeps all user songs ready
-  await saveLocalTracksToCache(cacheBatch);
+  const finalResults = results.filter((t): t is Track => Boolean(t));
+  const finalCacheBatch = cacheBatch.filter(
+    (entry): entry is { track: Track; audioFile: File; artBlob: Blob | null } => Boolean(entry)
+  );
 
-  return results;
+  // Persist scanned files + tags in chunked IndexedDB batches; never block completion forever
+  if (!options?.skipCache && finalCacheBatch.length > 0 && !options?.signal?.aborted) {
+    options?.onProgress?.({
+      phase: 'caching',
+      completed: 0,
+      total: finalCacheBatch.length,
+    });
+    try {
+      await saveLocalTracksToCache(finalCacheBatch, (saved, cacheTotal) => {
+        options?.onProgress?.({
+          phase: 'caching',
+          completed: saved,
+          total: cacheTotal,
+        });
+      });
+    } catch {
+      // Non-fatal: tracks are still usable in-session immediately
+    }
+  }
+
+  return finalResults;
 }
 
-export async function scanLocalFileList(files: FileList): Promise<Track[]> {
+export async function scanLocalFileList(
+  files: FileList,
+  options?: LocalScanOptions
+): Promise<Track[]> {
   const entries: ScannedFileEntry[] = Array.from(files).map((file) => {
     const relPath =
       (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
     return { file, relativePath: relPath };
   });
-  return scanLocalEntries(entries);
+  return scanLocalEntries(entries, options);
 }
 
 export function mergeScannedTracks(existing: Track[], incoming: Track[]): Track[] {

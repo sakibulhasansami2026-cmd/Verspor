@@ -3,14 +3,22 @@
   <string name="app_name">Verspor Hi-Fi</string>
   <string name="playback_channel_name">Lossless Playback Controls</string>
   <string name="playback_channel_desc">Controls for currently playing FLAC and lossless tracks</string>
-  <string name="pocket_guard_admin_label">Verspor Pocket Guard Screen Lock</string>
-  <string name="pocket_guard_admin_desc">Allows Verspor Pocket Guard to lock your phone screen when activated from the player.</string>
+  <string name="widget_compact_label">Verspor Compact Bar (4×1)</string>
   <string name="widget_compact_desc">Compact playback bar with artwork, track info, and controls.</string>
+  <string name="widget_card_label">Verspor Media Card (4×2)</string>
   <string name="widget_card_desc">Album cover card with progress bar, audio format, and playback controls.</string>
+  <string name="widget_pill_label">Verspor Mini Pill (3×1)</string>
+  <string name="widget_pill_desc">Sleek floating pill with cover art, title, and Play/Pause button.</string>
+  <string name="widget_square_label">Verspor Square Cover (2×2)</string>
+  <string name="widget_square_desc">Full-bleed album artwork square with title overlay and Play/Pause.</string>
+  <string name="widget_deck_label">Verspor Studio Deck (4×3)</string>
+  <string name="widget_deck_desc">Large Hi-Res deck with artwork, format badge, progress bar, and full controls.</string>
   <string name="widget_idle_title">Ready to play</string>
   <string name="widget_idle_subtitle">Tap to open Verspor Hi-Fi</string>
   <string name="widget_art_desc">Album cover artwork</string>
   <string name="widget_prev_desc">Previous track</string>
   <string name="widget_play_pause_desc">Play or pause</string>
   <string name="widget_next_desc">Next track</string>
+  <string name="pocket_guard_admin_label">Verspor Screen Lock Admin</string>
+  <string name="pocket_guard_admin_desc">Allows Pocket Touch Guard to lock your screen immediately using Android Device Admin (only force-lock is requested; Android requires PIN/password after admin lock).</string>
 </resources>

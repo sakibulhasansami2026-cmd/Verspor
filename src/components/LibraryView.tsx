@@ -1,4 +1,4 @@
-import { memo, useMemo, useState } from 'react';
+import { memo, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   ArrowDownUp,
@@ -9,6 +9,7 @@ import {
   Download,
   EyeOff,
   FileAudio,
+  FileText,
   FlaskConical,
   Folder,
   FolderSearch,
@@ -56,9 +57,11 @@ import {
   type SmartPlaylistId,
 } from '../core/libraryEngine';
 import { hasNativeTextDownloadBridge, saveNativeTextFile } from '../core/androidBridge';
-import type { AppStyle, CodecFilter, CueChapter, FolderAudioPreset, LibraryTab, SortField, Track } from '../core/types';
+import type { AppStyle, CodecFilter, CueChapter, FolderAudioPreset, LibraryTab, PlayHistoryEntry, SortField, Track } from '../core/types';
+import { readLyricsTextFromFile } from '../core/tagParser';
 import { AlbumCover } from './AlbumCover';
 import { ListeningStatsView } from './ListeningStatsView';
+import { StoryRecapModal } from './StoryRecapModal';
 
 interface LibraryViewProps {
   tracks: Track[];
@@ -81,6 +84,7 @@ interface LibraryViewProps {
   onPlayFolder: (folderTracks: Track[], autoNextFolder: boolean) => void;
   onAddToQueueNext: (track: Track) => void;
   onEditTags: (track: Track) => void;
+  onImportLrc?: (trackId: string, lrcText: string) => void;
   onGrantAndAutoScan: () => void;
   onScanLocalFolder: () => void;
   onPickAudioFiles: () => void;
@@ -103,6 +107,7 @@ interface LibraryViewProps {
   onCutRingtone?: (track: Track) => void;
   onStartRadio?: (track: Track) => void;
   onHideTracks?: (trackIds: string[]) => void;
+  playHistoryEntries?: PlayHistoryEntry[];
 }
 
 const HUB_MENU_ITEMS: { id: Exclude<LibraryTab, 'hub'>; label: string; icon: typeof ListMusic }[] = [
@@ -170,6 +175,7 @@ export const LibraryView = memo(function LibraryView({
   onPlayFolder,
   onAddToQueueNext,
   onEditTags,
+  onImportLrc,
   onGrantAndAutoScan,
   onScanLocalFolder,
   onPickAudioFiles,
@@ -192,6 +198,7 @@ export const LibraryView = memo(function LibraryView({
   onCutRingtone,
   onStartRadio,
   onHideTracks,
+  playHistoryEntries = [],
 }: LibraryViewProps) {
   const isMaterial = appStyle === 'material';
   const effectiveTab: LibraryTab = isMaterial && activeTab === 'hub' ? 'songs' : activeTab;
@@ -202,6 +209,7 @@ export const LibraryView = memo(function LibraryView({
   const [materialSongLayout, setMaterialSongLayout] = useState<'grid' | 'list'>('grid');
   const [menuOpen, setMenuOpen] = useState(false);
   const [showRewindView, setShowRewindView] = useState(false);
+  const [storyRecapOpen, setStoryRecapOpen] = useState(false);
   const [selectedAlbum, setSelectedAlbum] = useState<string | null>(null);
   const [selectedArtist, setSelectedArtist] = useState<string | null>(null);
   const [selectedGenre, setSelectedGenre] = useState<string | null>(null);
@@ -869,7 +877,7 @@ export const LibraryView = memo(function LibraryView({
             <div className="flex items-center justify-between gap-4">
               <button
                 type="button"
-                onClick={() => setShowRewindView(true)}
+                onClick={() => setStoryRecapOpen(true)}
                 className="min-w-0 flex-1 text-left space-y-1.5"
               >
                 <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-950/85">
@@ -958,7 +966,7 @@ export const LibraryView = memo(function LibraryView({
               >
                 <button
                   type="button"
-                  onClick={() => setShowRewindView(true)}
+                  onClick={() => setStoryRecapOpen(true)}
                   className="min-w-0 flex-1 text-left space-y-1"
                 >
                   <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-900/80">
@@ -1066,8 +1074,6 @@ export const LibraryView = memo(function LibraryView({
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5">
                   {filteredSongs.map((track) => {
                     const isCurrent = track.id === activeTrackId;
-                    const bitLabel =
-                      track.codec === 'DSD' || track.bitDepth === 1 ? 'DSD' : `${track.bitDepth}-bit`;
                     return (
                       <div
                         key={track.id}
@@ -1124,7 +1130,7 @@ export const LibraryView = memo(function LibraryView({
                             {track.title}
                           </div>
                           <div className="truncate text-xs text-slate-500 dark:text-zinc-400">
-                            {track.artist} · <span className="font-mono">{bitLabel} {track.codec}</span>
+                            {track.artist} · {track.album}
                           </div>
                         </button>
                       </div>
@@ -1141,6 +1147,8 @@ export const LibraryView = memo(function LibraryView({
                 onPlayTrack={(t) => onPlayTrack(t, filteredSongs)}
                 onAddToQueueNext={onAddToQueueNext}
                 onEditTags={onEditTags}
+                onImportLrc={onImportLrc}
+                onStatusNotice={setStatusMessage}
                 onAddToPlaylist={(t) => setTrackToAddToPlaylist(t)}
                 onCutRingtone={onCutRingtone}
                 onStartRadio={onStartRadio}
@@ -1199,6 +1207,8 @@ export const LibraryView = memo(function LibraryView({
               onPlayTrack={(t) => onPlayTrack(t, filteredSongs)}
               onAddToQueueNext={onAddToQueueNext}
               onEditTags={onEditTags}
+              onImportLrc={onImportLrc}
+              onStatusNotice={setStatusMessage}
               onAddToPlaylist={(t) => setTrackToAddToPlaylist(t)}
               onCutRingtone={onCutRingtone}
               onStartRadio={onStartRadio}
@@ -1396,6 +1406,8 @@ export const LibraryView = memo(function LibraryView({
               }}
               onAddToQueueNext={onAddToQueueNext}
               onEditTags={onEditTags}
+              onImportLrc={onImportLrc}
+              onStatusNotice={setStatusMessage}
               onAddToPlaylist={(t) => setTrackToAddToPlaylist(t)}
               onCutRingtone={onCutRingtone}
               onStartRadio={onStartRadio}
@@ -1456,6 +1468,8 @@ export const LibraryView = memo(function LibraryView({
               }
               onAddToQueueNext={onAddToQueueNext}
               onEditTags={onEditTags}
+              onImportLrc={onImportLrc}
+              onStatusNotice={setStatusMessage}
               onAddToPlaylist={(t) => setTrackToAddToPlaylist(t)}
               onCutRingtone={onCutRingtone}
               onStartRadio={onStartRadio}
@@ -1546,6 +1560,8 @@ export const LibraryView = memo(function LibraryView({
               onPlayTrack={(t) => onPlayTrack(t, activeAlbumObj.tracks)}
               onAddToQueueNext={onAddToQueueNext}
               onEditTags={onEditTags}
+              onImportLrc={onImportLrc}
+              onStatusNotice={setStatusMessage}
               onAddToPlaylist={(t) => setTrackToAddToPlaylist(t)}
               onCutRingtone={onCutRingtone}
               onStartRadio={onStartRadio}
@@ -1688,6 +1704,8 @@ export const LibraryView = memo(function LibraryView({
               onPlayTrack={(t) => onPlayTrack(t, activeArtistObj.tracks)}
               onAddToQueueNext={onAddToQueueNext}
               onEditTags={onEditTags}
+              onImportLrc={onImportLrc}
+              onStatusNotice={setStatusMessage}
               onAddToPlaylist={(t) => setTrackToAddToPlaylist(t)}
               onCutRingtone={onCutRingtone}
               onStartRadio={onStartRadio}
@@ -1915,6 +1933,8 @@ export const LibraryView = memo(function LibraryView({
               onPlayTrack={(t) => onPlayTrack(t, activePlaylistTracks)}
               onAddToQueueNext={onAddToQueueNext}
               onEditTags={onEditTags}
+              onImportLrc={onImportLrc}
+              onStatusNotice={setStatusMessage}
               onAddToPlaylist={(t) => setTrackToAddToPlaylist(t)}
               onCutRingtone={onCutRingtone}
               onStartRadio={onStartRadio}
@@ -2235,6 +2255,17 @@ export const LibraryView = memo(function LibraryView({
           </div>
         </div>
       )}
+      <StoryRecapModal
+        open={storyRecapOpen}
+        tracks={tracks}
+        playHistoryEntries={playHistoryEntries}
+        accentColor={accentColor}
+        onClose={() => setStoryRecapOpen(false)}
+        onOpenFullStats={() => {
+          setStoryRecapOpen(false);
+          setShowRewindView(true);
+        }}
+      />
     </section>
   );
 });
@@ -2247,6 +2278,8 @@ interface TrackListTableProps {
   onPlayTrack: (track: Track) => void;
   onAddToQueueNext: (track: Track) => void;
   onEditTags: (track: Track) => void;
+  onImportLrc?: (trackId: string, lrcText: string) => void;
+  onStatusNotice?: (msg: string) => void;
   onAddToPlaylist?: (track: Track) => void;
   onCutRingtone?: (track: Track) => void;
   onStartRadio?: (track: Track) => void;
@@ -2262,12 +2295,18 @@ function TrackListTable({
   onPlayTrack,
   onAddToQueueNext,
   onEditTags,
+  onImportLrc,
+  onStatusNotice,
   onAddToPlaylist,
   onCutRingtone,
   onStartRadio,
   onHideTrack,
   emptyMessage,
 }: TrackListTableProps) {
+  const [menuTrack, setMenuTrack] = useState<Track | null>(null);
+  const trackLrcInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingLrcTrackRef = useRef<Track | null>(null);
+
   if (tracks.length === 0) {
     return (
       <div className="vesper-glass rounded-2xl p-10 text-center text-sm text-slate-500 dark:text-zinc-400">
@@ -2277,133 +2316,249 @@ function TrackListTable({
   }
 
   return (
-    <div className="vesper-glass overflow-hidden rounded-2xl divide-y divide-slate-200/70 dark:divide-white/[0.06]">
-      {tracks.map((track) => {
-        const isCurrent = track.id === activeTrackId;
-        return (
-          <div
-            key={track.id}
-            className={`vesper-fast-row group flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 px-4 py-3 transition-colors ${
-              isCurrent
-                ? 'bg-slate-100/90 dark:bg-white/[0.07]'
-                : 'hover:bg-slate-50 dark:hover:bg-white/[0.04]'
-            }`}
-          >
-            <button
-              type="button"
-              onClick={() => onPlayTrack(track)}
-              aria-label={`Play ${track.title} by ${track.artist}`}
-              className="flex min-w-0 flex-1 items-center gap-3.5 text-left"
+    <>
+      <div className="vesper-glass overflow-hidden rounded-2xl divide-y divide-slate-200/70 dark:divide-white/[0.06]">
+        {tracks.map((track) => {
+          const isCurrent = track.id === activeTrackId;
+          return (
+            <div
+              key={track.id}
+              className={`vesper-fast-row group flex items-center justify-between gap-2.5 px-3 sm:px-4 py-2.5 transition-colors ${
+                isCurrent
+                  ? 'bg-slate-100/90 dark:bg-white/[0.07]'
+                  : 'hover:bg-slate-50 dark:hover:bg-white/[0.04]'
+              }`}
             >
-              <AlbumCover
-                artUrl={track.artUrl}
-                title={track.album}
-                dominantColor={track.dominantColor}
-                size="sm"
-                className="h-11 w-11 shrink-0 rounded-lg"
-              />
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
-                  <span
-                    className="truncate text-sm font-medium text-slate-900 dark:text-zinc-100"
-                    style={isCurrent ? { color: accentColor } : undefined}
-                  >
-                    {track.title}
-                  </span>
-                  {isCurrent && isPlaying && (
-                    <span className="hidden sm:inline font-mono text-[11px] shrink-0" style={{ color: accentColor }}>
-                      Playing
+              <button
+                type="button"
+                onClick={() => onPlayTrack(track)}
+                aria-label={`Play ${track.title} by ${track.artist}`}
+                className="flex min-w-0 flex-1 items-center gap-3 text-left"
+              >
+                <AlbumCover
+                  artUrl={track.artUrl}
+                  title={track.album}
+                  dominantColor={track.dominantColor}
+                  size="sm"
+                  className="h-12 w-12 shrink-0 rounded-xl"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span
+                      className="truncate text-sm font-semibold text-slate-900 dark:text-zinc-100"
+                      style={isCurrent ? { color: accentColor } : undefined}
+                    >
+                      {track.title}
                     </span>
-                  )}
+                    {isCurrent && isPlaying && (
+                      <span className="font-mono text-[11px] font-semibold shrink-0" style={{ color: accentColor }}>
+                        · Playing
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-0.5 truncate text-xs text-slate-500 dark:text-zinc-400">
+                    {track.artist} · {track.album}
+                  </div>
                 </div>
-                <div className="mt-0.5 truncate text-xs text-slate-500 dark:text-zinc-400">
-                  {isCurrent && isPlaying && (
-                    <span className="sm:hidden font-mono font-semibold mr-1.5" style={{ color: accentColor }}>
-                      ▶ Playing ·
-                    </span>
-                  )}
-                  {track.artist} · {track.album}
+              </button>
+
+              <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+                <div className="hidden md:block text-right font-mono text-xs tabular-nums text-slate-500 dark:text-zinc-400 whitespace-nowrap">
+                  {formatTrackSpec(track)}
                   {typeof track.drScore === 'number' && track.drScore > 0 ? ` · DR${track.drScore}` : ''}
                 </div>
-              </div>
-            </button>
-
-            <div className="flex items-center gap-2 sm:gap-3 ml-auto">
-              <div className="hidden md:block text-right font-mono text-xs tabular-nums text-slate-500 dark:text-zinc-400 whitespace-nowrap">
-                {formatTrackSpec(track)}
-                {typeof track.drScore === 'number' && track.drScore > 0 ? ` · DR${track.drScore}` : ''}
-              </div>
-              <div className="font-mono text-xs tabular-nums text-slate-500 dark:text-zinc-400 w-10 text-right shrink-0">
-                {formatDuration(track.durationSec)}
-              </div>
-              <div className="flex items-center gap-0.5 shrink-0">
-                {onStartRadio && (
-                  <button
-                    type="button"
-                    onClick={() => onStartRadio(track)}
-                    aria-label={`Start radio mix from ${track.title}`}
-                    title="Start Similar Song Radio"
-                    className="flex h-10 w-10 items-center justify-center rounded-lg text-slate-500 dark:text-zinc-400 hover:bg-slate-100 dark:hover:bg-white/[0.08] hover:text-slate-900 dark:hover:text-zinc-100 transition-colors"
-                  >
-                    <Radio className="h-3.5 w-3.5" aria-hidden="true" />
-                  </button>
-                )}
-                {onAddToPlaylist && (
-                  <button
-                    type="button"
-                    onClick={() => onAddToPlaylist(track)}
-                    aria-label={`Add ${track.title} to playlist`}
-                    title="Add to Playlist"
-                    className="flex h-10 w-10 items-center justify-center rounded-lg text-slate-500 dark:text-zinc-400 hover:bg-slate-100 dark:hover:bg-white/[0.08] hover:text-slate-900 dark:hover:text-zinc-100 transition-colors"
-                  >
-                    <Plus className="h-4 w-4" aria-hidden="true" />
-                  </button>
-                )}
-                {onCutRingtone && (
-                  <button
-                    type="button"
-                    onClick={() => onCutRingtone(track)}
-                    aria-label={`Cut ringtone or clip for ${track.title}`}
-                    title="Cut Ringtone / Clip"
-                    className="flex h-10 w-10 items-center justify-center rounded-lg text-slate-500 dark:text-zinc-400 hover:bg-slate-100 dark:hover:bg-white/[0.08] hover:text-slate-900 dark:hover:text-zinc-100 transition-colors"
-                  >
-                    <Scissors className="h-3.5 w-3.5" aria-hidden="true" />
-                  </button>
-                )}
+                <div className="font-mono text-xs tabular-nums text-slate-500 dark:text-zinc-400 text-right shrink-0">
+                  {formatDuration(track.durationSec)}
+                </div>
                 <button
                   type="button"
-                  onClick={() => onAddToQueueNext(track)}
-                  aria-label={`Play next: ${track.title}`}
-                  title="Play Next"
-                  className="flex h-10 w-10 items-center justify-center rounded-lg text-slate-500 dark:text-zinc-400 hover:bg-slate-100 dark:hover:bg-white/[0.08] hover:text-slate-900 dark:hover:text-zinc-100 transition-colors"
+                  onClick={() => setMenuTrack(track)}
+                  aria-label={`More options for ${track.title}`}
+                  title="Track Options"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-slate-500 dark:text-zinc-300 hover:bg-slate-200/70 dark:hover:bg-white/[0.08] hover:text-slate-900 dark:hover:text-white transition-colors"
                 >
-                  <ListPlus className="h-4 w-4" aria-hidden="true" />
+                  <MoreVertical className="h-4.5 w-4.5" aria-hidden="true" />
                 </button>
-                <button
-                  type="button"
-                  onClick={() => onEditTags(track)}
-                  aria-label={`Edit tags for ${track.title}`}
-                  title="Edit Audio Tags"
-                  className="flex h-10 w-10 items-center justify-center rounded-lg text-slate-500 dark:text-zinc-400 hover:bg-slate-100 dark:hover:bg-white/[0.08] hover:text-slate-900 dark:hover:text-zinc-100 transition-colors"
-                >
-                  <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
-                {onHideTrack && (
-                  <button
-                    type="button"
-                    onClick={() => onHideTrack(track)}
-                    aria-label={`Hide ${track.title} from library`}
-                    title="Hide Track from Library"
-                    className="flex h-10 w-10 items-center justify-center rounded-lg text-slate-500 dark:text-zinc-400 hover:bg-rose-500/15 hover:text-rose-500 dark:hover:text-rose-300 transition-colors"
-                  >
-                    <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
-                  </button>
-                )}
               </div>
             </div>
+          );
+        })}
+      </div>
+
+      {/* Consolidated Single 3-Dot Track Action Sheet */}
+      {menuTrack && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Options for ${menuTrack.title}`}
+          onClick={() => setMenuTrack(null)}
+          className="fixed inset-0 z-[75] flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-sm sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="vesper-glass vesper-glass-modal w-full sm:max-w-sm rounded-t-3xl sm:rounded-3xl p-4 pb-6 sm:pb-4 vesper-safe-bottom shadow-2xl border border-white/15 space-y-3"
+          >
+            <div className="mx-auto h-1 w-10 rounded-full bg-slate-300 dark:bg-white/20 sm:hidden" />
+
+            <div className="flex items-center gap-3 pb-2 border-b border-slate-200/70 dark:border-white/[0.08]">
+              <AlbumCover
+                artUrl={menuTrack.artUrl}
+                title={menuTrack.album}
+                dominantColor={menuTrack.dominantColor}
+                size="sm"
+                className="h-12 w-12 shrink-0 rounded-xl"
+              />
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-sm font-semibold text-slate-900 dark:text-zinc-100">
+                  {menuTrack.title}
+                </div>
+                <div className="truncate text-xs text-slate-500 dark:text-zinc-400">
+                  {menuTrack.artist} · {menuTrack.album}
+                </div>
+                <div className="mt-0.5 truncate font-mono text-[11px] text-slate-400 dark:text-zinc-500">
+                  {formatTrackSpec(menuTrack)} · {formatDuration(menuTrack.durationSec)}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMenuTrack(null)}
+                aria-label="Close track options"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-slate-400 hover:bg-slate-200/60 dark:hover:bg-white/[0.08]"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="space-y-1">
+              <button
+                type="button"
+                onClick={() => {
+                  const target = menuTrack;
+                  setMenuTrack(null);
+                  onAddToQueueNext(target);
+                }}
+                className="flex w-full min-h-[46px] items-center gap-3 rounded-xl px-3 text-left text-sm font-medium text-slate-800 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.08]"
+              >
+                <ListPlus className="h-4.5 w-4.5 shrink-0" style={{ color: accentColor }} aria-hidden="true" />
+                <span>Play Next</span>
+              </button>
+
+              {onStartRadio && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = menuTrack;
+                    setMenuTrack(null);
+                    onStartRadio(target);
+                  }}
+                  className="flex w-full min-h-[46px] items-center gap-3 rounded-xl px-3 text-left text-sm font-medium text-slate-800 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.08]"
+                >
+                  <Radio className="h-4.5 w-4.5 shrink-0" style={{ color: accentColor }} aria-hidden="true" />
+                  <span>Start Similar Song Radio</span>
+                </button>
+              )}
+
+              {onAddToPlaylist && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = menuTrack;
+                    setMenuTrack(null);
+                    onAddToPlaylist(target);
+                  }}
+                  className="flex w-full min-h-[46px] items-center gap-3 rounded-xl px-3 text-left text-sm font-medium text-slate-800 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.08]"
+                >
+                  <Plus className="h-4.5 w-4.5 shrink-0" style={{ color: accentColor }} aria-hidden="true" />
+                  <span>Add to Playlist</span>
+                </button>
+              )}
+
+              {onCutRingtone && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = menuTrack;
+                    setMenuTrack(null);
+                    onCutRingtone(target);
+                  }}
+                  className="flex w-full min-h-[46px] items-center gap-3 rounded-xl px-3 text-left text-sm font-medium text-slate-800 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.08]"
+                >
+                  <Scissors className="h-4.5 w-4.5 shrink-0" style={{ color: accentColor }} aria-hidden="true" />
+                  <span>Cut Ringtone / Clip</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  const target = menuTrack;
+                  setMenuTrack(null);
+                  onEditTags(target);
+                }}
+                className="flex w-full min-h-[46px] items-center gap-3 rounded-xl px-3 text-left text-sm font-medium text-slate-800 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.08]"
+              >
+                <Pencil className="h-4.5 w-4.5 shrink-0" style={{ color: accentColor }} aria-hidden="true" />
+                <span>Edit Tags, Lyrics &amp; Art</span>
+              </button>
+
+              {onImportLrc && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    pendingLrcTrackRef.current = menuTrack;
+                    setMenuTrack(null);
+                    trackLrcInputRef.current?.click();
+                  }}
+                  className="flex w-full min-h-[46px] items-center gap-3 rounded-xl px-3 text-left text-sm font-medium text-slate-800 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.08]"
+                >
+                  <FileText className="h-4.5 w-4.5 shrink-0" style={{ color: accentColor }} aria-hidden="true" />
+                  <span>Import .LRC Lyrics File</span>
+                </button>
+              )}
+
+              {onHideTrack && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = menuTrack;
+                    setMenuTrack(null);
+                    onHideTrack(target);
+                  }}
+                  className="flex w-full min-h-[46px] items-center gap-3 rounded-xl px-3 text-left text-sm font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10"
+                >
+                  <EyeOff className="h-4.5 w-4.5 shrink-0" aria-hidden="true" />
+                  <span>Hide Track from Library</span>
+                </button>
+              )}
+            </div>
           </div>
-        );
-      })}
-    </div>
+        </div>
+      )}
+
+      {onImportLrc && (
+        <input
+          ref={trackLrcInputRef}
+          type="file"
+          accept=".lrc,.txt,text/plain,application/octet-stream,*/*"
+          className="sr-only"
+          onChange={(e) => {
+            const file = e.currentTarget.files?.[0];
+            const target = pendingLrcTrackRef.current;
+            e.currentTarget.value = '';
+            pendingLrcTrackRef.current = null;
+            if (!file || !target) return;
+            void (async () => {
+              const text = await readLyricsTextFromFile(file);
+              if (!text) {
+                onStatusNotice?.(`"${file.name}" was empty.`);
+                return;
+              }
+              onImportLrc(target.id, text);
+              onStatusNotice?.(`Imported "${file.name}" for "${target.title}".`);
+            })();
+          }}
+        />
+      )}
+    </>
   );
 }

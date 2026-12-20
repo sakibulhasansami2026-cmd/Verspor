@@ -19,8 +19,11 @@ import com.vesper.hifi.media.VesperMediaButtonReceiver
 import com.vesper.hifi.media.VesperMediaService
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.Executors
+import kotlin.math.abs
 
 object VesperWidgetUpdater {
+  private val widgetProgressExecutor = Executors.newSingleThreadExecutor()
   private const val PREFS_NAME = "vesper_widget_state"
   private const val KEY_TITLE = "title"
   private const val KEY_ARTIST = "artist"
@@ -31,7 +34,7 @@ object VesperWidgetUpdater {
   private const val KEY_POSITION_MS = "positionMs"
   private const val ART_CACHE_FILE = "widget_art_cache.jpg"
 
-  @Volatile private var lastArtCacheWriteHash: Int = 0
+  @Volatile private var lastArtCacheKey: String = ""
   @Volatile private var lastPushedProgressSec: Long = -1L
 
   fun updateFromPlayback(
@@ -48,6 +51,9 @@ object VesperWidgetUpdater {
   ) {
     try {
       val appCtx = context.applicationContext
+      val safeDur = durationMs.coerceAtLeast(0L)
+      val safePos = positionMs.coerceIn(0L, if (safeDur > 0L) safeDur else Long.MAX_VALUE)
+
       val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
       prefs.edit()
         .putString(KEY_TITLE, title)
@@ -55,57 +61,86 @@ object VesperWidgetUpdater {
         .putString(KEY_ALBUM, album)
         .putString(KEY_SPEC, specLine)
         .putBoolean(KEY_PLAYING, isPlaying)
-        .putLong(KEY_DURATION_MS, durationMs.coerceAtLeast(0L))
-        .putLong(KEY_POSITION_MS, positionMs.coerceAtLeast(0L))
+        .putLong(KEY_DURATION_MS, safeDur)
+        .putLong(KEY_POSITION_MS, safePos)
         .apply()
 
       if (artwork != null && !artwork.isRecycled) {
-        val hash = System.identityHashCode(artwork)
-        if (forceArtSave || hash != lastArtCacheWriteHash) {
+        // Content/generation fingerprint avoids identityHashCode collisions on GC'd bitmaps
+        val cacheKey = "${title}|${artist}|${artwork.width}x${artwork.height}|${artwork.generationId}"
+        if (forceArtSave || cacheKey != lastArtCacheKey) {
           saveCachedArt(appCtx, artwork)
-          lastArtCacheWriteHash = hash
+          lastArtCacheKey = cacheKey
         }
       }
 
-      lastPushedProgressSec = positionMs / 1000L
-      pushToAllWidgets(
-        appCtx,
-        title = title,
-        artist = artist,
-        album = album,
-        specLine = specLine,
-        isPlaying = isPlaying,
-        durationMs = durationMs,
-        positionMs = positionMs,
-        artwork = artwork ?: loadCachedArt(appCtx)
-      )
+      val loadedCached = if (artwork == null || artwork.isRecycled) loadCachedArt(appCtx) else null
+      val renderArt = if (artwork != null && !artwork.isRecycled) artwork else loadedCached
+
+      lastPushedProgressSec = safePos / 1000L
+      try {
+        pushToAllWidgets(
+          appCtx,
+          title = title,
+          artist = artist,
+          album = album,
+          specLine = specLine,
+          isPlaying = isPlaying,
+          durationMs = safeDur,
+          positionMs = safePos,
+          artwork = renderArt
+        )
+      } finally {
+        if (loadedCached != null && !loadedCached.isRecycled) {
+          loadedCached.recycle()
+        }
+      }
     } catch (_: Exception) {
     }
   }
 
   fun updateProgressOnly(context: Context, positionMs: Long, durationMs: Long, isPlaying: Boolean) {
-    val sec = positionMs / 1000L
-    if (sec == lastPushedProgressSec) return
+    val safeDur = durationMs.coerceAtLeast(0L)
+    val safePos = positionMs.coerceIn(0L, if (safeDur > 0L) safeDur else Long.MAX_VALUE)
+    val sec = safePos / 1000L
+    if (abs(sec - lastPushedProgressSec) < 2L) return
     lastPushedProgressSec = sec
-    try {
-      val appCtx = context.applicationContext
-      val mgr = AppWidgetManager.getInstance(appCtx)
-      val cardIds = mgr.getAppWidgetIds(ComponentName(appCtx, VesperCardWidgetProvider::class.java))
-      if (cardIds.isEmpty()) return
+    val appCtx = context.applicationContext
+    widgetProgressExecutor.execute {
+      try {
+        val mgr = AppWidgetManager.getInstance(appCtx)
+        val cardIds = mgr.getAppWidgetIds(ComponentName(appCtx, VesperCardWidgetProvider::class.java))
+        val deckIds = mgr.getAppWidgetIds(ComponentName(appCtx, VesperStudioDeckWidgetProvider::class.java))
+        if (cardIds.isEmpty() && deckIds.isEmpty()) return@execute
 
-      val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-      prefs.edit()
-        .putLong(KEY_POSITION_MS, positionMs.coerceAtLeast(0L))
-        .putLong(KEY_DURATION_MS, durationMs.coerceAtLeast(0L))
-        .putBoolean(KEY_PLAYING, isPlaying)
-        .apply()
+        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit()
+          .putLong(KEY_POSITION_MS, safePos)
+          .putLong(KEY_DURATION_MS, safeDur)
+          .putBoolean(KEY_PLAYING, isPlaying)
+          .apply()
 
-      val views = RemoteViews(appCtx.packageName, R.layout.widget_vesper_card)
-      val progress = if (durationMs > 0L) ((positionMs.toDouble() / durationMs.toDouble()) * 1000.0).toInt().coerceIn(0, 1000) else 0
-      views.setProgressBar(R.id.widget_card_progress, 1000, progress, false)
-      views.setTextViewText(R.id.widget_card_time, formatTimeLabel(positionMs, durationMs))
-      mgr.partiallyUpdateAppWidget(cardIds, views)
-    } catch (_: Exception) {
+        val progress = computeProgress(safePos, safeDur)
+        val playIcon = if (isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play
+
+        if (cardIds.isNotEmpty()) {
+          val views = RemoteViews(appCtx.packageName, R.layout.widget_vesper_card)
+          views.setProgressBar(R.id.widget_card_progress, 1000, progress, false)
+          views.setTextViewText(R.id.widget_card_time, formatTimeLabel(safePos, safeDur))
+          views.setImageViewResource(R.id.widget_card_play_pause, playIcon)
+          mgr.partiallyUpdateAppWidget(cardIds, views)
+        }
+
+        if (deckIds.isNotEmpty()) {
+          val views = RemoteViews(appCtx.packageName, R.layout.widget_vesper_deck)
+          views.setProgressBar(R.id.widget_deck_progress, 1000, progress, false)
+          views.setTextViewText(R.id.widget_deck_time_cur, formatClock(safePos))
+          views.setTextViewText(R.id.widget_deck_time_dur, formatClock(safeDur))
+          views.setImageViewResource(R.id.widget_deck_play_pause, playIcon)
+          mgr.partiallyUpdateAppWidget(deckIds, views)
+        }
+      } catch (_: Exception) {
+      }
     }
   }
 
@@ -113,24 +148,31 @@ object VesperWidgetUpdater {
     try {
       val appCtx = context.applicationContext
       val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-      val title = prefs.getString(KEY_TITLE, null) ?: appCtx.getString(R.string.widget_idle_title)
-      val artist = prefs.getString(KEY_ARTIST, null) ?: appCtx.getString(R.string.widget_idle_subtitle)
-      val album = prefs.getString(KEY_ALBUM, null) ?: ""
-      val specLine = prefs.getString(KEY_SPEC, null) ?: ""
+      val title = prefs.getString(KEY_TITLE, null).orEmpty().ifBlank { appCtx.getString(R.string.widget_idle_title) }
+      val artist = prefs.getString(KEY_ARTIST, null).orEmpty().ifBlank { appCtx.getString(R.string.widget_idle_subtitle) }
+      val album = prefs.getString(KEY_ALBUM, null).orEmpty()
+      val specLine = prefs.getString(KEY_SPEC, null).orEmpty()
       val isPlaying = prefs.getBoolean(KEY_PLAYING, false)
-      val durationMs = prefs.getLong(KEY_DURATION_MS, 0L)
-      val positionMs = prefs.getLong(KEY_POSITION_MS, 0L)
-      pushToAllWidgets(
-        appCtx,
-        title = title,
-        artist = artist,
-        album = album,
-        specLine = specLine,
-        isPlaying = isPlaying,
-        durationMs = durationMs,
-        positionMs = positionMs,
-        artwork = loadCachedArt(appCtx)
-      )
+      val durationMs = prefs.getLong(KEY_DURATION_MS, 0L).coerceAtLeast(0L)
+      val positionMs = prefs.getLong(KEY_POSITION_MS, 0L).coerceAtLeast(0L)
+      val cached = loadCachedArt(appCtx)
+      try {
+        pushToAllWidgets(
+          appCtx,
+          title = title,
+          artist = artist,
+          album = album,
+          specLine = specLine,
+          isPlaying = isPlaying,
+          durationMs = durationMs,
+          positionMs = positionMs,
+          artwork = cached
+        )
+      } finally {
+        if (cached != null && !cached.isRecycled) {
+          cached.recycle()
+        }
+      }
     } catch (_: Exception) {
     }
   }
@@ -149,10 +191,22 @@ object VesperWidgetUpdater {
     val mgr = AppWidgetManager.getInstance(context)
     val compactIds = mgr.getAppWidgetIds(ComponentName(context, VesperCompactWidgetProvider::class.java))
     val cardIds = mgr.getAppWidgetIds(ComponentName(context, VesperCardWidgetProvider::class.java))
-    if (compactIds.isEmpty() && cardIds.isEmpty()) return
+    val pillIds = mgr.getAppWidgetIds(ComponentName(context, VesperMiniPillWidgetProvider::class.java))
+    val squareIds = mgr.getAppWidgetIds(ComponentName(context, VesperSquareCoverWidgetProvider::class.java))
+    val deckIds = mgr.getAppWidgetIds(ComponentName(context, VesperStudioDeckWidgetProvider::class.java))
+    if (compactIds.isEmpty() && cardIds.isEmpty() && pillIds.isEmpty() && squareIds.isEmpty() && deckIds.isEmpty()) {
+      return
+    }
 
-    val roundedSmall = artwork?.let { createRoundedArt(it, 128, 22f) }
-    val roundedLarge = artwork?.let { createRoundedArt(it, 224, 34f) }
+    val safeArt = artwork?.takeIf { !it.isRecycled }
+    val needSmall = compactIds.isNotEmpty() || pillIds.isNotEmpty()
+    val needMedium = cardIds.isNotEmpty()
+    val needLarge = squareIds.isNotEmpty() || deckIds.isNotEmpty()
+
+    // Lean IPC bitmap dimensions prevent RemoteViews TransactionTooLargeException
+    val roundedSmall = if (needSmall && safeArt != null) createRoundedArt(safeArt, 112, 22f) else null
+    val roundedMedium = if (needMedium && safeArt != null) createRoundedArt(safeArt, 180, 28f) else null
+    val roundedLarge = if (needLarge && safeArt != null) createRoundedArt(safeArt, 260, 44f) else null
 
     val openPi = openAppPendingIntent(context)
     val prevPi = actionPendingIntent(context, VesperMediaService.ACTION_PREV, 301)
@@ -160,16 +214,28 @@ object VesperWidgetUpdater {
     val nextPi = actionPendingIntent(context, VesperMediaService.ACTION_NEXT, 303)
     val playIcon = if (isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play
 
+    val safeTitle = title.ifBlank { context.getString(R.string.widget_idle_title) }
+    val safeArtist = artist.ifBlank { context.getString(R.string.widget_idle_subtitle) }
+    val cleanSpec = specLine.ifBlank { context.getString(R.string.app_name) }
+    val subLine = when {
+      artist.isNotBlank() && album.isNotBlank() && !artist.equals(album, ignoreCase = true) -> "$artist · $album"
+      artist.isNotBlank() -> artist
+      album.isNotBlank() -> album
+      else -> context.getString(R.string.widget_idle_subtitle)
+    }
+    val progress = computeProgress(positionMs, durationMs)
+
     if (compactIds.isNotEmpty()) {
       val views = RemoteViews(context.packageName, R.layout.widget_vesper_compact)
-      views.setTextViewText(R.id.widget_compact_title, title.ifBlank { context.getString(R.string.widget_idle_title) })
-      views.setTextViewText(R.id.widget_compact_artist, artist.ifBlank { context.getString(R.string.widget_idle_subtitle) })
+      views.setTextViewText(R.id.widget_compact_title, safeTitle)
+      views.setTextViewText(R.id.widget_compact_artist, safeArtist)
       views.setImageViewResource(R.id.widget_compact_play_pause, playIcon)
       if (roundedSmall != null) {
         views.setImageViewBitmap(R.id.widget_compact_art, roundedSmall)
       } else {
         views.setImageViewResource(R.id.widget_compact_art, R.drawable.ic_notification_music)
       }
+      views.setOnClickPendingIntent(R.id.widget_compact_root, openPi)
       views.setOnClickPendingIntent(R.id.widget_compact_art, openPi)
       views.setOnClickPendingIntent(R.id.widget_compact_text_area, openPi)
       views.setOnClickPendingIntent(R.id.widget_compact_prev, prevPi)
@@ -178,27 +244,37 @@ object VesperWidgetUpdater {
       mgr.updateAppWidget(compactIds, views)
     }
 
+    if (pillIds.isNotEmpty()) {
+      val views = RemoteViews(context.packageName, R.layout.widget_vesper_pill)
+      views.setTextViewText(R.id.widget_pill_title, safeTitle)
+      views.setTextViewText(R.id.widget_pill_artist, safeArtist)
+      views.setImageViewResource(R.id.widget_pill_play_pause, playIcon)
+      if (roundedSmall != null) {
+        views.setImageViewBitmap(R.id.widget_pill_art, roundedSmall)
+      } else {
+        views.setImageViewResource(R.id.widget_pill_art, R.drawable.ic_notification_music)
+      }
+      views.setOnClickPendingIntent(R.id.widget_pill_root, openPi)
+      views.setOnClickPendingIntent(R.id.widget_pill_art, openPi)
+      views.setOnClickPendingIntent(R.id.widget_pill_text_area, openPi)
+      views.setOnClickPendingIntent(R.id.widget_pill_play_pause, playPausePi)
+      mgr.updateAppWidget(pillIds, views)
+    }
+
     if (cardIds.isNotEmpty()) {
       val views = RemoteViews(context.packageName, R.layout.widget_vesper_card)
-      val cleanSpec = specLine.ifBlank { context.getString(R.string.app_name) }
-      val subLine = when {
-        artist.isNotBlank() && album.isNotBlank() && !artist.equals(album, ignoreCase = true) -> "$artist · $album"
-        artist.isNotBlank() -> artist
-        album.isNotBlank() -> album
-        else -> context.getString(R.string.widget_idle_subtitle)
-      }
       views.setTextViewText(R.id.widget_card_spec, cleanSpec)
-      views.setTextViewText(R.id.widget_card_title, title.ifBlank { context.getString(R.string.widget_idle_title) })
+      views.setTextViewText(R.id.widget_card_title, safeTitle)
       views.setTextViewText(R.id.widget_card_artist, subLine)
-      val progress = if (durationMs > 0L) ((positionMs.toDouble() / durationMs.toDouble()) * 1000.0).toInt().coerceIn(0, 1000) else 0
       views.setProgressBar(R.id.widget_card_progress, 1000, progress, false)
       views.setTextViewText(R.id.widget_card_time, formatTimeLabel(positionMs, durationMs))
       views.setImageViewResource(R.id.widget_card_play_pause, playIcon)
-      if (roundedLarge != null) {
-        views.setImageViewBitmap(R.id.widget_card_art, roundedLarge)
+      if (roundedMedium != null) {
+        views.setImageViewBitmap(R.id.widget_card_art, roundedMedium)
       } else {
         views.setImageViewResource(R.id.widget_card_art, R.drawable.ic_notification_music)
       }
+      views.setOnClickPendingIntent(R.id.widget_card_root, openPi)
       views.setOnClickPendingIntent(R.id.widget_card_art, openPi)
       views.setOnClickPendingIntent(R.id.widget_card_text_area, openPi)
       views.setOnClickPendingIntent(R.id.widget_card_prev, prevPi)
@@ -206,15 +282,62 @@ object VesperWidgetUpdater {
       views.setOnClickPendingIntent(R.id.widget_card_next, nextPi)
       mgr.updateAppWidget(cardIds, views)
     }
+
+    if (squareIds.isNotEmpty()) {
+      val views = RemoteViews(context.packageName, R.layout.widget_vesper_square)
+      views.setTextViewText(R.id.widget_square_title, safeTitle)
+      views.setTextViewText(R.id.widget_square_artist, safeArtist)
+      views.setImageViewResource(R.id.widget_square_play_pause, playIcon)
+      if (roundedLarge != null) {
+        views.setImageViewBitmap(R.id.widget_square_art, roundedLarge)
+      } else {
+        views.setImageViewResource(R.id.widget_square_art, R.drawable.ic_notification_music)
+      }
+      views.setOnClickPendingIntent(R.id.widget_square_root, openPi)
+      views.setOnClickPendingIntent(R.id.widget_square_art, openPi)
+      views.setOnClickPendingIntent(R.id.widget_square_text_area, openPi)
+      views.setOnClickPendingIntent(R.id.widget_square_play_pause, playPausePi)
+      mgr.updateAppWidget(squareIds, views)
+    }
+
+    if (deckIds.isNotEmpty()) {
+      val views = RemoteViews(context.packageName, R.layout.widget_vesper_deck)
+      views.setTextViewText(R.id.widget_deck_spec, cleanSpec)
+      views.setTextViewText(R.id.widget_deck_title, safeTitle)
+      views.setTextViewText(R.id.widget_deck_artist, subLine)
+      views.setProgressBar(R.id.widget_deck_progress, 1000, progress, false)
+      views.setTextViewText(R.id.widget_deck_time_cur, formatClock(positionMs))
+      views.setTextViewText(R.id.widget_deck_time_dur, formatClock(durationMs))
+      views.setImageViewResource(R.id.widget_deck_play_pause, playIcon)
+      if (roundedLarge != null) {
+        views.setImageViewBitmap(R.id.widget_deck_art, roundedLarge)
+      } else {
+        views.setImageViewResource(R.id.widget_deck_art, R.drawable.ic_notification_music)
+      }
+      views.setOnClickPendingIntent(R.id.widget_deck_root, openPi)
+      views.setOnClickPendingIntent(R.id.widget_deck_art, openPi)
+      views.setOnClickPendingIntent(R.id.widget_deck_text_area, openPi)
+      views.setOnClickPendingIntent(R.id.widget_deck_prev, prevPi)
+      views.setOnClickPendingIntent(R.id.widget_deck_play_pause, playPausePi)
+      views.setOnClickPendingIntent(R.id.widget_deck_next, nextPi)
+      mgr.updateAppWidget(deckIds, views)
+    }
+  }
+
+  private fun computeProgress(positionMs: Long, durationMs: Long): Int {
+    if (durationMs <= 0L) return 0
+    return ((positionMs.toDouble() / durationMs.toDouble()) * 1000.0).toInt().coerceIn(0, 1000)
+  }
+
+  private fun formatClock(ms: Long): String {
+    val sec = (ms / 1000L).coerceAtLeast(0L)
+    return "${sec / 60L}:${(sec % 60L).toString().padStart(2, '0')}"
   }
 
   private fun formatTimeLabel(positionMs: Long, durationMs: Long): String {
-    val curSec = (positionMs / 1000L).coerceAtLeast(0L)
-    val curStr = "${curSec / 60L}:${(curSec % 60L).toString().padStart(2, '0')}"
+    val curStr = formatClock(positionMs)
     if (durationMs <= 0L) return curStr
-    val durSec = (durationMs / 1000L).coerceAtLeast(0L)
-    val durStr = "${durSec / 60L}:${(durSec % 60L).toString().padStart(2, '0')}"
-    return "$curStr / $durStr"
+    return "$curStr / ${formatClock(durationMs)}"
   }
 
   private fun openAppPendingIntent(context: Context): PendingIntent {
@@ -243,12 +366,12 @@ object VesperWidgetUpdater {
 
   private fun saveCachedArt(context: Context, src: Bitmap) {
     try {
-      val scaled = createSquareCenterCrop(src, 224)
+      val scaled = createSquareCenterCrop(src, 280)
       val outFile = File(context.cacheDir, ART_CACHE_FILE)
       FileOutputStream(outFile).use { fos ->
         scaled.compress(Bitmap.CompressFormat.JPEG, 86, fos)
       }
-      if (scaled !== src) scaled.recycle()
+      if (scaled !== src && !scaled.isRecycled) scaled.recycle()
     } catch (_: Exception) {
     }
   }
@@ -271,14 +394,13 @@ object VesperWidgetUpdater {
     val x = (w - minSide) / 2
     val y = (h - minSide) / 2
     val cropped = Bitmap.createBitmap(src, x, y, minSide, minSide)
-    val scaled = if (minSide != sizePx) {
+    return if (minSide != sizePx) {
       Bitmap.createScaledBitmap(cropped, sizePx, sizePx, true).also {
-        if (cropped !== src && cropped !== it) cropped.recycle()
+        if (cropped !== src && cropped !== it && !cropped.isRecycled) cropped.recycle()
       }
     } else {
       cropped
     }
-    return scaled
   }
 
   private fun createRoundedArt(src: Bitmap, sizePx: Int, radiusPx: Float): Bitmap {
@@ -290,7 +412,7 @@ object VesperWidgetUpdater {
     }
     val rect = RectF(0f, 0f, sizePx.toFloat(), sizePx.toFloat())
     canvas.drawRoundRect(rect, radiusPx, radiusPx, paint)
-    if (square !== src) square.recycle()
+    if (square !== src && !square.isRecycled) square.recycle()
     return out
   }
 }

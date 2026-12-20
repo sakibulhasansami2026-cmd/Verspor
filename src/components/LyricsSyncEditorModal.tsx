@@ -4,6 +4,9 @@ import {
   Clock,
   Download,
   Edit3,
+  FileCheck2,
+  FileText,
+  Loader2,
   Pause,
   Play,
   RotateCcw,
@@ -20,6 +23,8 @@ import {
   parseLrc,
 } from '../core/libraryEngine';
 import { getLrcDownloadFilename } from '../core/tagCleaner';
+import { readLyricsTextFromFile } from '../core/tagParser';
+import { isPermanentFileEmbedSupported } from '../core/tagWriter';
 import type { Track } from '../core/types';
 import { vesperAudio } from '../playback/audioEngine';
 
@@ -38,6 +43,7 @@ interface LyricsSyncEditorModalProps {
   onTogglePlay: () => void;
   onSeek: (sec: number) => void;
   onSaveLrc: (trackId: string, lrcText: string) => void;
+  onSaveAndEmbedLrc?: (trackId: string, lrcText: string) => Promise<void>;
 }
 
 function buildInitialRows(track: Track | null): SyncLineRow[] {
@@ -72,14 +78,18 @@ export function LyricsSyncEditorModal({
   onTogglePlay,
   onSeek,
   onSaveLrc,
+  onSaveAndEmbedLrc,
 }: LyricsSyncEditorModalProps) {
   const [rows, setRows] = useState<SyncLineRow[]>([]);
   const [cursorIndex, setCursorIndex] = useState(0);
   const [editMode, setEditMode] = useState(false);
   const [rawTextDraft, setRawTextDraft] = useState('');
   const [liveTimeSec, setLiveTimeSec] = useState(0);
+  const [embeddingFile, setEmbeddingFile] = useState(false);
+  const [importNotice, setImportNotice] = useState<string | null>(null);
   const [historyStack, setHistoryStack] = useState<Array<{ rows: SyncLineRow[]; cursor: number }>>([]);
   const listRef = useRef<HTMLDivElement | null>(null);
+  const lrcInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!open || !track) return;
@@ -196,6 +206,18 @@ export function LyricsSyncEditorModal({
     onClose();
   };
 
+  const handleSaveAndEmbed = async () => {
+    const lrc = buildSyncedLrcFromLines(rows);
+    if (!lrc || !onSaveAndEmbedLrc || embeddingFile) return;
+    setEmbeddingFile(true);
+    try {
+      await onSaveAndEmbedLrc(track.id, lrc);
+      onClose();
+    } finally {
+      setEmbeddingFile(false);
+    }
+  };
+
   const handleDownload = () => {
     const lrc = buildSyncedLrcFromLines(rows);
     if (!lrc) return;
@@ -230,6 +252,60 @@ export function LyricsSyncEditorModal({
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
+              onClick={() => lrcInputRef.current?.click()}
+              className="flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 dark:border-white/[0.1] bg-slate-100 dark:bg-white/[0.06] px-3 text-xs font-medium hover:bg-slate-200 dark:hover:bg-white/[0.1]"
+            >
+              <FileText className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
+              <span className="hidden sm:inline">Import .LRC</span>
+              <span className="sm:hidden">.LRC</span>
+            </button>
+            <input
+              ref={lrcInputRef}
+              type="file"
+              accept=".lrc,.txt,text/plain,application/octet-stream,*/*"
+              className="sr-only"
+              onChange={(e) => {
+                const file = e.currentTarget.files?.[0];
+                e.currentTarget.value = '';
+                if (!file) return;
+                void (async () => {
+                  const text = await readLyricsTextFromFile(file);
+                  if (!text) {
+                    setImportNotice(`"${file.name}" was empty.`);
+                    window.setTimeout(() => setImportNotice(null), 3000);
+                    return;
+                  }
+                  const parsed = parseLrc(text, 0);
+                  const nextRows: SyncLineRow[] =
+                    parsed.length > 0
+                      ? parsed.map((line, idx) => ({
+                          id: `row-imp-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+                          text: line.text,
+                          timeSec: line.timeSec,
+                        }))
+                      : text
+                          .split(/\r?\n/)
+                          .map((l) => l.replace(/^\[\d{1,2}:\d{2}(?:[.:]\d{1,3})?\]/, '').trim())
+                          .filter(Boolean)
+                          .map((t, idx) => ({
+                            id: `row-imp-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+                            text: t,
+                            timeSec: null,
+                          }));
+                  setRows(nextRows);
+                  setRawTextDraft(nextRows.map((r) => r.text).join('\n'));
+                  setCursorIndex(0);
+                  setEditMode(false);
+                  setHistoryStack([]);
+                  setImportNotice(
+                    `Loaded ${nextRows.length} lines from "${file.name}"${parsed.length > 0 ? ' (timed)' : ''}.`
+                  );
+                  window.setTimeout(() => setImportNotice(null), 3600);
+                })();
+              }}
+            />
+            <button
+              type="button"
               onClick={() => {
                 if (!editMode) {
                   setRawTextDraft(rows.map((r) => r.text).join('\n'));
@@ -251,6 +327,11 @@ export function LyricsSyncEditorModal({
             </button>
           </div>
         </div>
+        {importNotice && (
+          <div className="border-b border-emerald-500/25 bg-emerald-500/10 px-4 py-1.5 text-xs text-emerald-700 dark:text-emerald-300">
+            {importNotice}
+          </div>
+        )}
 
         {/* Transport Bar */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-black/30 px-4 py-2.5">
@@ -447,6 +528,21 @@ export function LyricsSyncEditorModal({
                 <Check className="h-4 w-4" aria-hidden="true" />
                 Save Lyrics
               </button>
+              {onSaveAndEmbedLrc && isPermanentFileEmbedSupported(track.fileName || track.codec) && (
+                <button
+                  type="button"
+                  disabled={stampedCount === 0 || embeddingFile}
+                  onClick={() => void handleSaveAndEmbed()}
+                  className="flex min-h-[44px] items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-40"
+                >
+                  {embeddingFile ? (
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <FileCheck2 className="h-4 w-4" aria-hidden="true" />
+                  )}
+                  <span>{embeddingFile ? 'Embedding...' : 'Embed in File'}</span>
+                </button>
+              )}
             </div>
           </div>
         )}

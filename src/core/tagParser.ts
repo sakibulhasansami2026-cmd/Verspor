@@ -692,32 +692,131 @@ export function parseMp4Atoms(bytes: Uint8Array): ExtractedAudioTags {
   return tags;
 }
 
+/**
+ * Decodes .lrc / .txt lyric files reliably across UTF-8 (with/without BOM),
+ * UTF-16LE BOM, and UTF-16BE BOM (common on Windows/Android lyric editors).
+ */
+export function decodeLyricsFileText(bytes: Uint8Array): string {
+  if (bytes.length === 0) return '';
+  let text = '';
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+    text = new TextDecoder('utf-16le').decode(bytes.subarray(2));
+  } else if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    text = new TextDecoder('utf-16be').decode(bytes.subarray(2));
+  } else {
+    const start =
+      bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
+    text = new TextDecoder('utf-8').decode(bytes.subarray(start));
+  }
+  return text.replace(/\u0000/g, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+}
+
+export async function readLyricsTextFromFile(file: File): Promise<string> {
+  // Guard against accidental selection of huge non-lyric files (e.g. audio selected under */*)
+  const maxBytes = 2 * 1024 * 1024;
+  const slice = file.size > maxBytes ? file.slice(0, maxBytes) : file;
+  const bytes = new Uint8Array(await slice.arrayBuffer());
+  return decodeLyricsFileText(bytes);
+}
+
+const MAX_TAG_HEADER_BYTES = 8 * 1024 * 1024;
+
+function findFlacMetadataEndOffset(bytes: Uint8Array): { complete: boolean; endOffset: number } {
+  if (bytes.length < 8) return { complete: false, endOffset: 65_536 };
+  if (bytes[0] !== 0x66 || bytes[1] !== 0x4c || bytes[2] !== 0x61 || bytes[3] !== 0x43) {
+    return { complete: true, endOffset: bytes.length };
+  }
+  let pos = 4;
+  while (pos + 4 <= bytes.length) {
+    const header = bytes[pos];
+    const isLast = (header & 0x80) !== 0;
+    const blockLen = readU24BE(bytes, pos + 1);
+    const nextPos = pos + 4 + blockLen;
+    if (isLast) {
+      return { complete: nextPos <= bytes.length, endOffset: nextPos };
+    }
+    if (nextPos > bytes.length) {
+      return { complete: false, endOffset: nextPos };
+    }
+    pos = nextPos;
+  }
+  return { complete: false, endOffset: Math.max(bytes.length * 2, 262_144) };
+}
+
 export async function extractAudioTagsFromFile(file: File): Promise<ExtractedAudioTags> {
   const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
   try {
-    // Read up to first 6MB so large embedded high-res album art + full VORBIS_COMMENT blocks are never truncated
-    const headLimit = Math.min(file.size, 6_291_456);
-    const headBytes = new Uint8Array(await file.slice(0, headLimit).arrayBuffer());
+    if (file.size === 0) return {};
 
-    if (ext === 'flac' || (headBytes[0] === 0x66 && headBytes[1] === 0x4c && headBytes[2] === 0x61 && headBytes[3] === 0x43)) {
-      return parseFlacMetadata(headBytes);
+    // MP3: read only 10-byte ID3 header first instead of 6MB per file
+    if (ext === 'mp3') {
+      const probe = new Uint8Array(await file.slice(0, Math.min(file.size, 10)).arrayBuffer());
+      if (probe.length >= 10 && probe[0] === 0x49 && probe[1] === 0x44 && probe[2] === 0x33) {
+        const tagSize = readSyncSafe32(probe, 6);
+        const needBytes = Math.min(file.size, Math.min(MAX_TAG_HEADER_BYTES, 10 + tagSize));
+        const fullTagBytes = new Uint8Array(await file.slice(0, needBytes).arrayBuffer());
+        return parseId3v2Tags(fullTagBytes);
+      }
+      return {};
     }
 
-    if (ext === 'mp3' || (headBytes[0] === 0x49 && headBytes[1] === 0x44 && headBytes[2] === 0x33)) {
-      return parseId3v2Tags(headBytes);
+    // FLAC: read 64KB first; only expand if metadata blocks (e.g. cover art) go past 64KB
+    if (ext === 'flac') {
+      const firstLimit = Math.min(file.size, 65_536);
+      const firstBytes = new Uint8Array(await file.slice(0, firstLimit).arrayBuffer());
+      const scan = findFlacMetadataEndOffset(firstBytes);
+      if (scan.complete || firstLimit >= file.size) {
+        return parseFlacMetadata(firstBytes);
+      }
+      const needBytes = Math.min(file.size, Math.min(MAX_TAG_HEADER_BYTES, scan.endOffset));
+      let buf = new Uint8Array(await file.slice(0, needBytes).arrayBuffer());
+      // Follow remaining block chain once if multiple huge picture blocks exist
+      const scan2 = findFlacMetadataEndOffset(buf);
+      if (!scan2.complete && buf.length < file.size && buf.length < MAX_TAG_HEADER_BYTES) {
+        const need2 = Math.min(file.size, Math.min(MAX_TAG_HEADER_BYTES, scan2.endOffset));
+        if (need2 > buf.length) {
+          buf = new Uint8Array(await file.slice(0, need2).arrayBuffer());
+        }
+      }
+      return parseFlacMetadata(buf);
     }
 
+    // M4A / MP4 / ALAC: read 512KB head first, fallback to 512KB tail (then 3MB head if needed)
     if (ext === 'm4a' || ext === 'aac' || ext === 'alac' || ext === 'mp4') {
+      const headLimit = Math.min(file.size, 524_288);
+      const headBytes = new Uint8Array(await file.slice(0, headLimit).arrayBuffer());
       const headParsed = parseMp4Atoms(headBytes);
       if (headParsed.title || headParsed.lrcLyrics || headParsed.plainLyrics || headParsed.artworkBytes) {
         return headParsed;
       }
       if (file.size > headBytes.length) {
-        const tailStart = Math.max(0, file.size - 1_572_864);
+        const tailLen = Math.min(file.size - headBytes.length, 524_288);
+        const tailStart = Math.max(0, file.size - tailLen);
         const tailBytes = new Uint8Array(await file.slice(tailStart, file.size).arrayBuffer());
-        return parseMp4Atoms(tailBytes);
+        const tailParsed = parseMp4Atoms(tailBytes);
+        if (tailParsed.title || tailParsed.lrcLyrics || tailParsed.plainLyrics || tailParsed.artworkBytes) {
+          return tailParsed;
+        }
+        if (file.size > 1_048_576) {
+          const largerLimit = Math.min(file.size, 3_145_728);
+          const largerHead = new Uint8Array(await file.slice(0, largerLimit).arrayBuffer());
+          return parseMp4Atoms(largerHead);
+        }
       }
       return headParsed;
+    }
+
+    // Unknown container extension: quick 16-byte sniff for ID3/fLaC magic
+    const sniff = new Uint8Array(await file.slice(0, Math.min(file.size, 16)).arrayBuffer());
+    if (sniff[0] === 0x66 && sniff[1] === 0x4c && sniff[2] === 0x61 && sniff[3] === 0x43) {
+      const headBytes = new Uint8Array(await file.slice(0, Math.min(file.size, 262_144)).arrayBuffer());
+      return parseFlacMetadata(headBytes);
+    }
+    if (sniff[0] === 0x49 && sniff[1] === 0x44 && sniff[2] === 0x33) {
+      const tagSize = sniff.length >= 10 ? readSyncSafe32(sniff, 6) : 0;
+      const needBytes = Math.min(file.size, Math.min(MAX_TAG_HEADER_BYTES, 10 + tagSize));
+      const fullTagBytes = new Uint8Array(await file.slice(0, needBytes).arrayBuffer());
+      return parseId3v2Tags(fullTagBytes);
     }
 
     return {};

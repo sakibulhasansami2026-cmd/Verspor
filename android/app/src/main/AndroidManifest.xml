@@ -17,7 +17,6 @@
   <uses-permission android:name="android.permission.WAKE_LOCK" />
   <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
   <uses-permission android:name="android.permission.INTERNET" />
-  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
   <!-- Optional USB OTG Host Mode for External USB-C DACs -->
   <uses-feature
@@ -25,7 +24,7 @@
     android:required="false" />
 
   <application
-    android:allowBackup="true"
+    android:allowBackup="false"
     android:icon="@mipmap/ic_launcher"
     android:label="@string/app_name"
     android:roundIcon="@mipmap/ic_launcher"
@@ -62,20 +61,6 @@
       </intent-filter>
     </receiver>
 
-    <receiver
-      android:name="com.vesper.hifi.lock.VesperDeviceAdminReceiver"
-      android:description="@string/pocket_guard_admin_desc"
-      android:exported="true"
-      android:label="@string/pocket_guard_admin_label"
-      android:permission="android.permission.BIND_DEVICE_ADMIN">
-      <meta-data
-        android:name="android.app.device_admin"
-        android:resource="@xml/device_admin" />
-      <intent-filter>
-        <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
-      </intent-filter>
-    </receiver>
-
     <service
       android:name="com.vesper.hifi.media.VesperMediaService"
       android:exported="false"
@@ -90,7 +75,7 @@
     <receiver
       android:name="com.vesper.hifi.widget.VesperCompactWidgetProvider"
       android:exported="true"
-      android:label="Verspor Hi-Fi Compact">
+      android:label="@string/widget_compact_label">
       <intent-filter>
         <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
       </intent-filter>
@@ -102,13 +87,63 @@
     <receiver
       android:name="com.vesper.hifi.widget.VesperCardWidgetProvider"
       android:exported="true"
-      android:label="Verspor Hi-Fi Card">
+      android:label="@string/widget_card_label">
       <intent-filter>
         <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
       </intent-filter>
       <meta-data
         android:name="android.appwidget.provider"
         android:resource="@xml/widget_vesper_card_info" />
+    </receiver>
+
+    <receiver
+      android:name="com.vesper.hifi.widget.VesperMiniPillWidgetProvider"
+      android:exported="true"
+      android:label="@string/widget_pill_label">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data
+        android:name="android.appwidget.provider"
+        android:resource="@xml/widget_vesper_pill_info" />
+    </receiver>
+
+    <receiver
+      android:name="com.vesper.hifi.widget.VesperSquareCoverWidgetProvider"
+      android:exported="true"
+      android:label="@string/widget_square_label">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data
+        android:name="android.appwidget.provider"
+        android:resource="@xml/widget_vesper_square_info" />
+    </receiver>
+
+    <receiver
+      android:name="com.vesper.hifi.widget.VesperStudioDeckWidgetProvider"
+      android:exported="true"
+      android:label="@string/widget_deck_label">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data
+        android:name="android.appwidget.provider"
+        android:resource="@xml/widget_vesper_deck_info" />
+    </receiver>
+
+    <receiver
+      android:name="com.vesper.hifi.lock.VesperDeviceAdminReceiver"
+      android:description="@string/pocket_guard_admin_desc"
+      android:exported="true"
+      android:label="@string/pocket_guard_admin_label"
+      android:permission="android.permission.BIND_DEVICE_ADMIN">
+      <meta-data
+        android:name="android.app.device_admin"
+        android:resource="@xml/device_admin" />
+      <intent-filter>
+        <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+      </intent-filter>
     </receiver>
   </application>
 </manifest>

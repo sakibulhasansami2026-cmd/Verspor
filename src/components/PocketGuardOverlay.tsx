@@ -114,6 +114,9 @@ export function PocketGuardOverlay({
           <Lock className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
           <span>Pocket Touch Guard Active</span>
         </div>
+        <div className="text-[11px] text-zinc-500 text-center max-w-[270px]">
+          Screen locked via Android Device Admin · Android requires PIN/password (not fingerprint/face) after admin lock
+        </div>
       </div>
 
       {/* Center Minimal Track Telemetry + Quick Transport */}

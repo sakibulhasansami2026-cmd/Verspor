@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   ArrowLeft,
   ChevronDown,
   ChevronUp,
   Cpu,
   Download,
+  ExternalLink,
   FlaskConical,
   Gauge,
   Headphones,
@@ -15,6 +17,16 @@ import {
   Terminal,
   Usb,
 } from 'lucide-react';
+import {
+  getNativePlaybackSnapshot,
+  getNativeUsbHardwareStatus,
+  getSystemAudioEffectsInfo,
+  hasNativePlaybackEngine,
+  openSystemAudioEffectsPanel,
+  type NativePlaybackSnapshot,
+  type NativeUsbHardwareStatus,
+} from '../../core/androidBridge';
+import { computeAutoPreampDb, computeDacGainStageDb } from '../../core/libraryEngine';
 import type {
   AnalogWarmthMode,
   DacDeviceProfile,
@@ -44,6 +56,7 @@ interface DeveloperOptionsPageProps {
   tracks: Track[];
   usbDacConnected: boolean;
   diagnosticLogs: DiagnosticLogEntry[];
+  diagnosticsStatusMessage?: string | null;
   accentColor: string;
   accentInkColor: string;
   onUpdateDsp: (patch: Partial<DspSettings>) => void;
@@ -330,6 +343,7 @@ export function DeveloperOptionsPage({
   tracks,
   usbDacConnected,
   diagnosticLogs,
+  diagnosticsStatusMessage,
   accentColor,
   accentInkColor,
   onUpdateDsp,
@@ -345,6 +359,31 @@ export function DeveloperOptionsPage({
   onBack,
 }: DeveloperOptionsPageProps) {
   const [logsExpanded, setLogsExpanded] = useState(false);
+  const [msebResetNotice, setMsebResetNotice] = useState(false);
+  const [systemEffectsNotice, setSystemEffectsNotice] = useState<string | null>(null);
+  const [nativeSnap, setNativeSnap] = useState<NativePlaybackSnapshot | null>(() =>
+    getNativePlaybackSnapshot()
+  );
+  const [nativeUsb, setNativeUsb] = useState<NativeUsbHardwareStatus | null>(() =>
+    getNativeUsbHardwareStatus()
+  );
+
+  useEffect(() => {
+    const sync = () => {
+      setNativeSnap(getNativePlaybackSnapshot());
+      setNativeUsb(getNativeUsbHardwareStatus());
+    };
+    sync();
+    const timer = window.setInterval(sync, 1000);
+    return () => window.clearInterval(timer);
+  }, [activeDac.id, activeDac.driverPath, activeDac.usbBufferMs, dsp.pureMode, isPlaying]);
+
+  const isPureBypassActive = Boolean(dsp.pureMode && activeDac.bitPerfectEnabled);
+  const isNativeApk = hasNativePlaybackEngine();
+  const sysEffectsInfo = isNativeApk ? getSystemAudioEffectsInfo() : null;
+  const effectiveGainStageDb = computeDacGainStageDb(activeDac, isPureBypassActive);
+  const autoHeadroomDb = computeAutoPreampDb(dsp);
+  const engineDiag = vesperAudio.getDiagnostics();
 
   const mseb = dsp.mseb ?? DEFAULT_MSEB;
   const theme = librarySettings.theme;
@@ -358,6 +397,9 @@ export function DeveloperOptionsPage({
   ) => {
     onUpdateDsp({
       pureMode: false,
+      ...((dsp.equalizerEngine ?? 'studio') === 'system' && !dsp.eqEnabled
+        ? { equalizerEngine: 'studio' as const }
+        : {}),
       mseb: {
         ...mseb,
         enabled: true,
@@ -373,6 +415,23 @@ export function DeveloperOptionsPage({
         enabled: mseb.enabled,
       },
     });
+    setMsebResetNotice(true);
+    window.setTimeout(() => setMsebResetNotice(false), 1800);
+  };
+
+  const handleOpenSystemAudioEffects = () => {
+    const opened = openSystemAudioEffectsPanel();
+    if (opened) {
+      setSystemEffectsNotice(
+        `Opened ${sysEffectsInfo?.panelTitle || 'Android System AudioEffects'} panel.`
+      );
+    } else {
+      setSystemEffectsNotice(
+        isNativeApk
+          ? 'No system equalizer activity responded on this ROM.'
+          : 'Android System AudioEffects panel only launches inside the Android APK build; Web browser uses Studio DSP.'
+      );
+    }
   };
 
   return (
@@ -401,10 +460,37 @@ export function DeveloperOptionsPage({
             style={{ color: accentColor }}
           >
             <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>PRO ENGINE</span>
+            <span>{isPureBypassActive ? 'PURE DIRECT' : 'STUDIO DSP ACTIVE'}</span>
           </span>
         </div>
       </div>
+
+      {isPureBypassActive && (
+        <div
+          role="status"
+          className="rounded-3xl border border-amber-400/35 bg-amber-500/10 p-4 flex flex-wrap items-center justify-between gap-3"
+        >
+          <div className="flex items-start gap-2.5 min-w-0 flex-1">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500 mt-0.5" aria-hidden="true" />
+            <div className="min-w-0 space-y-0.5">
+              <div className="text-xs font-semibold text-amber-900 dark:text-amber-200">
+                Pure Bit-Perfect Bypass is Active
+              </div>
+              <div className="text-[11px] text-amber-800/85 dark:text-amber-200/80">
+                EQ, MSEB, Warmth, Preamp, Gain Boost, and DAC oversampling filter coloration are bypassed until Pure Mode is disabled.
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onUpdateDsp({ pureMode: false })}
+            style={{ backgroundColor: accentColor, color: accentInkColor }}
+            className="min-h-[36px] shrink-0 rounded-full px-4 text-xs font-semibold hover:opacity-90"
+          >
+            Disable Pure Mode
+          </button>
+        </div>
+      )}
 
       {/* 1. Engine Architecture & Pure Mode */}
       <div className="space-y-2.5">
@@ -419,7 +505,9 @@ export function DeveloperOptionsPage({
                 Pure Bit-Perfect Bypass
               </div>
               <div className="text-xs text-slate-500 dark:text-zinc-400">
-                Bypasses all EQ, MSEB, warmth, and resampler coloration for raw source PCM output.
+                {dsp.pureMode && !activeDac.bitPerfectEnabled
+                  ? 'All software DSP bypassed (zero EQ/limiter/ReplayGain). Turn on Bit-Perfect Flag below for direct USB OS mixer bypass.'
+                  : 'Bypasses all EQ, MSEB, warmth, ReplayGain, limiter, and resampler coloration for raw source PCM output.'}
               </div>
             </div>
             <DevSwitch
@@ -429,16 +517,26 @@ export function DeveloperOptionsPage({
             />
           </div>
 
-          <div className="pt-3.5 space-y-2">
-            <div className="flex items-center justify-between gap-3">
+          <div className="pt-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
                   Equalizer Engine Path
                 </div>
                 <div className="text-xs text-slate-500 dark:text-zinc-400">
-                  Choose Verspor 64-bit Studio DSP or delegate to Android System AudioEffects.
+                  Choose Verspor 64-bit Studio DSP or delegate EQ &amp; Virtualizer to Android System AudioEffects.
                 </div>
               </div>
+              {(dsp.equalizerEngine ?? 'studio') === 'system' && (
+                <button
+                  type="button"
+                  onClick={handleOpenSystemAudioEffects}
+                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-slate-200 dark:border-white/[0.12] bg-slate-100/80 dark:bg-white/[0.08] px-3 text-xs font-semibold text-slate-800 dark:text-zinc-100 hover:opacity-90"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
+                  <span>{sysEffectsInfo?.panelTitle || 'Open System EQ'}</span>
+                </button>
+              )}
             </div>
             <div className="grid grid-cols-2 gap-2 pt-1">
               {(
@@ -452,7 +550,14 @@ export function DeveloperOptionsPage({
                   <button
                     key={opt.id}
                     type="button"
-                    onClick={() => onUpdateDsp({ equalizerEngine: opt.id })}
+                    onClick={() => {
+                      setSystemEffectsNotice(null);
+                      onUpdateDsp(
+                        opt.id === 'system'
+                          ? { pureMode: false, equalizerEngine: 'system' }
+                          : { equalizerEngine: 'studio' }
+                      );
+                    }}
                     style={active ? { backgroundColor: accentColor, color: accentInkColor } : undefined}
                     className={`min-h-[40px] rounded-xl px-3 text-xs font-semibold transition-colors ${
                       active
@@ -465,6 +570,11 @@ export function DeveloperOptionsPage({
                 );
               })}
             </div>
+            {systemEffectsNotice && (
+              <div className="rounded-xl border border-slate-200/70 dark:border-white/[0.08] bg-slate-50/80 dark:bg-black/30 px-3 py-2 text-[11px] text-slate-600 dark:text-zinc-300">
+                {systemEffectsNotice}
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -492,7 +602,7 @@ export function DeveloperOptionsPage({
                 Enable MSEB Mastering Stage
               </div>
               <div className="text-xs text-slate-500 dark:text-zinc-400">
-                {dsp.pureMode
+                {isPureBypassActive
                   ? 'Currently bypassed by Pure Mode (moving any slider enables Studio DSP).'
                   : 'HiBy-grade psychoacoustic tonal temperature, sibilance & soundstage shaping.'}
               </div>
@@ -505,7 +615,7 @@ export function DeveloperOptionsPage({
                 className="inline-flex min-h-[34px] items-center gap-1 rounded-full border border-slate-200 dark:border-white/[0.1] px-3 text-xs font-medium text-slate-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-white/[0.08]"
               >
                 <RotateCcw className="h-3 w-3" aria-hidden="true" />
-                <span>Reset</span>
+                <span>{msebResetNotice ? 'Reset Done' : 'Reset'}</span>
               </button>
               <DevSwitch
                 checked={mseb.enabled && !dsp.pureMode}
@@ -513,6 +623,9 @@ export function DeveloperOptionsPage({
                 onToggle={() =>
                   onUpdateDsp({
                     pureMode: mseb.enabled ? dsp.pureMode : false,
+                    ...(!mseb.enabled && (dsp.equalizerEngine ?? 'studio') === 'system' && !dsp.eqEnabled
+                      ? { equalizerEngine: 'studio' as const }
+                      : {}),
                     mseb: { ...mseb, enabled: !mseb.enabled },
                   })
                 }
@@ -542,7 +655,7 @@ export function DeveloperOptionsPage({
                     step={s.key === 'soundstage' ? 5 : 1}
                     value={val}
                     onChange={(e) => updateMsebField(s.key, Number(e.target.value))}
-                    className="w-full accent-current"
+                    className="vesper-slider w-full"
                     style={{ color: accentColor }}
                   />
                   <div className="flex items-center justify-between text-[10px] text-slate-400 dark:text-zinc-500">
@@ -637,7 +750,13 @@ export function DeveloperOptionsPage({
                     <button
                       key={opt.id}
                       type="button"
-                      onClick={() => onUpdateDsp({ replayGainMode: opt.id })}
+                      onClick={() =>
+                        onUpdateDsp(
+                          opt.id === 'off'
+                            ? { replayGainMode: 'off' }
+                            : { pureMode: false, replayGainMode: opt.id }
+                        )
+                      }
                       style={active ? { backgroundColor: accentColor, color: accentInkColor } : undefined}
                       className={`min-h-[36px] rounded-xl px-2 text-[11px] font-semibold ${
                         active
@@ -670,7 +789,7 @@ export function DeveloperOptionsPage({
                 step={0.5}
                 value={dsp.preampDb}
                 onChange={(e) => onUpdateDsp({ pureMode: false, preampDb: Number(e.target.value) })}
-                className="w-full"
+                className="vesper-slider w-full"
                 style={{ color: accentColor }}
               />
             </div>
@@ -690,7 +809,7 @@ export function DeveloperOptionsPage({
                 step={5}
                 value={dsp.crossfeedPct}
                 onChange={(e) => onUpdateDsp({ pureMode: false, crossfeedPct: Number(e.target.value) })}
-                className="w-full"
+                className="vesper-slider w-full"
                 style={{ color: accentColor }}
               />
             </div>
@@ -710,7 +829,7 @@ export function DeveloperOptionsPage({
                 step={5}
                 value={dsp.virtualizerPct}
                 onChange={(e) => onUpdateDsp({ pureMode: false, virtualizerPct: Number(e.target.value) })}
-                className="w-full"
+                className="vesper-slider w-full"
                 style={{ color: accentColor }}
               />
             </div>
@@ -729,8 +848,15 @@ export function DeveloperOptionsPage({
                 max={1}
                 step={0.05}
                 value={dsp.balance}
-                onChange={(e) => onUpdateDsp({ balance: Number(e.target.value) })}
-                className="w-full"
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  onUpdateDsp(
+                    Math.abs(val) > 0.02
+                      ? { pureMode: false, balance: val }
+                      : { balance: 0 }
+                  );
+                }}
+                className="vesper-slider w-full"
                 style={{ color: accentColor }}
               />
             </div>
@@ -741,27 +867,46 @@ export function DeveloperOptionsPage({
             {[
               {
                 label: 'True-Peak Limiter',
-                hint: 'Prevents digital inter-sample clipping',
+                hint: isPureBypassActive
+                  ? 'Bypassed in Pure Mode'
+                  : 'Prevents digital inter-sample clipping',
                 checked: dsp.limiterEnabled,
                 onToggle: () => onUpdateDsp({ limiterEnabled: !dsp.limiterEnabled }),
               },
               {
                 label: 'Auto-Preamp Headroom',
-                hint: 'Offsets EQ positive peaks automatically',
+                hint: dsp.autoPreamp
+                  ? `Active auto trim: ${autoHeadroomDb.toFixed(1)} dB`
+                  : 'Offsets EQ positive peaks automatically',
                 checked: dsp.autoPreamp,
-                onToggle: () => onUpdateDsp({ autoPreamp: !dsp.autoPreamp }),
+                onToggle: () =>
+                  onUpdateDsp(
+                    !dsp.autoPreamp
+                      ? { pureMode: false, autoPreamp: true }
+                      : { autoPreamp: false }
+                  ),
               },
               {
                 label: 'Stereo -> Mono Fold',
                 hint: 'Sums L+R channels for single-ear monitoring',
                 checked: dsp.monoMode,
-                onToggle: () => onUpdateDsp({ pureMode: false, monoMode: !dsp.monoMode }),
+                onToggle: () =>
+                  onUpdateDsp(
+                    !dsp.monoMode
+                      ? { pureMode: false, monoMode: true }
+                      : { monoMode: false }
+                  ),
               },
               {
                 label: 'Swap L / R Channels',
                 hint: 'Invert stereo phase orientation',
                 checked: dsp.channelSwap,
-                onToggle: () => onUpdateDsp({ pureMode: false, channelSwap: !dsp.channelSwap }),
+                onToggle: () =>
+                  onUpdateDsp(
+                    !dsp.channelSwap
+                      ? { pureMode: false, channelSwap: true }
+                      : { channelSwap: false }
+                  ),
               },
               {
                 label: 'Night Listening Compressor',
@@ -834,7 +979,7 @@ export function DeveloperOptionsPage({
               {usbDacConnected ? 'USB-C OTG Active' : activeDac.connectionType} · {activeDac.chipset}
             </span>
             <span className="font-mono font-semibold" style={{ color: accentColor }}>
-              Step {activeDac.volumeStep}/100 ({activeDac.currentDb} dB)
+              Step {activeDac.volumeStep}/100 ({activeDac.currentDb} dB) · Stage {effectiveGainStageDb > 0 ? `+${effectiveGainStageDb.toFixed(1)}dB` : '0dB'}
             </span>
           </div>
 
@@ -986,12 +1131,21 @@ export function DeveloperOptionsPage({
                   max={6}
                   step={1}
                   value={activeDac.maxVolumeBoostDb}
-                  onChange={(e) =>
-                    onUpdateDac(activeDac.id, { maxVolumeBoostDb: Number(e.target.value) })
-                  }
-                  className="w-full"
+                  onChange={(e) => {
+                    const nextVal = Number(e.target.value);
+                    onUpdateDac(activeDac.id, { maxVolumeBoostDb: nextVal });
+                    if (nextVal > 0 && isPureBypassActive) {
+                      onUpdateDsp({ pureMode: false });
+                    }
+                  }}
+                  className="vesper-slider w-full"
                   style={{ color: accentColor }}
                 />
+                {isPureBypassActive && (
+                  <div className="text-[10px] text-amber-500">
+                    Digital filter &amp; gain boost require Pure Mode off to shape audio.
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -1046,6 +1200,11 @@ export function DeveloperOptionsPage({
           dsp={dsp}
           isPlaying={isPlaying}
           accentColor={accentColor}
+          nativeActive={Boolean(nativeSnap?.nativeActive)}
+          bitPerfectMixerActive={Boolean(nativeUsb?.bitPerfectMixerActive)}
+          activeOutputRateHz={nativeUsb?.activeOutputRateHz ?? engineDiag.contextSampleRateHz ?? undefined}
+          activeOutputBitDepth={nativeUsb?.activeOutputBitDepth}
+          mixerModeLabel={nativeUsb?.mixerModeLabel}
           compact
         />
 
@@ -1087,6 +1246,11 @@ export function DeveloperOptionsPage({
               </button>
             )}
           </div>
+          {tracks.length === 0 && (
+            <div className="text-[11px] text-slate-500 dark:text-zinc-400">
+              Scan or import audio tracks into your Library first to enable batch DR &amp; True-Peak analysis.
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-200/70 dark:border-white/[0.06]">
             <div className="space-y-1.5">
@@ -1137,7 +1301,7 @@ export function DeveloperOptionsPage({
                 step={10}
                 value={meshSyncOffsetMs}
                 onChange={(e) => onUpdateTheme({ meshSyncOffsetMs: Number(e.target.value) })}
-                className="w-full"
+                className="vesper-slider w-full"
                 style={{ color: accentColor }}
               />
               <div className="flex items-center justify-between text-[10px] text-slate-400 dark:text-zinc-500">
@@ -1165,20 +1329,35 @@ export function DeveloperOptionsPage({
               <button
                 type="button"
                 onClick={onExportDiagnostics}
-                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-slate-200 dark:border-white/[0.1] px-3 text-xs font-medium text-slate-700 dark:text-zinc-200"
+                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-slate-200 dark:border-white/[0.1] px-3 text-xs font-medium text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-white/[0.08]"
               >
                 <Download className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Export Log</span>
               </button>
             </div>
 
+            {diagnosticsStatusMessage && (
+              <div
+                role="status"
+                className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-[11px] font-medium text-emerald-800 dark:text-emerald-300"
+              >
+                {diagnosticsStatusMessage}
+              </div>
+            )}
+
             {logsExpanded && (
               <div className="max-h-60 overflow-y-auto rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-black/40 p-3 space-y-1 font-mono text-[11px] text-slate-600 dark:text-zinc-400">
-                {diagnosticLogs.slice(-30).reverse().map((log, i) => (
-                  <div key={`${log.timestamp}-${i}`} className="leading-snug break-all">
-                    <span style={{ color: accentColor }}>[{log.category}]</span> {log.message}
+                {diagnosticLogs.length === 0 ? (
+                  <div className="text-slate-500 dark:text-zinc-500">
+                    No audio engine diagnostic events recorded yet.
                   </div>
-                ))}
+                ) : (
+                  diagnosticLogs.slice(-30).reverse().map((log, i) => (
+                    <div key={`${log.timestamp}-${i}`} className="leading-snug break-all">
+                      <span style={{ color: accentColor }}>[{log.category}]</span> {log.message}
+                    </div>
+                  ))
+                )}
               </div>
             )}
           </div>

@@ -25,6 +25,7 @@ interface UsbDacViewProps {
   currentTrack: Track | null;
   dsp: DspSettings;
   isPlaying?: boolean;
+  allowDisconnectedStudio?: boolean;
   autoSwitchProfilePerOutput?: boolean;
   savedOutputProfiles?: Record<string, OutputAudioProfile>;
   accentColor: string;
@@ -52,6 +53,7 @@ export const UsbDacView = memo(function UsbDacView({
   currentTrack,
   dsp,
   isPlaying = false,
+  allowDisconnectedStudio = false,
   autoSwitchProfilePerOutput = true,
   savedOutputProfiles = {},
   accentColor,
@@ -132,7 +134,7 @@ export const UsbDacView = memo(function UsbDacView({
       ? liveUsbDevices
       : activeDac.connectionType === 'USB-C OTG'
       ? [activeDac]
-      : [];
+      : devices.filter((dev) => dev.connectionType === 'USB-C OTG').slice(0, 1);
 
   const trackSampleRate = currentTrack?.sampleRateHz ?? 96000;
   const outputSampleRate =
@@ -142,7 +144,7 @@ export const UsbDacView = memo(function UsbDacView({
       ? Math.min(trackSampleRate, activeDac.maxSampleRateHz)
       : Math.min(48000, activeDac.maxSampleRateHz);
 
-  if (!isHardwareConnected) {
+  if (!isHardwareConnected && !allowDisconnectedStudio) {
     return (
       <section className="space-y-6">
         <div className="space-y-2">
@@ -266,8 +268,17 @@ export const UsbDacView = memo(function UsbDacView({
         </div>
       </div>
 
+      {!isHardwareConnected && (
+        <div className="rounded-2xl border border-amber-400/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-900 dark:text-amber-200 flex items-center gap-2.5">
+          <Usb className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>
+            Standby DAC Studio mode — no physical USB-C DAC is currently attached. Settings configured here apply automatically once a DAC connects.
+          </span>
+        </div>
+      )}
+
       {/* Live Output Engine Diagnostics Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
         <div className="rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.04] px-4 py-3">
           <div className="text-[11px] text-slate-500 dark:text-zinc-400">Active Audio Engine Path</div>
           <div className="mt-1 font-mono font-semibold text-slate-900 dark:text-zinc-100 truncate">
@@ -295,6 +306,16 @@ export const UsbDacView = memo(function UsbDacView({
               : physicalUsbDacs.length > 0
               ? `Live: ${physicalUsbDacs[0].modelName}`
               : 'USB Audio Attached'}
+          </div>
+        </div>
+        <div className="rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.04] px-4 py-3">
+          <div className="text-[11px] text-slate-500 dark:text-zinc-400">Glitch Guard &amp; Buffer</div>
+          <div className="mt-1 font-mono font-semibold text-slate-900 dark:text-zinc-100 tabular-nums">
+            {diag.bufferCapacityMs != null
+              ? `${diag.bufferCapacityMs}ms · ${diag.underrunCount ?? 0} underruns`
+              : diag.baseLatencyMs != null
+              ? `WebAudio ${diag.baseLatencyMs}ms buffer`
+              : 'Zero-Glitch Guard Active'}
           </div>
         </div>
       </div>

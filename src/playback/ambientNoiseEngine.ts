@@ -83,18 +83,19 @@ class AmbientNoiseEngine {
     if (!this.clarityHpf || !this.presencePeak || !this.clarityShelf) return;
     const t = ctx.currentTime;
     if (clarity === 'warm') {
-      this.clarityHpf.frequency.setTargetAtTime(45, t, 0.08);
+      this.clarityHpf.frequency.setTargetAtTime(65, t, 0.08);
       this.presencePeak.gain.setTargetAtTime(-1.5, t, 0.08);
-      this.clarityShelf.gain.setTargetAtTime(-2.0, t, 0.08);
+      this.clarityShelf.gain.setTargetAtTime(-2.5, t, 0.08);
     } else if (clarity === 'balanced') {
-      this.clarityHpf.frequency.setTargetAtTime(160, t, 0.08);
-      this.presencePeak.gain.setTargetAtTime(2.5, t, 0.08);
-      this.clarityShelf.gain.setTargetAtTime(2.8, t, 0.08);
+      // Natural flat-sweet response faithful to iPhone Background Sounds
+      this.clarityHpf.frequency.setTargetAtTime(110, t, 0.08);
+      this.presencePeak.gain.setTargetAtTime(0.8, t, 0.08);
+      this.clarityShelf.gain.setTargetAtTime(0.5, t, 0.08);
     } else {
-      // 'crisp' — carves away low music mud & lifts airy sparkle so ambience floats effortlessly above loud songs
-      this.clarityHpf.frequency.setTargetAtTime(340, t, 0.08);
-      this.presencePeak.gain.setTargetAtTime(4.8, t, 0.08);
-      this.clarityShelf.gain.setTargetAtTime(6.0, t, 0.08);
+      // 'crisp' — gently lifts mid-air clarity above loud vocals/bass without harsh static hiss
+      this.clarityHpf.frequency.setTargetAtTime(210, t, 0.08);
+      this.presencePeak.gain.setTargetAtTime(2.4, t, 0.08);
+      this.clarityShelf.gain.setTargetAtTime(2.2, t, 0.08);
     }
   }
 
@@ -178,14 +179,19 @@ class AmbientNoiseEngine {
     mode: Exclude<AmbientSoundMode, 'off'>
   ): void {
     if (mode === 'rain') {
-      // Layer 1: Wide lush stereo rain bed (true Paul Kellet pink noise, no muddy low rumble)
+      // Authentic iPhone Background Sounds–inspired Rain:
+      // 3 prime-ratio stereo layers so the texture never sounds looped, with ZERO metallic sine pings.
+      // Layer 1 (11.3s): Continuous steady outdoor rain wash (warm pink + touch of brown noise, silky breeze)
       const bedBuf = this.createLoopingStereoBuffer(
         ctx,
-        7.0,
+        11.3,
         (ch, len, sr, out) => {
           const rng = { s: ch === 0 ? 0x9e3779b9 : 0x85ebca6b };
           let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
-          const swellRate = ch === 0 ? 0.14 : 0.19;
+          let brown = 0;
+          let smooth = 0;
+          const swellA = ch === 0 ? 0.0885 : 0.112;
+          const swellB = ch === 0 ? 0.177 : 0.145;
           for (let i = 0; i < len; i++) {
             const w = this.nextRand(rng) * 2 - 1;
             b0 = 0.99886 * b0 + w * 0.0555179;
@@ -196,41 +202,93 @@ class AmbientNoiseEngine {
             b5 = -0.7616 * b5 - w * 0.0168980;
             const pink = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.11;
             b6 = w * 0.115926;
-            const breeze = 0.86 + 0.14 * Math.sin((2 * Math.PI * swellRate * i) / sr);
-            out[i] = pink * breeze;
+
+            brown = (brown + 0.02 * w) / 1.02;
+            // Gentle one-pole smoothing tames digital harshness into natural falling rain
+            smooth = smooth * 0.58 + (pink * 0.76 + brown * 0.85) * 0.42;
+
+            const t = i / sr;
+            const breeze =
+              0.91 +
+              0.06 * Math.sin(2 * Math.PI * swellA * t) +
+              0.03 * Math.cos(2 * Math.PI * swellB * t + 0.8);
+            out[i] = smooth * breeze;
           }
         },
-        0.22
+        0.24
       );
 
-      // Layer 2: Organic sparkling raindrops hitting foliage & glass (band-limited resonant bursts)
-      const dropBuf = this.createLoopingStereoBuffer(
+      // Layer 2 (9.7s): Organic soft raindrop patter (band-limited filtered noise hits on leaves/ground, NO sine pings)
+      const patterBuf = this.createLoopingStereoBuffer(
         ctx,
-        6.5,
+        9.7,
         (ch, len, sr, out) => {
           const rng = { s: ch === 0 ? 0x13579bdf : 0x2468ace1 };
-          const dropCount = 190;
+          const dropCount = 520;
           for (let d = 0; d < dropCount; d++) {
-            const start = Math.floor(this.nextRand(rng) * (len - 2000));
-            const dur = Math.floor(sr * (0.012 + this.nextRand(rng) * 0.028));
-            const freq = 1900 + this.nextRand(rng) * 5200;
-            const amp = 0.22 + this.nextRand(rng) * 0.55;
-            const attack = Math.max(4, Math.floor(dur * 0.09));
-            let phase = 0;
+            const start = Math.floor(this.nextRand(rng) * (len - 4096));
+            const isHeavy = this.nextRand(rng) > 0.78;
+            const durSec = isHeavy
+              ? 0.018 + this.nextRand(rng) * 0.028
+              : 0.006 + this.nextRand(rng) * 0.015;
+            const dur = Math.max(24, Math.floor(sr * durSec));
+            // Smooth low-mid thump coefficient for natural water impact (no glassy beep)
+            const lpAlpha = isHeavy
+              ? 0.10 + this.nextRand(rng) * 0.14
+              : 0.24 + this.nextRand(rng) * 0.26;
+            const amp = (isHeavy ? 0.34 : 0.16) + this.nextRand(rng) * (isHeavy ? 0.32 : 0.24);
+            const attack = Math.max(3, Math.floor(dur * 0.14));
+            let lp = 0;
+            let hpPrev = 0;
+            let lpPrev = 0;
             for (let k = 0; k < dur && start + k < len; k++) {
               const env =
                 k < attack
-                  ? k / attack
-                  : Math.exp(-((k - attack) / Math.max(1, dur * 0.28)));
-              const pitchDrop = 1 - (k / dur) * 0.18;
-              phase += (2 * Math.PI * freq * pitchDrop) / sr;
-              const noiseHit = (this.nextRand(rng) * 2 - 1) * 0.55;
-              const ping = Math.sin(phase) * 0.45;
-              out[start + k] += (noiseHit + ping) * env * amp;
+                  ? Math.sin((Math.PI * 0.5 * k) / attack)
+                  : Math.exp(-((k - attack) / Math.max(1, dur * 0.27)));
+              const raw = this.nextRand(rng) * 2 - 1;
+              // Soft bandpass-shaped noise burst
+              lp += lpAlpha * (raw - lp);
+              const hp = lp - hpPrev + 0.92 * lpPrev;
+              hpPrev = lp;
+              lpPrev = hp;
+              out[start + k] += hp * env * amp;
             }
           }
         },
-        0.19
+        0.18
+      );
+
+      // Layer 3 (7.9s): Fine airy drizzle sheen for soft stereo immersion above music without TV-static fizz
+      const drizzleBuf = this.createLoopingStereoBuffer(
+        ctx,
+        7.9,
+        (ch, len, sr, out) => {
+          const rng = { s: ch === 0 ? 0x6f1a3b27 : 0x3c9d7e51 };
+          let p0 = 0, p1 = 0;
+          let prev = 0;
+          const microDrops = 920;
+          for (let i = 0; i < len; i++) {
+            const w = this.nextRand(rng) * 2 - 1;
+            p0 = 0.92 * p0 + w * 0.22;
+            p1 = 0.72 * p1 + w * 0.36;
+            const airy = (p0 + p1) * 0.5;
+            out[i] = (airy - prev * 0.25) * 0.48;
+            prev = airy;
+          }
+          // Micro droplets sprinkled evenly for natural rain density
+          for (let m = 0; m < microDrops; m++) {
+            const start = Math.floor(this.nextRand(rng) * (len - 512));
+            const dur = Math.max(10, Math.floor(sr * (0.002 + this.nextRand(rng) * 0.0055)));
+            const amp = 0.12 + this.nextRand(rng) * 0.22;
+            for (let k = 0; k < dur && start + k < len; k++) {
+              const t = k / dur;
+              const env = Math.sin(Math.PI * t);
+              out[start + k] += (this.nextRand(rng) * 2 - 1) * env * amp;
+            }
+          }
+        },
+        0.15
       );
 
       const bedSrc = ctx.createBufferSource();
@@ -238,49 +296,69 @@ class AmbientNoiseEngine {
       bedSrc.loop = true;
       const bedHpf = ctx.createBiquadFilter();
       bedHpf.type = 'highpass';
-      bedHpf.frequency.value = 320;
-      const bedDip = ctx.createBiquadFilter();
-      bedDip.type = 'peaking';
-      bedDip.frequency.value = 620;
-      bedDip.Q.value = 0.8;
-      bedDip.gain.value = -3.5; // Keeps vocal center crystal clear
-      const bedAir = ctx.createBiquadFilter();
-      bedAir.type = 'highshelf';
-      bedAir.frequency.value = 3200;
-      bedAir.gain.value = 4.5;
+      bedHpf.frequency.value = 140; // Retains Apple Rain's cozy natural warmth
+      const bedBody = ctx.createBiquadFilter();
+      bedBody.type = 'peaking';
+      bedBody.frequency.value = 340;
+      bedBody.Q.value = 0.6;
+      bedBody.gain.value = 1.6;
+      const bedLpf = ctx.createBiquadFilter();
+      bedLpf.type = 'lowpass';
+      bedLpf.frequency.value = 7200; // Silky rolloff so zero harsh white-noise hiss
       const bedGain = ctx.createGain();
-      bedGain.gain.value = 0.78;
+      bedGain.gain.value = 0.86;
 
-      const dropSrc = ctx.createBufferSource();
-      dropSrc.buffer = dropBuf;
-      dropSrc.loop = true;
-      const dropHpf = ctx.createBiquadFilter();
-      dropHpf.type = 'highpass';
-      dropHpf.frequency.value = 1400;
-      const dropShelf = ctx.createBiquadFilter();
-      dropShelf.type = 'highshelf';
-      dropShelf.frequency.value = 4200;
-      dropShelf.gain.value = 3.0;
-      const dropGain = ctx.createGain();
-      dropGain.gain.value = 0.74;
+      const patterSrc = ctx.createBufferSource();
+      patterSrc.buffer = patterBuf;
+      patterSrc.loop = true;
+      const patterBp = ctx.createBiquadFilter();
+      patterBp.type = 'bandpass';
+      patterBp.frequency.value = 1450;
+      patterBp.Q.value = 0.55;
+      const patterLpf = ctx.createBiquadFilter();
+      patterLpf.type = 'lowpass';
+      patterLpf.frequency.value = 6200;
+      const patterGain = ctx.createGain();
+      patterGain.gain.value = 0.72;
+
+      const drizzleSrc = ctx.createBufferSource();
+      drizzleSrc.buffer = drizzleBuf;
+      drizzleSrc.loop = true;
+      const drizzleHpf = ctx.createBiquadFilter();
+      drizzleHpf.type = 'highpass';
+      drizzleHpf.frequency.value = 1800;
+      const drizzleLpf = ctx.createBiquadFilter();
+      drizzleLpf.type = 'lowpass';
+      drizzleLpf.frequency.value = 9000;
+      const drizzleGain = ctx.createGain();
+      drizzleGain.gain.value = 0.42;
 
       bedSrc.connect(bedHpf);
-      bedHpf.connect(bedDip);
-      bedDip.connect(bedAir);
-      bedAir.connect(bedGain);
+      bedHpf.connect(bedBody);
+      bedBody.connect(bedLpf);
+      bedLpf.connect(bedGain);
       bedGain.connect(dest);
 
-      dropSrc.connect(dropHpf);
-      dropHpf.connect(dropShelf);
-      dropShelf.connect(dropGain);
-      dropGain.connect(dest);
+      patterSrc.connect(patterBp);
+      patterBp.connect(patterLpf);
+      patterLpf.connect(patterGain);
+      patterGain.connect(dest);
 
-      this.attachSlowFilterLfo(ctx, bedAir.frequency, 0.09, 650);
+      drizzleSrc.connect(drizzleHpf);
+      drizzleHpf.connect(drizzleLpf);
+      drizzleLpf.connect(drizzleGain);
+      drizzleGain.connect(dest);
+
+      // Ultra-slow organic drift so rain breathes naturally like real weather
+      this.attachSlowFilterLfo(ctx, bedLpf.frequency, 0.065, 580);
+      this.attachSlowFilterLfo(ctx, patterBp.frequency, 0.095, 240);
       bedSrc.start();
-      dropSrc.start();
+      patterSrc.start();
+      drizzleSrc.start();
       this.activeSourceNodes.push(
-        bedSrc, bedHpf, bedDip, bedAir, bedGain,
-        dropSrc, dropHpf, dropShelf, dropGain
+        bedSrc, bedHpf, bedBody, bedLpf, bedGain,
+        patterSrc, patterBp, patterLpf, patterGain,
+        drizzleSrc, drizzleHpf, drizzleLpf, drizzleGain
       );
       return;
     }

@@ -1,13 +1,23 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ImagePlus, Sparkles, X } from 'lucide-react';
+import { Check, FileCheck2, ImagePlus, Sparkles, X } from 'lucide-react';
 import { batchEnrichMissingMetadata, type BatchEnrichResult } from '../core/batchEnricher';
+import {
+  embedMetadataPermanentlyInTrack,
+  prepareBatchEmbedPermissions,
+} from '../core/fileEmbedService';
+import { isPermanentFileEmbedSupported } from '../core/tagWriter';
 import type { Track } from '../core/types';
+
+export interface BatchEnrichFinalPayload extends BatchEnrichResult {
+  objectUrlUpdates?: Record<string, string>;
+  embeddedFileCount?: number;
+}
 
 interface BatchEnrichModalProps {
   tracks: Track[];
   accentColor: string;
   accentInkColor: string;
-  onApplyEnrichment: (result: BatchEnrichResult) => void;
+  onApplyEnrichment: (result: BatchEnrichFinalPayload) => void;
   onClose: () => void;
 }
 
@@ -20,13 +30,16 @@ export function BatchEnrichModal({
 }: BatchEnrichModalProps) {
   const [fetchArt, setFetchArt] = useState(true);
   const [fetchLyrics, setFetchLyrics] = useState(true);
+  const [embedInFiles, setEmbedInFiles] = useState(true);
   const [running, setRunning] = useState(false);
+  const [phaseLabel, setPhaseLabel] = useState<string>('');
   const [done, setDone] = useState(false);
   const [completed, setCompleted] = useState(0);
   const [total, setTotal] = useState(0);
   const [currentTitle, setCurrentTitle] = useState('');
   const [foundArtCount, setFoundArtCount] = useState(0);
   const [foundLyricsCount, setFoundLyricsCount] = useState(0);
+  const [embeddedFileCount, setEmbeddedFileCount] = useState(0);
   const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -38,7 +51,8 @@ export function BatchEnrichModal({
   const missingStats = useMemo(() => {
     const missingArt = tracks.filter((t) => !t.artUrl).length;
     const missingLyrics = tracks.filter((t) => !t.lrcLyrics?.trim() && !t.plainLyrics?.trim()).length;
-    return { missingArt, missingLyrics };
+    const embeddable = tracks.filter((t) => isPermanentFileEmbedSupported(t.fileName || t.codec)).length;
+    return { missingArt, missingLyrics, embeddable };
   }, [tracks]);
 
   const handleStart = async () => {
@@ -51,6 +65,8 @@ export function BatchEnrichModal({
     setCompleted(0);
     setFoundArtCount(0);
     setFoundLyricsCount(0);
+    setEmbeddedFileCount(0);
+    setPhaseLabel('Fetching');
 
     const res = await batchEnrichMissingMetadata(
       tracks,
@@ -65,7 +81,65 @@ export function BatchEnrichModal({
       ctrl.signal
     );
 
-    onApplyEnrichment(res);
+    const nextArtUpdates = { ...res.artUpdates };
+    const objectUrlUpdates: Record<string, string> = {};
+    let writtenCount = 0;
+
+    if (embedInFiles && !ctrl.signal.aborted) {
+      const updatedIds = new Set([
+        ...Object.keys(res.artUpdates),
+        ...Object.keys(res.lyricsUpdates),
+      ]);
+      const targets = tracks.filter(
+        (t) => updatedIds.has(t.id) && isPermanentFileEmbedSupported(t.fileName || t.codec)
+      );
+
+      if (targets.length > 0) {
+        setPhaseLabel('Writing Files');
+        setCompleted(0);
+        setTotal(targets.length);
+        setCurrentTitle('Requesting file write access...');
+
+        const permGranted = await prepareBatchEmbedPermissions(targets);
+        if (permGranted && !ctrl.signal.aborted) {
+          for (let i = 0; i < targets.length; i++) {
+            if (ctrl.signal.aborted) break;
+            const t = targets[i];
+            setCurrentTitle(`Embedding ${t.title}`);
+            const newArt = res.artUpdates[t.id];
+            const newLyr = res.lyricsUpdates[t.id];
+            const lyrText = newLyr ? newLyr.lrcLyrics || newLyr.plainLyrics : undefined;
+
+            const outcome = await embedMetadataPermanentlyInTrack(
+              t,
+              {
+                lyrics: lyrText,
+                artRemoteUrl: newArt,
+              },
+              { allowDownloadFallback: false }
+            );
+            if (outcome.ok && outcome.writtenToDisk) {
+              writtenCount += 1;
+              setEmbeddedFileCount(writtenCount);
+              if (outcome.updatedArtUrl) {
+                nextArtUpdates[t.id] = outcome.updatedArtUrl;
+              }
+              if (outcome.updatedObjectUrl) {
+                objectUrlUpdates[t.id] = outcome.updatedObjectUrl;
+              }
+            }
+            setCompleted(i + 1);
+          }
+        }
+      }
+    }
+
+    onApplyEnrichment({
+      ...res,
+      artUpdates: nextArtUpdates,
+      objectUrlUpdates: Object.keys(objectUrlUpdates).length > 0 ? objectUrlUpdates : undefined,
+      embeddedFileCount: writtenCount,
+    });
     setRunning(false);
     if (!ctrl.signal.aborted) {
       setDone(true);
@@ -139,14 +213,36 @@ export function BatchEnrichModal({
           </button>
         </div>
 
+        {missingStats.embeddable > 0 && (
+          <label className="flex items-start gap-2.5 rounded-2xl border border-slate-200/80 dark:border-white/[0.08] bg-slate-50/70 dark:bg-white/[0.03] px-3.5 py-2.5 cursor-pointer">
+            <input
+              type="checkbox"
+              disabled={running}
+              checked={embedInFiles}
+              onChange={(e) => setEmbedInFiles(e.target.checked)}
+              className="mt-0.5 h-4 w-4 rounded accent-emerald-500"
+            />
+            <span className="min-w-0 text-xs">
+              <span className="flex items-center gap-1.5 font-semibold text-slate-900 dark:text-zinc-100">
+                <FileCheck2 className="h-3.5 w-3.5 shrink-0" style={{ color: accentColor }} aria-hidden="true" />
+                Also embed permanently into audio files
+              </span>
+              <span className="mt-0.5 block text-[11px] text-slate-500 dark:text-zinc-400">
+                Writes covers &amp; lyrics into your original .flac / .mp3 / .m4a files losslessly (when file write access is available).
+              </span>
+            </span>
+          </label>
+        )}
+
         {(running || done || completed > 0) && (
           <div className="rounded-2xl border border-slate-200/80 dark:border-white/[0.08] bg-slate-50 dark:bg-white/[0.03] p-4 space-y-2.5 text-xs">
             <div className="flex items-center justify-between font-mono tabular-nums">
               <span className="text-slate-600 dark:text-zinc-300">
-                Processed {completed}/{Math.max(1, total)}
+                {phaseLabel || 'Processed'} {completed}/{Math.max(1, total)}
               </span>
               <span style={{ color: accentColor }}>
                 +{foundArtCount} art · +{foundLyricsCount} lyrics
+                {embeddedFileCount > 0 ? ` · ${embeddedFileCount} files` : ''}
               </span>
             </div>
             <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-white/[0.08]">
@@ -160,7 +256,7 @@ export function BatchEnrichModal({
             </div>
             {currentTitle && (
               <div className="truncate text-[11px] text-slate-500 dark:text-zinc-400">
-                {running ? `Checking: ${currentTitle}` : `Finished checking ${completed} tracks`}
+                {running ? currentTitle : `Finished updating ${completed} tracks`}
               </div>
             )}
           </div>
@@ -173,8 +269,11 @@ export function BatchEnrichModal({
           >
             <Check className="h-4 w-4 shrink-0" style={{ color: accentColor }} aria-hidden="true" />
             <span>
-              Updated library with {foundArtCount} album cover{foundArtCount === 1 ? '' : 's'} and{' '}
-              {foundLyricsCount} lyric sheet{foundLyricsCount === 1 ? '' : 's'}.
+              Updated {foundArtCount} cover{foundArtCount === 1 ? '' : 's'} &amp; {foundLyricsCount}{' '}
+              lyric sheet{foundLyricsCount === 1 ? '' : 's'}
+              {embeddedFileCount > 0
+                ? ` (${embeddedFileCount} written permanently inside audio files)`
+                : ''}.
             </span>
           </div>
         )}

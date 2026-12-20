@@ -174,7 +174,7 @@ export function searchTracks(
     if (sortBy === 'title') return a.title.localeCompare(b.title);
     if (sortBy === 'artist') return a.artist.localeCompare(b.artist) || a.title.localeCompare(b.title);
     if (sortBy === 'sampleRate') return b.sampleRateHz - a.sampleRateHz || b.bitDepth - a.bitDepth;
-    return b.addedAt - a.addedAt;
+    return b.addedAt - a.addedAt || b.year - a.year || a.title.localeCompare(b.title);
   });
 }
 
@@ -566,7 +566,50 @@ export interface EffectiveDspChain {
   monoMode: boolean;
   nightListeningEnabled: boolean;
   pcmDitherMode: 'off' | 'tpdf';
+  effectiveGainStageDb: number;
+  effectiveDigitalFilter: DacDeviceProfile['digitalFilter'];
+  effectiveResamplerQuality: ResamplerQuality;
   isBitPerfectPath: boolean;
+}
+
+export function shouldAutoExitPureMode(patch: Partial<DspSettings>): boolean {
+  if (patch.pureMode !== undefined) return false;
+  if (typeof patch.playbackSpeed === 'number' && Math.abs(patch.playbackSpeed - 1) > 0.01) {
+    return true;
+  }
+  if (patch.eqEnabled === true) return true;
+  if (patch.mseb?.enabled === true) return true;
+  if (typeof patch.preampDb === 'number' && Math.abs(patch.preampDb) > 0.05) return true;
+  if (typeof patch.bassBoostDb === 'number' && patch.bassBoostDb > 0.05) return true;
+  if (typeof patch.crossfeedPct === 'number' && patch.crossfeedPct > 0.5) return true;
+  if (typeof patch.virtualizerPct === 'number' && patch.virtualizerPct > 0.5) return true;
+  if (typeof patch.balance === 'number' && Math.abs(patch.balance) > 0.02) return true;
+  if (patch.replayGainMode === 'track' || patch.replayGainMode === 'album') return true;
+  if (patch.analogWarmthMode === 'tube' || patch.analogWarmthMode === 'tape') return true;
+  if (patch.reverbPreset && patch.reverbPreset !== 'off') return true;
+  if (typeof patch.reverbWetPct === 'number' && patch.reverbWetPct > 0.5) return true;
+  if (typeof patch.pitchSemitones === 'number' && Math.abs(patch.pitchSemitones) > 0.05) return true;
+  if (patch.loudnessEnabled === true) return true;
+  if (patch.monoMode === true) return true;
+  if (patch.channelSwap === true) return true;
+  if (patch.vocalRemoverEnabled === true) return true;
+  if (patch.nightListeningEnabled === true) return true;
+  if (patch.pcmDitherMode === 'tpdf') return true;
+  if (patch.equalizerEngine === 'system') return true;
+  return false;
+}
+
+export function computeDacGainStageDb(
+  dac: Pick<DacDeviceProfile, 'gainMode' | 'maxVolumeBoostDb'>,
+  isBitPerfectPath: boolean
+): number {
+  if (isBitPerfectPath) return 0;
+  const stageDb = dac.gainMode === 'high' ? 2.5 : 0;
+  const boostDb = Math.max(
+    0,
+    Math.min(6, Number.isFinite(dac.maxVolumeBoostDb) ? dac.maxVolumeBoostDb : 0)
+  );
+  return Math.min(6, stageDb + boostDb);
 }
 
 export function resolveEffectiveDsp(
@@ -574,7 +617,9 @@ export function resolveEffectiveDsp(
   dsp: DspSettings,
   dac: DacDeviceProfile
 ): EffectiveDspChain {
-  const isBitPerfectPath = dac.bitPerfectEnabled && dsp.pureMode;
+  // Always bypass all software DSP (EQ, ReplayGain, AutoPreamp, Limiter, Warmth, Reverb, Dither)
+  // whenever Pure Mode is enabled, even on phone speaker, 3.5mm, or Bluetooth outputs.
+  const isBitPerfectPath = Boolean(dsp.pureMode);
   if (isBitPerfectPath) {
     return {
       eqActive: false,
@@ -593,15 +638,30 @@ export function resolveEffectiveDsp(
       effectiveAnalogWarmthMode: 'off',
       vocalRemoverEnabled: false,
       loudnessEnabled: false,
-      limiterEnabled: true,
+      limiterEnabled: false,
       msebFilters: [],
       channelSwap: false,
       monoMode: false,
       nightListeningEnabled: false,
       pcmDitherMode: 'off',
+      effectiveGainStageDb: 0,
+      effectiveDigitalFilter: dac.digitalFilter ?? 'fast-linear',
+      effectiveResamplerQuality: dsp.resamplerQuality ?? 'sox-high',
       isBitPerfectPath: true,
     };
   }
+
+  let rgDb = 0;
+  if (track && dsp.replayGainMode === 'track') {
+    rgDb = track.replayGainTrackDb;
+  } else if (track && dsp.replayGainMode === 'album') {
+    rgDb = track.replayGainAlbumDb;
+  }
+
+  const effectiveGainStageDb = computeDacGainStageDb(dac, false);
+  const effectiveDigitalFilter: DacDeviceProfile['digitalFilter'] =
+    dac.digitalFilter ?? 'fast-linear';
+  const effectiveResamplerQuality: ResamplerQuality = dsp.resamplerQuality ?? 'sox-high';
 
   const isPhoneEqOnly = (dsp.equalizerEngine ?? 'studio') === 'system' && !dsp.eqEnabled;
   if (isPhoneEqOnly) {
@@ -610,10 +670,10 @@ export function resolveEffectiveDsp(
       eqMode: dsp.eqMode,
       effectiveBandGains: new Array(10).fill(0),
       effectiveBassBoostDb: 0,
-      effectiveBalance: 0,
+      effectiveBalance: dsp.balance,
       effectiveCrossfadeSec: dsp.crossfadeSec,
-      effectiveReplayGainDb: 0,
-      effectivePreampDb: 0,
+      effectiveReplayGainDb: rgDb,
+      effectivePreampDb: dsp.preampDb,
       effectiveCrossfeedPct: 0,
       effectiveVirtualizerPct: 0,
       effectivePitchSemitones: 0,
@@ -628,15 +688,11 @@ export function resolveEffectiveDsp(
       monoMode: dsp.monoMode,
       nightListeningEnabled: Boolean(dsp.nightListeningEnabled),
       pcmDitherMode: dsp.pcmDitherMode === 'tpdf' ? 'tpdf' : 'off',
+      effectiveGainStageDb,
+      effectiveDigitalFilter,
+      effectiveResamplerQuality,
       isBitPerfectPath: false,
     };
-  }
-
-  let rgDb = 0;
-  if (track && dsp.replayGainMode === 'track') {
-    rgDb = track.replayGainTrackDb;
-  } else if (track && dsp.replayGainMode === 'album') {
-    rgDb = track.replayGainAlbumDb;
   }
 
   const effectivePreamp = dsp.autoPreamp ? computeAutoPreampDb(dsp) : dsp.preampDb;
@@ -672,6 +728,9 @@ export function resolveEffectiveDsp(
     monoMode: dsp.monoMode,
     nightListeningEnabled: Boolean(dsp.nightListeningEnabled),
     pcmDitherMode: dsp.pcmDitherMode === 'tpdf' ? 'tpdf' : 'off',
+    effectiveGainStageDb,
+    effectiveDigitalFilter,
+    effectiveResamplerQuality,
     isBitPerfectPath: false,
   };
 }
@@ -1615,16 +1674,31 @@ export function buildSignalChainStages(params: {
     if (effective.effectiveReverbPreset !== 'off' && effective.effectiveReverbWetPct > 0) {
       dspActiveMods.push(`Reverb ${effective.effectiveReverbWetPct}%`);
     }
+    if (effective.nightListeningEnabled) dspActiveMods.push('Night');
+    if (effective.monoMode) dspActiveMods.push('Mono');
+    if (effective.channelSwap) dspActiveMods.push('Swap');
+    if (effective.effectiveGainStageDb > 0.1) {
+      dspActiveMods.push(`+${effective.effectiveGainStageDb.toFixed(1)}dB Gain`);
+    }
+    if (effective.effectiveDigitalFilter !== 'fast-linear') {
+      dspActiveMods.push(effective.effectiveDigitalFilter);
+    }
   }
 
   const dspPrimary = effective.isBitPerfectPath
     ? 'Pure Bit-Perfect Bypass'
+    : (dsp.equalizerEngine ?? 'studio') === 'system'
+    ? `System Effects${dspActiveMods.length > 0 ? ` + ${dspActiveMods.slice(0, 2).join(' + ')}` : ''}`
     : dspActiveMods.length > 0
     ? `64-bit Float · ${dspActiveMods.slice(0, 3).join(' + ')}`
     : '64-bit Float Studio Pass';
   const dspSecondary = effective.isBitPerfectPath
     ? 'Zero EQ, MSEB, or pitch modification'
-    : `Headroom ${effective.effectivePreampDb.toFixed(1)} dB · ${effective.limiterEnabled ? 'Limiter On' : 'No Limiter'}`;
+    : `Headroom ${effective.effectivePreampDb.toFixed(1)} dB · ${effective.limiterEnabled ? 'Limiter On' : 'No Limiter'}${
+        effective.effectiveBalance !== 0
+          ? ` · Bal ${effective.effectiveBalance < 0 ? 'L' : 'R'}${Math.round(Math.abs(effective.effectiveBalance) * 100)}`
+          : ''
+      }`;
 
   const targetOutRate =
     activeOutputRateHz && activeOutputRateHz > 0
@@ -1653,14 +1727,22 @@ export function buildSignalChainStages(params: {
     ? `Native Clock Lock (${formatSampleRate(targetOutRate)})`
     : `Resampler → ${formatSampleRate(targetOutRate)}`;
 
+  const resamplerLabel =
+    dsp.resamplerQuality === 'ultra-64bit'
+      ? '64-bit Lanczos-3'
+      : dsp.resamplerQuality === 'standard'
+      ? 'Linear 2-tap'
+      : 'SoX Hermite-4';
+  const ditherTag = effective.pcmDitherMode === 'tpdf' && outBits <= 16 ? ' · TPDF' : '';
+
   const mixerSecondary = bitPerfectMixerActive
-    ? `Android 14+ Bit-Perfect · ${outBits}-bit/${formatSampleRate(targetOutRate)}`
-    : `${dsp.resamplerQuality === 'ultra-64bit' ? '64-bit Hermite' : dsp.resamplerQuality} · ${outBits}-bit PCM`;
+    ? `Android 14+ Bit-Perfect · ${outBits}-bit/${formatSampleRate(targetOutRate)} · ${dac.usbBufferMs}ms`
+    : `${resamplerLabel} · ${outBits}-bit PCM · ${dac.usbBufferMs}ms${ditherTag}`;
 
   const outputPrimary = dac.name;
   const outputSecondary = `${dac.connectionType} · ${
-    dac.usbExclusiveMode && dac.connectionType === 'USB-C OTG' ? 'Exclusive UAC2' : dac.chipset
-  } · Step ${dac.volumeStep}/100`;
+    dac.usbExclusiveMode && dac.connectionType === 'USB-C OTG' ? `Exclusive ${dac.dsdMode.toUpperCase()}` : dac.chipset
+  } · ${dac.gainMode.toUpperCase()} · Step ${dac.volumeStep}/100`;
 
   return [
     {
@@ -1939,4 +2021,487 @@ export function buildSimilarSongRadio(
 
   return [seedTrack, ...scored.slice(0, Math.max(0, limit - 1)).map((s) => s.candidate)];
 }
+
+export interface YearRecapStoryData {
+  year: number;
+  totalMinutes: number;
+  totalPlays: number;
+  uniqueSongs: number;
+  uniqueArtists: number;
+  uniqueAlbums: number;
+  activeDays: number;
+  daysPctOfYear: number;
+  monthlyMinutes: {
+    monthIndex: number;
+    letter: string;
+    shortLabel: string;
+    fullName: string;
+    minutes: number;
+    plays: number;
+  }[];
+  biggestMonth: {
+    monthIndex: number;
+    shortLabel: string;
+    fullName: string;
+    minutes: number;
+  } | null;
+  firstListeningDay: {
+    dateLabel: string;
+    topTrack: Track | null;
+  } | null;
+  topArtist: {
+    name: string;
+    minutes: number;
+    sharePct: number;
+    artUrl: string | null;
+    dominantColor: string;
+  } | null;
+  topArtists: {
+    name: string;
+    minutes: number;
+    plays: number;
+    artUrl: string | null;
+    dominantColor: string;
+  }[];
+  artistOfMonth: {
+    monthIndex: number;
+    shortLabel: string;
+    artist: string;
+    artUrl: string | null;
+    dominantColor: string;
+    minutes: number;
+  }[];
+  topSong: {
+    track: Track;
+    plays: number;
+    minutes: number;
+  } | null;
+  topSongs: {
+    track: Track;
+    plays: number;
+    minutes: number;
+  }[];
+  topAlbum: {
+    album: string;
+    artist: string;
+    minutes: number;
+    artUrl: string | null;
+    dominantColor: string;
+    tracks: Track[];
+  } | null;
+  biggestDay: {
+    dateLabel: string;
+    minutes: number;
+  } | null;
+  favoriteWeekday: string | null;
+  longestStreakDays: number;
+}
+
+const MONTH_LETTERS = ['J', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'];
+const MONTH_SHORTS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const MONTH_FULL = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+function splitArtists(rawArtist: string): string[] {
+  const cleaned = rawArtist
+    .split(/\s*(?:,|&|\bfeat\.?\b|\bft\.?\b)\s+/i)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (cleaned.length === 0) return [rawArtist.trim() || 'Unknown Artist'];
+  return Array.from(new Set(cleaned));
+}
+
+function formatMonthDayLabel(d: Date): string {
+  return `${MONTH_SHORTS[d.getMonth()]} ${d.getDate()}`;
+}
+
+export function computeYearRecapStory(
+  tracks: Track[],
+  playHistoryEntries: PlayHistoryEntry[] = [],
+  targetYear = 2026
+): YearRecapStoryData {
+  const trackById = new Map<string, Track>();
+  for (const t of tracks) {
+    trackById.set(t.id, t);
+  }
+
+  interface ResolvedPlayEvent {
+    trackId: string;
+    title: string;
+    artist: string;
+    album: string;
+    durationSec: number;
+    playedAt: number;
+    artUrl: string | null;
+    dominantColor: string;
+  }
+
+  const eventsForYear = playHistoryEntries.filter((e) => {
+    const yr = new Date(e.playedAt).getFullYear();
+    return yr === targetYear;
+  });
+  const baseHistory = eventsForYear.length > 0 ? eventsForYear : playHistoryEntries;
+
+  const historyCountById = new Map<string, number>();
+  const events: ResolvedPlayEvent[] = [];
+
+  for (const h of baseHistory) {
+    const matched = trackById.get(h.trackId);
+    historyCountById.set(h.trackId, (historyCountById.get(h.trackId) ?? 0) + 1);
+    events.push({
+      trackId: h.trackId,
+      title: matched?.title || h.title,
+      artist: matched?.artist || h.artist,
+      album: matched?.album || h.album,
+      durationSec: matched?.durationSec ?? 210,
+      playedAt: h.playedAt,
+      artUrl: matched?.artUrl ?? null,
+      dominantColor: matched?.dominantColor ?? '#8b5cf6',
+    });
+  }
+
+  // Reconcile tracks that have higher playCount than recorded in playHistoryEntries
+  for (const t of tracks) {
+    const recorded = historyCountById.get(t.id) ?? 0;
+    const missing = Math.max(0, t.playCount - recorded);
+    if (missing > 0) {
+      const anchorTs = t.lastPlayedAt && t.lastPlayedAt > 0 ? t.lastPlayedAt : t.addedAt || Date.now();
+      for (let k = 0; k < Math.min(missing, 50); k++) {
+        events.push({
+          trackId: t.id,
+          title: t.title,
+          artist: t.artist,
+          album: t.album,
+          durationSec: t.durationSec,
+          playedAt: anchorTs,
+          artUrl: t.artUrl,
+          dominantColor: t.dominantColor,
+        });
+      }
+    }
+  }
+
+  events.sort((a, b) => a.playedAt - b.playedAt);
+
+  const monthlySec = new Array<number>(12).fill(0);
+  const monthlyPlays = new Array<number>(12).fill(0);
+  const monthlyArtistSec = Array.from(
+    { length: 12 },
+    () => new Map<string, { sec: number; artUrl: string | null; dominantColor: string }>()
+  );
+
+  const dayKeyToSec = new Map<string, { sec: number; date: Date; playsByTrack: Map<string, number> }>();
+  const weekdaySec = new Array<number>(7).fill(0);
+  const artistTotals = new Map<
+    string,
+    { sec: number; plays: number; artUrl: string | null; dominantColor: string }
+  >();
+  const songTotals = new Map<string, { track: Track | null; title: string; artist: string; album: string; plays: number; sec: number; artUrl: string | null; dominantColor: string }>();
+  const albumTotals = new Map<
+    string,
+    { album: string; artist: string; sec: number; artUrl: string | null; dominantColor: string; trackIds: Set<string> }
+  >();
+
+  let totalSec = 0;
+  for (const ev of events) {
+    totalSec += ev.durationSec;
+    const d = new Date(ev.playedAt);
+    const m = d.getMonth();
+    const dayKey = `${d.getFullYear()}-${String(m + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+    monthlySec[m] += ev.durationSec;
+    monthlyPlays[m] += 1;
+    weekdaySec[d.getDay()] += ev.durationSec;
+
+    const dayEntry = dayKeyToSec.get(dayKey) ?? {
+      sec: 0,
+      date: new Date(d.getFullYear(), m, d.getDate()),
+      playsByTrack: new Map<string, number>(),
+    };
+    dayEntry.sec += ev.durationSec;
+    dayEntry.playsByTrack.set(ev.trackId, (dayEntry.playsByTrack.get(ev.trackId) ?? 0) + 1);
+    dayKeyToSec.set(dayKey, dayEntry);
+
+    for (const artistName of splitArtists(ev.artist)) {
+      const aEntry = artistTotals.get(artistName) ?? {
+        sec: 0,
+        plays: 0,
+        artUrl: ev.artUrl,
+        dominantColor: ev.dominantColor,
+      };
+      aEntry.sec += ev.durationSec;
+      aEntry.plays += 1;
+      if (!aEntry.artUrl && ev.artUrl) aEntry.artUrl = ev.artUrl;
+      artistTotals.set(artistName, aEntry);
+
+      const mMap = monthlyArtistSec[m];
+      const ma = mMap.get(artistName) ?? {
+        sec: 0,
+        artUrl: ev.artUrl,
+        dominantColor: ev.dominantColor,
+      };
+      ma.sec += ev.durationSec;
+      if (!ma.artUrl && ev.artUrl) ma.artUrl = ev.artUrl;
+      mMap.set(artistName, ma);
+    }
+
+    const sEntry = songTotals.get(ev.trackId) ?? {
+      track: trackById.get(ev.trackId) ?? null,
+      title: ev.title,
+      artist: ev.artist,
+      album: ev.album,
+      plays: 0,
+      sec: 0,
+      artUrl: ev.artUrl,
+      dominantColor: ev.dominantColor,
+    };
+    sEntry.plays += 1;
+    sEntry.sec += ev.durationSec;
+    songTotals.set(ev.trackId, sEntry);
+
+    const albEntry = albumTotals.get(ev.album) ?? {
+      album: ev.album,
+      artist: ev.artist,
+      sec: 0,
+      artUrl: ev.artUrl,
+      dominantColor: ev.dominantColor,
+      trackIds: new Set<string>(),
+    };
+    albEntry.sec += ev.durationSec;
+    albEntry.trackIds.add(ev.trackId);
+    if (!albEntry.artUrl && ev.artUrl) albEntry.artUrl = ev.artUrl;
+    albumTotals.set(ev.album, albEntry);
+  }
+
+  const totalPlays = events.length;
+  const totalMinutes = totalPlays > 0 ? Math.max(1, Math.round(totalSec / 60)) : 0;
+  const activeDays = dayKeyToSec.size;
+  const isLeap = targetYear % 4 === 0 && (targetYear % 100 !== 0 || targetYear % 400 === 0);
+  const daysPctOfYear = activeDays > 0 ? Math.max(1, Math.round((activeDays / (isLeap ? 366 : 365)) * 100)) : 0;
+
+  const monthlyMinutes = MONTH_LETTERS.map((letter, idx) => ({
+    monthIndex: idx,
+    letter,
+    shortLabel: MONTH_SHORTS[idx],
+    fullName: MONTH_FULL[idx],
+    minutes: monthlyPlays[idx] > 0 ? Math.max(1, Math.round(monthlySec[idx] / 60)) : 0,
+    plays: monthlyPlays[idx],
+  }));
+
+  const sortedMonths = [...monthlyMinutes].filter((m) => m.plays > 0).sort((a, b) => b.minutes - a.minutes);
+  const biggestMonth = sortedMonths[0]
+    ? {
+        monthIndex: sortedMonths[0].monthIndex,
+        shortLabel: sortedMonths[0].shortLabel,
+        fullName: sortedMonths[0].fullName,
+        minutes: sortedMonths[0].minutes,
+      }
+    : null;
+
+  // First listening day + its top song
+  const dayList = Array.from(dayKeyToSec.values()).sort((a, b) => a.date.getTime() - b.date.getTime());
+  let firstListeningDay: YearRecapStoryData['firstListeningDay'] = null;
+  if (dayList.length > 0) {
+    const firstDay = dayList[0];
+    let topFirstId: string | null = null;
+    let topFirstCount = -1;
+    for (const [tid, count] of firstDay.playsByTrack.entries()) {
+      if (count > topFirstCount) {
+        topFirstCount = count;
+        topFirstId = tid;
+      }
+    }
+    firstListeningDay = {
+      dateLabel: formatMonthDayLabel(firstDay.date),
+      topTrack: (topFirstId ? trackById.get(topFirstId) : null) ?? tracks[0] ?? null,
+    };
+  } else if (tracks.length > 0) {
+    const oldest = [...tracks].sort((a, b) => a.addedAt - b.addedAt)[0];
+    firstListeningDay = {
+      dateLabel: formatMonthDayLabel(new Date(oldest.addedAt || Date.now())),
+      topTrack: oldest,
+    };
+  }
+
+  // Top artists
+  const rankedArtists = Array.from(artistTotals.entries())
+    .map(([name, info]) => ({
+      name,
+      minutes: Math.max(1, Math.round(info.sec / 60)),
+      sec: info.sec,
+      plays: info.plays,
+      artUrl: info.artUrl,
+      dominantColor: info.dominantColor,
+    }))
+    .sort((a, b) => b.sec - a.sec || b.plays - a.plays);
+
+  const fallbackArtists =
+    rankedArtists.length > 0
+      ? rankedArtists
+      : Array.from(
+          tracks.reduce((map, t) => {
+            for (const name of splitArtists(t.artist)) {
+              if (!map.has(name)) {
+                map.set(name, {
+                  name,
+                  minutes: 0,
+                  sec: 0,
+                  plays: 0,
+                  artUrl: t.artUrl,
+                  dominantColor: t.dominantColor,
+                });
+              }
+            }
+            return map;
+          }, new Map<string, { name: string; minutes: number; sec: number; plays: number; artUrl: string | null; dominantColor: string }>())
+            .values()
+        ).slice(0, 5);
+
+  const topArtistRaw = fallbackArtists[0] ?? null;
+  const topArtist = topArtistRaw
+    ? {
+        name: topArtistRaw.name,
+        minutes: topArtistRaw.minutes,
+        sharePct: totalSec > 0 ? Math.min(100, Math.max(1, Math.round((topArtistRaw.sec / totalSec) * 100))) : 0,
+        artUrl: topArtistRaw.artUrl,
+        dominantColor: topArtistRaw.dominantColor,
+      }
+    : null;
+
+  const topArtists = fallbackArtists.slice(0, 5).map(({ sec: _sec, ...rest }) => rest);
+
+  // Artist of the month
+  const artistOfMonth: YearRecapStoryData['artistOfMonth'] = [];
+  for (let m = 0; m < 12; m++) {
+    const mMap = monthlyArtistSec[m];
+    if (mMap.size === 0) continue;
+    const best = Array.from(mMap.entries()).sort((a, b) => b[1].sec - a[1].sec)[0];
+    if (best) {
+      artistOfMonth.push({
+        monthIndex: m,
+        shortLabel: MONTH_SHORTS[m],
+        artist: best[0],
+        artUrl: best[1].artUrl,
+        dominantColor: best[1].dominantColor,
+        minutes: Math.max(1, Math.round(best[1].sec / 60)),
+      });
+    }
+  }
+
+  // Top songs
+  const rankedSongs = Array.from(songTotals.values())
+    .filter((s): s is typeof s & { track: Track } => Boolean(s.track))
+    .sort((a, b) => b.plays - a.plays || b.sec - a.sec)
+    .map((s) => ({
+      track: s.track,
+      plays: s.plays,
+      minutes: Math.max(1, Math.round(s.sec / 60)),
+    }));
+
+  const topSongs =
+    rankedSongs.length > 0
+      ? rankedSongs.slice(0, 5)
+      : tracks.slice(0, 5).map((track) => ({ track, plays: 0, minutes: 0 }));
+
+  const topSong = topSongs[0] ?? null;
+
+  // Top album
+  const rankedAlbums = Array.from(albumTotals.values()).sort((a, b) => b.sec - a.sec);
+  let topAlbum: YearRecapStoryData['topAlbum'] = null;
+  if (rankedAlbums.length > 0) {
+    const best = rankedAlbums[0];
+    topAlbum = {
+      album: best.album,
+      artist: best.artist,
+      minutes: Math.max(1, Math.round(best.sec / 60)),
+      artUrl: best.artUrl,
+      dominantColor: best.dominantColor,
+      tracks: tracks.filter((t) => t.album === best.album),
+    };
+  } else if (tracks.length > 0) {
+    const t = tracks[0];
+    topAlbum = {
+      album: t.album,
+      artist: t.artist,
+      minutes: 0,
+      artUrl: t.artUrl,
+      dominantColor: t.dominantColor,
+      tracks: tracks.filter((tr) => tr.album === t.album),
+    };
+  }
+
+  // Biggest day, favorite weekday, longest streak
+  const biggestDayRaw =
+    dayList.length > 0 ? [...dayList].sort((a, b) => b.sec - a.sec)[0] : null;
+  const biggestDay = biggestDayRaw
+    ? {
+        dateLabel: formatMonthDayLabel(biggestDayRaw.date),
+        minutes: Math.max(1, Math.round(biggestDayRaw.sec / 60)),
+      }
+    : null;
+
+  let favIdx = -1;
+  let favSec = 0;
+  weekdaySec.forEach((sec, idx) => {
+    if (sec > favSec) {
+      favSec = sec;
+      favIdx = idx;
+    }
+  });
+  const favoriteWeekday = favIdx >= 0 ? WEEKDAYS[favIdx] : null;
+
+  let longestStreakDays = 0;
+  let currentStreak = 0;
+  let prevDayEpoch: number | null = null;
+  for (const dayItem of dayList) {
+    const epochDay = Math.floor(
+      Date.UTC(dayItem.date.getFullYear(), dayItem.date.getMonth(), dayItem.date.getDate()) /
+        86400000
+    );
+    if (prevDayEpoch !== null && epochDay - prevDayEpoch === 1) {
+      currentStreak += 1;
+    } else {
+      currentStreak = 1;
+    }
+    if (currentStreak > longestStreakDays) longestStreakDays = currentStreak;
+    prevDayEpoch = epochDay;
+  }
+
+  return {
+    year: targetYear,
+    totalMinutes,
+    totalPlays,
+    uniqueSongs: totalPlays > 0 ? songTotals.size : tracks.length,
+    uniqueArtists: totalPlays > 0 ? artistTotals.size : fallbackArtists.length,
+    uniqueAlbums: totalPlays > 0 ? albumTotals.size : new Set(tracks.map((t) => t.album)).size,
+    activeDays,
+    daysPctOfYear,
+    monthlyMinutes,
+    biggestMonth,
+    firstListeningDay,
+    topArtist,
+    topArtists,
+    artistOfMonth,
+    topSong,
+    topSongs,
+    topAlbum,
+    biggestDay,
+    favoriteWeekday,
+    longestStreakDays,
+  };
+}
+
 

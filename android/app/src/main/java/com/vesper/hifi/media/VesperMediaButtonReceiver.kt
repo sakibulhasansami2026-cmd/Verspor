@@ -3,12 +3,13 @@ package com.vesper.hifi.media
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import androidx.core.content.ContextCompat
+import com.vesper.hifi.MainActivity
 
 /**
- * Manifest-registered BroadcastReceiver for notification action buttons & media key events.
- * Using PendingIntent.getBroadcast avoids Android 12–15 BackgroundServiceStartNotAllowedException
- * when notification Play / Next / Prev controls are tapped while paused or backgrounded.
+ * Manifest-registered BroadcastReceiver for notification action buttons, widget controls & media key events.
+ * Uses PendingIntent.getBroadcast to avoid Android 12–15 BackgroundServiceStartNotAllowedException.
+ * When no active playback service is running, opens MainActivity cleanly instead of crashing with
+ * ForegroundServiceDidNotStartInTimeException on an empty queue.
  */
 class VesperMediaButtonReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent?) {
@@ -24,17 +25,15 @@ class VesperMediaButtonReceiver : BroadcastReceiver() {
       return
     }
 
-    val serviceIntent = Intent(context, VesperMediaService::class.java).apply {
-      this.action = action
-      intent.extras?.let { putExtras(it) }
+    val openIntent = Intent(context, MainActivity::class.java).apply {
+      flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+        Intent.FLAG_ACTIVITY_CLEAR_TOP
+      putExtra("vesper_pending_widget_action", action)
     }
     try {
-      ContextCompat.startForegroundService(context, serviceIntent)
+      context.startActivity(openIntent)
     } catch (_: Exception) {
-      try {
-        context.startService(serviceIntent)
-      } catch (_: Exception) {
-      }
     }
   }
 }

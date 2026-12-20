@@ -44,6 +44,11 @@ export interface AudioOutputDiagnostics {
   baseLatencyMs: number | null;
   outputLatencyMs: number | null;
   sinkIdSupported: boolean;
+  activeDigitalFilter?: DacDeviceProfile['digitalFilter'];
+  effectiveGainStageDb?: number;
+  activeResamplerQuality?: DspSettings['resamplerQuality'];
+  bufferCapacityMs?: number | null;
+  underrunCount?: number | null;
 }
 
 /**
@@ -67,6 +72,8 @@ class VesperAudioEngine {
   private analogShaperNode: WaveShaperNode | null = null;
   private analogWarmLowFilter: BiquadFilterNode | null = null;
   private analogWarmHighFilter: BiquadFilterNode | null = null;
+  private dacFilterPresenceNode: BiquadFilterNode | null = null;
+  private dacFilterShelfNode: BiquadFilterNode | null = null;
   private activeAnalogCurveKey: AnalogWarmthMode | null = null;
 
   // Mid-Side Stereo Virtualizer + Karaoke vocal-cancel matrix
@@ -152,8 +159,15 @@ class VesperAudioEngine {
   private nativeBassPeak = 0;
   private nativeVocal = 0;
   private nativeOutputLatencyMs = 32;
+  private nativeBufferCapacityMs: number | null = null;
+  private nativeUnderrunCount: number | null = null;
   private nativeHasLiveMeter = false;
   private meshSyncOffsetMs = 0;
+  private lastPureTapSeekMs = 0;
+  private vuBufL: Uint8Array<ArrayBuffer> | null = null;
+  private vuBufR: Uint8Array<ArrayBuffer> | null = null;
+  private freqBuf: Uint8Array<ArrayBuffer> | null = null;
+  private readonly topKScratch = new Float64Array(8);
   private standbyEl: HTMLAudioElement | null = null;
   private standbyTrackId: string | null = null;
   private standbySrc: string | null = null;
@@ -167,6 +181,7 @@ class VesperAudioEngine {
   private sleepFadeFactor = 1.0;
   private focusDuckFactor = 1.0;
   private lastActiveDac: DacDeviceProfile | null = null;
+  private lastAppliedDspSettings: DspSettings | null = null;
   private lastTargetGainLinear = 1.0;
   private lastNativeQueueSignature: string | null = null;
   private lastAppliedDspFingerprint: string | null = null;
@@ -223,6 +238,12 @@ class VesperAudioEngine {
       } else if (typeof snapshot.rmsR === 'number' && Number.isFinite(snapshot.rmsR)) {
         this.nativePeakR = this.nativeRmsR;
       }
+    }
+    if (typeof snapshot.bufferCapacityMs === 'number' && Number.isFinite(snapshot.bufferCapacityMs)) {
+      this.nativeBufferCapacityMs = snapshot.bufferCapacityMs;
+    }
+    if (typeof snapshot.underrunCount === 'number' && Number.isFinite(snapshot.underrunCount)) {
+      this.nativeUnderrunCount = snapshot.underrunCount;
     }
     this.lastClockMs = performance.now();
   }
@@ -488,6 +509,18 @@ class VesperAudioEngine {
       this.analogWarmHighFilter.Q.value = 0.71;
       this.analogWarmHighFilter.gain.value = 0;
 
+      this.dacFilterPresenceNode = this.ctx.createBiquadFilter();
+      this.dacFilterPresenceNode.type = 'peaking';
+      this.dacFilterPresenceNode.frequency.value = 8800;
+      this.dacFilterPresenceNode.Q.value = 0.9;
+      this.dacFilterPresenceNode.gain.value = 0;
+
+      this.dacFilterShelfNode = this.ctx.createBiquadFilter();
+      this.dacFilterShelfNode.type = 'highshelf';
+      this.dacFilterShelfNode.frequency.value = 14500;
+      this.dacFilterShelfNode.Q.value = 0.71;
+      this.dacFilterShelfNode.gain.value = 0;
+
       this.virtSplitter = this.ctx.createChannelSplitter(2);
       this.virtMerger = this.ctx.createChannelMerger(2);
       this.virtLL = this.ctx.createGain();
@@ -596,11 +629,13 @@ class VesperAudioEngine {
         this.analogShaperNode,
         this.analogWarmLowFilter,
         this.analogWarmHighFilter,
+        this.dacFilterPresenceNode,
+        this.dacFilterShelfNode,
       ];
       for (let i = 0; i < chainNodes.length - 1; i++) {
         chainNodes[i].connect(chainNodes[i + 1]);
       }
-      this.analogWarmHighFilter.connect(this.virtSplitter);
+      this.dacFilterShelfNode.connect(this.virtSplitter);
       this.virtSplitter.connect(this.virtLL, 0);
       this.virtLL.connect(this.virtMerger, 0, 0);
       this.virtSplitter.connect(this.virtRL, 1);
@@ -776,7 +811,10 @@ class VesperAudioEngine {
     }
     if (this.pureTapEl.readyState >= 1 && Number.isFinite(pureSec)) {
       const drift = Math.abs((this.pureTapEl.currentTime || 0) - pureSec);
-      if (drift > 0.085) {
+      if (drift > 0.3) {
+        const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        if (nowMs - this.lastPureTapSeekMs < 2000) return;
+        this.lastPureTapSeekMs = nowMs;
         try {
           this.pureTapEl.currentTime = Math.max(0, pureSec);
         } catch {
@@ -975,6 +1013,7 @@ class VesperAudioEngine {
     }
   ): void {
     this.lastActiveDac = dac;
+    this.lastAppliedDspSettings = dsp;
     const rawSpeed = Number(dsp.playbackSpeed);
     this.playbackSpeed = Number.isFinite(rawSpeed)
       ? Math.max(0.5, Math.min(2.0, rawSpeed))
@@ -996,7 +1035,7 @@ class VesperAudioEngine {
     }
     const effective = resolveEffectiveDsp(track, dsp, dac);
 
-    if (this.activeMode === 'native') {
+    if (hasNativePlaybackEngine() && (this.activeMode === 'native' || !this.currentTrack)) {
       const nativePayload = buildNativeDspPayload({
         track: track ?? this.currentTrack,
         dsp,
@@ -1010,18 +1049,20 @@ class VesperAudioEngine {
         otherAppAudioMode: this.otherAppAudioModeSetting,
       });
       const fingerprint = JSON.stringify(nativePayload);
-      if (fingerprint === this.lastAppliedDspFingerprint) {
+      if (fingerprint !== this.lastAppliedDspFingerprint) {
+        this.lastAppliedDspFingerprint = fingerprint;
+        controlNativePlaybackOnAndroid(
+          'dsp',
+          dsp.playbackSpeed,
+          nativePayload as unknown as Record<string, unknown>
+        );
+      }
+      if (this.activeMode === 'native') {
         return;
       }
-      this.lastAppliedDspFingerprint = fingerprint;
-      controlNativePlaybackOnAndroid(
-        'dsp',
-        dsp.playbackSpeed,
-        nativePayload as unknown as Record<string, unknown>
-      );
-      return;
+    } else {
+      this.lastAppliedDspFingerprint = null;
     }
-    this.lastAppliedDspFingerprint = null;
 
     const desiredMode: 'pure' | 'dsp' = effective.isBitPerfectPath ? 'pure' : 'dsp';
 
@@ -1131,9 +1172,10 @@ class VesperAudioEngine {
     }
 
     const now = ctx.currentTime;
-    const safePreampDb = dsp.autoPreamp
+    const basePreampDb = dsp.autoPreamp
       ? Math.min(effective.effectivePreampDb, computeCumulativeHeadroomDb(dsp))
       : effective.effectivePreampDb;
+    const safePreampDb = basePreampDb + effective.effectiveGainStageDb;
     this.preampNode.gain.setTargetAtTime(dbToLinearGain(safePreampDb), now, 0.03);
 
     this.geqFilters.forEach((filter, i) => {
@@ -1183,6 +1225,32 @@ class VesperAudioEngine {
       } else {
         this.analogWarmLowFilter.gain.setTargetAtTime(0, now, 0.03);
         this.analogWarmHighFilter.gain.setTargetAtTime(0, now, 0.03);
+      }
+    }
+
+    // DAC Oversampling / Reconstruction Digital Filter Shaping (bypassed in Pure Mode)
+    if (this.dacFilterPresenceNode && this.dacFilterShelfNode) {
+      const df = effective.isBitPerfectPath ? 'fast-linear' : effective.effectiveDigitalFilter;
+      if (df === 'slow-linear') {
+        this.dacFilterPresenceNode.gain.setTargetAtTime(0, now, 0.03);
+        this.dacFilterShelfNode.frequency.setTargetAtTime(14500, now, 0.03);
+        this.dacFilterShelfNode.gain.setTargetAtTime(-1.6, now, 0.03);
+      } else if (df === 'minimum-phase') {
+        this.dacFilterPresenceNode.frequency.setTargetAtTime(8800, now, 0.03);
+        this.dacFilterPresenceNode.Q.setTargetAtTime(0.9, now, 0.03);
+        this.dacFilterPresenceNode.gain.setTargetAtTime(0.9, now, 0.03);
+        this.dacFilterShelfNode.frequency.setTargetAtTime(16000, now, 0.03);
+        this.dacFilterShelfNode.gain.setTargetAtTime(-0.8, now, 0.03);
+      } else if (df === 'nos') {
+        this.dacFilterPresenceNode.frequency.setTargetAtTime(3200, now, 0.03);
+        this.dacFilterPresenceNode.Q.setTargetAtTime(0.7, now, 0.03);
+        this.dacFilterPresenceNode.gain.setTargetAtTime(0.5, now, 0.03);
+        this.dacFilterShelfNode.frequency.setTargetAtTime(13500, now, 0.03);
+        this.dacFilterShelfNode.gain.setTargetAtTime(-3.4, now, 0.03);
+      } else {
+        this.dacFilterPresenceNode.gain.setTargetAtTime(0, now, 0.03);
+        this.dacFilterShelfNode.frequency.setTargetAtTime(14500, now, 0.03);
+        this.dacFilterShelfNode.gain.setTargetAtTime(0, now, 0.03);
       }
     }
 
@@ -1251,7 +1319,11 @@ class VesperAudioEngine {
         this.nightMakeupGain.gain.setTargetAtTime(1.0, now, 0.03);
       }
     }
-    this.limiterNode.ratio.setTargetAtTime(dsp.limiterEnabled ? 4 : 1, now, 0.04);
+    this.limiterNode.ratio.setTargetAtTime(
+      effective.isBitPerfectPath || !effective.limiterEnabled ? 1 : 4,
+      now,
+      0.04
+    );
 
     if (effective.monoMode) {
       this.crossfeedFilterL.frequency.setTargetAtTime(20000, now, 0.03);
@@ -1789,6 +1861,18 @@ class VesperAudioEngine {
 
   public getDiagnostics(): AudioOutputDiagnostics {
     const pureEl = this.pureMediaEl as (HTMLAudioElement & { setSinkId?: unknown }) | null;
+    const isBitPerfect = Boolean(
+      this.lastActiveDac?.bitPerfectEnabled && this.lastAppliedDspSettings?.pureMode
+    );
+    const effectiveGainStageDb = this.lastActiveDac
+      ? this.lastAppliedDspSettings && !isBitPerfect
+        ? Math.min(
+            6,
+            (this.lastActiveDac.gainMode === 'high' ? 2.5 : 0) +
+              Math.max(0, Math.min(6, this.lastActiveDac.maxVolumeBoostDb ?? 0))
+          )
+        : 0
+      : 0;
     return {
       signalPath:
         this.activeMode === 'native'
@@ -1803,6 +1887,11 @@ class VesperAudioEngine {
           ? Math.round(((this.ctx as AudioContext & { outputLatency?: number }).outputLatency ?? 0) * 1000)
           : null,
       sinkIdSupported: Boolean(pureEl && typeof pureEl.setSinkId === 'function'),
+      activeDigitalFilter: this.lastActiveDac?.digitalFilter ?? 'fast-linear',
+      effectiveGainStageDb,
+      activeResamplerQuality: this.lastAppliedDspSettings?.resamplerQuality ?? 'sox-high',
+      bufferCapacityMs: this.activeMode === 'native' ? this.nativeBufferCapacityMs : null,
+      underrunCount: this.activeMode === 'native' ? this.nativeUnderrunCount : null,
     };
   }
 
@@ -1851,8 +1940,14 @@ class VesperAudioEngine {
     highs: number;
     metered: boolean;
   } {
-    const bufL = new Uint8Array(vuL.fftSize);
-    const bufR = new Uint8Array(vuR.fftSize);
+    if (!this.vuBufL || this.vuBufL.length !== vuL.fftSize) {
+      this.vuBufL = new Uint8Array(vuL.fftSize);
+    }
+    if (!this.vuBufR || this.vuBufR.length !== vuR.fftSize) {
+      this.vuBufR = new Uint8Array(vuR.fftSize);
+    }
+    const bufL = this.vuBufL;
+    const bufR = this.vuBufR;
     vuL.getByteTimeDomainData(bufL);
     vuR.getByteTimeDomainData(bufR);
 
@@ -1878,7 +1973,10 @@ class VesperAudioEngine {
     let highs = bass * 0.45;
 
     if (analyser) {
-      const bins = new Uint8Array(analyser.frequencyBinCount);
+      if (!this.freqBuf || this.freqBuf.length !== analyser.frequencyBinCount) {
+        this.freqBuf = new Uint8Array(analyser.frequencyBinCount);
+      }
+      const bins = this.freqBuf;
       analyser.getByteFrequencyData(bins);
       const sr = this.ctx?.sampleRate ?? 48000;
       const binHz = sr / Math.max(1, analyser.fftSize);
@@ -1901,15 +1999,16 @@ class VesperAudioEngine {
       const vocalStart = Math.max(1, Math.min(bins.length - 1, Math.round(320 / binHz)));
       const vocalEnd = Math.max(vocalStart, Math.min(bins.length - 1, Math.round(3000 / binHz)));
       let vSum = 0;
-      const topK: number[] = [];
+      const topK = this.topKScratch;
+      let topKCount = 0;
       for (let i = vocalStart; i <= vocalEnd; i++) {
         const v = Math.pow(bins[i] / 255, 1.35);
         vSum += v;
-        if (topK.length < 8) {
-          topK.push(v);
+        if (topKCount < 8) {
+          topK[topKCount++] = v;
         } else {
           let minIdx = 0;
-          for (let k = 1; k < topK.length; k++) {
+          for (let k = 1; k < 8; k++) {
             if (topK[k] < topK[minIdx]) minIdx = k;
           }
           if (v > topK[minIdx]) topK[minIdx] = v;
@@ -1917,8 +2016,8 @@ class VesperAudioEngine {
       }
       const vAvg = vSum / Math.max(1, vocalEnd - vocalStart + 1);
       let topSum = 0;
-      for (let k = 0; k < topK.length; k++) topSum += topK[k];
-      const vTopAvg = topK.length > 0 ? topSum / topK.length : vAvg;
+      for (let k = 0; k < topKCount; k++) topSum += topK[k];
+      const vTopAvg = topKCount > 0 ? topSum / topKCount : vAvg;
       vocal = Math.min(1, vTopAvg * 0.68 + vAvg * 0.32);
 
       // Treble & Air Shimmer (4500–12000 Hz)

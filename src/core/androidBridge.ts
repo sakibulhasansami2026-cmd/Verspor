@@ -22,6 +22,7 @@ export interface NativeAndroidTrackRecord {
   channels?: number;
   artUri?: string;
   lrcLyrics?: string;
+  addedAt?: number;
 }
 
 export interface NativeAndroidUsbDac {
@@ -51,6 +52,8 @@ export interface NativePlaybackSnapshot {
   outputBitDepth?: number | null;
   bitPerfectMixerActive?: boolean;
   mixerModeLabel?: string | null;
+  bufferCapacityMs?: number | null;
+  underrunCount?: number | null;
   rmsL?: number;
   rmsR?: number;
   peakL?: number;
@@ -143,6 +146,8 @@ export interface VesperAndroidBridgeApi {
   shareTextFile?: (content: string, fileName: string, title: StringOrStr, mimeType: string) => boolean;
   engagePocketGuardLock?: () => boolean;
   releasePocketGuardLock?: () => void;
+  embedMetadataInAudioFileAsync?: (requestId: string, trackIdOrUri: string, payloadJson: string) => void;
+  requestBatchMediaWriteAsync?: (requestId: string, trackIdsJson: string) => void;
 }
 
 type StringOrStr = string;
@@ -278,7 +283,10 @@ export async function scanAllNativeDeviceAudio(): Promise<Track[] | null> {
         lrcLyrics: r.lrcLyrics ?? '',
         lyricsSource: r.lrcLyrics ? 'embedded' : 'none',
         playCount: 0,
-        addedAt: Date.now(),
+        addedAt:
+          typeof r.addedAt === 'number' && Number.isFinite(r.addedAt) && r.addedAt > 0
+            ? r.addedAt
+            : Math.max(1, Date.now() - i * 1000),
         lastPlayedPositionSec: 0,
         isLocalFile: true,
         objectUrl: r.uri,
@@ -852,5 +860,131 @@ export function releaseNativePocketGuardLock(): void {
     // Ignore bridge error
   }
 }
+
+export interface NativeEmbedTagsPayload {
+  title?: string;
+  artist?: string;
+  album?: string;
+  genre?: string;
+  year?: number;
+  lyrics?: string;
+  artBase64?: string;
+  artMime?: string;
+  artUrl?: string;
+}
+
+export interface NativeEmbedTagsResponse {
+  ok: boolean;
+  format?: string;
+  writtenToDisk?: boolean;
+  artUrl?: string;
+  error?: string;
+}
+
+const nativeEmbedWaiters = new Map<
+  string,
+  { resolve: (res: NativeEmbedTagsResponse) => void; timer: number }
+>();
+
+const nativeBatchWriteWaiters = new Map<
+  string,
+  { resolve: (granted: boolean) => void; timer: number }
+>();
+
+let nativeEmbedSeq = 0;
+
+export function hasNativeAudioTagEmbedBridge(): boolean {
+  const bridge = getAndroidBridge();
+  return Boolean(bridge?.embedMetadataInAudioFileAsync);
+}
+
+export async function embedMetadataInAndroidAudioFile(
+  trackIdOrUri: string,
+  payload: NativeEmbedTagsPayload,
+  timeoutMs = 90000
+): Promise<NativeEmbedTagsResponse> {
+  const bridge = getAndroidBridge();
+  if (!bridge?.embedMetadataInAudioFileAsync || typeof window === 'undefined') {
+    return { ok: false, error: 'Native audio tag embedder unavailable.' };
+  }
+  const win = window as unknown as {
+    __vesperOnEmbedTagsResult?: (requestId: string, resultJson: string) => void;
+  };
+  if (!win.__vesperOnEmbedTagsResult) {
+    win.__vesperOnEmbedTagsResult = (requestId: string, resultJson: string) => {
+      const entry = nativeEmbedWaiters.get(requestId);
+      if (!entry) return;
+      nativeEmbedWaiters.delete(requestId);
+      window.clearTimeout(entry.timer);
+      try {
+        const parsed = JSON.parse(resultJson) as NativeEmbedTagsResponse;
+        entry.resolve({
+          ok: Boolean(parsed.ok),
+          format: parsed.format,
+          writtenToDisk: parsed.writtenToDisk,
+          artUrl: parsed.artUrl,
+          error: parsed.error,
+        });
+      } catch {
+        entry.resolve({ ok: false, error: 'Invalid response from native file tagger.' });
+      }
+    };
+  }
+
+  return new Promise((resolve) => {
+    const reqId = `embed_${Date.now()}_${++nativeEmbedSeq}`;
+    const timer = window.setTimeout(() => {
+      nativeEmbedWaiters.delete(reqId);
+      resolve({ ok: false, error: 'Timed out waiting to embed file metadata.' });
+    }, timeoutMs);
+    nativeEmbedWaiters.set(reqId, { resolve, timer });
+    try {
+      bridge.embedMetadataInAudioFileAsync!(reqId, trackIdOrUri, JSON.stringify(payload));
+    } catch (err) {
+      nativeEmbedWaiters.delete(reqId);
+      window.clearTimeout(timer);
+      resolve({ ok: false, error: err instanceof Error ? err.message : 'Native call failed.' });
+    }
+  });
+}
+
+export async function requestAndroidBatchMediaWritePermission(
+  trackIdsOrUris: string[],
+  timeoutMs = 60000
+): Promise<boolean> {
+  const bridge = getAndroidBridge();
+  if (!bridge?.requestBatchMediaWriteAsync || typeof window === 'undefined' || trackIdsOrUris.length === 0) {
+    return false;
+  }
+  const win = window as unknown as {
+    __vesperOnBatchWritePermissionResult?: (requestId: string, granted: boolean) => void;
+  };
+  if (!win.__vesperOnBatchWritePermissionResult) {
+    win.__vesperOnBatchWritePermissionResult = (requestId: string, granted: boolean) => {
+      const entry = nativeBatchWriteWaiters.get(requestId);
+      if (!entry) return;
+      nativeBatchWriteWaiters.delete(requestId);
+      window.clearTimeout(entry.timer);
+      entry.resolve(Boolean(granted));
+    };
+  }
+
+  return new Promise((resolve) => {
+    const reqId = `batchwrite_${Date.now()}_${++nativeEmbedSeq}`;
+    const timer = window.setTimeout(() => {
+      nativeBatchWriteWaiters.delete(reqId);
+      resolve(false);
+    }, timeoutMs);
+    nativeBatchWriteWaiters.set(reqId, { resolve, timer });
+    try {
+      bridge.requestBatchMediaWriteAsync!(reqId, JSON.stringify(trackIdsOrUris));
+    } catch {
+      nativeBatchWriteWaiters.delete(reqId);
+      window.clearTimeout(timer);
+      resolve(false);
+    }
+  });
+}
+
 
 

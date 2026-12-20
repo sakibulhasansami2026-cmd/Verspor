@@ -1,0 +1,156 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:id="@+id/widget_deck_root"
+  android:layout_width="match_parent"
+  android:layout_height="match_parent"
+  android:background="@drawable/widget_bg_dark"
+  android:orientation="vertical"
+  android:padding="14dp">
+
+  <LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="0dp"
+    android:layout_weight="1"
+    android:gravity="center_vertical"
+    android:orientation="horizontal">
+
+    <ImageView
+      android:id="@+id/widget_deck_art"
+      android:layout_width="110dp"
+      android:layout_height="110dp"
+      android:background="@drawable/widget_art_placeholder"
+      android:contentDescription="@string/widget_art_desc"
+      android:scaleType="centerCrop"
+      android:src="@drawable/ic_notification_music" />
+
+    <LinearLayout
+      android:id="@+id/widget_deck_text_area"
+      android:layout_width="0dp"
+      android:layout_height="wrap_content"
+      android:layout_marginStart="14dp"
+      android:layout_weight="1"
+      android:orientation="vertical">
+
+      <TextView
+        android:id="@+id/widget_deck_spec"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:background="@drawable/widget_spec_badge_bg"
+        android:ellipsize="end"
+        android:includeFontPadding="false"
+        android:maxLines="1"
+        android:paddingStart="9dp"
+        android:paddingTop="4dp"
+        android:paddingEnd="9dp"
+        android:paddingBottom="4dp"
+        android:text="@string/app_name"
+        android:textColor="#FFBFDBFE"
+        android:textSize="10sp"
+        android:textStyle="bold" />
+
+      <TextView
+        android:id="@+id/widget_deck_title"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:ellipsize="end"
+        android:includeFontPadding="false"
+        android:maxLines="2"
+        android:text="@string/widget_idle_title"
+        android:textColor="#FFFFFFFF"
+        android:textSize="16sp"
+        android:textStyle="bold" />
+
+      <TextView
+        android:id="@+id/widget_deck_artist"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:ellipsize="end"
+        android:includeFontPadding="false"
+        android:maxLines="1"
+        android:text="@string/widget_idle_subtitle"
+        android:textColor="#C8CBD5E1"
+        android:textSize="12sp" />
+    </LinearLayout>
+  </LinearLayout>
+
+  <ProgressBar
+    android:id="@+id/widget_deck_progress"
+    style="@android:style/Widget.ProgressBar.Horizontal"
+    android:layout_width="match_parent"
+    android:layout_height="5dp"
+    android:layout_marginTop="12dp"
+    android:max="1000"
+    android:progress="0"
+    android:progressDrawable="@drawable/widget_progress_bar" />
+
+  <LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="10dp"
+    android:gravity="center_vertical"
+    android:orientation="horizontal">
+
+    <TextView
+      android:id="@+id/widget_deck_time_cur"
+      android:layout_width="42dp"
+      android:layout_height="wrap_content"
+      android:includeFontPadding="false"
+      android:maxLines="1"
+      android:text="0:00"
+      android:textColor="#A6CBD5E1"
+      android:textSize="11sp" />
+
+    <LinearLayout
+      android:layout_width="0dp"
+      android:layout_height="wrap_content"
+      android:layout_weight="1"
+      android:gravity="center"
+      android:orientation="horizontal">
+
+      <ImageButton
+        android:id="@+id/widget_deck_prev"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:background="@drawable/widget_btn_icon_bg"
+        android:contentDescription="@string/widget_prev_desc"
+        android:padding="9dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_widget_prev" />
+
+      <ImageButton
+        android:id="@+id/widget_deck_play_pause"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:layout_marginStart="14dp"
+        android:layout_marginEnd="14dp"
+        android:background="@drawable/widget_btn_play_bg"
+        android:contentDescription="@string/widget_play_pause_desc"
+        android:padding="12dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_widget_play" />
+
+      <ImageButton
+        android:id="@+id/widget_deck_next"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:background="@drawable/widget_btn_icon_bg"
+        android:contentDescription="@string/widget_next_desc"
+        android:padding="9dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_widget_next" />
+    </LinearLayout>
+
+    <TextView
+      android:id="@+id/widget_deck_time_dur"
+      android:layout_width="42dp"
+      android:layout_height="wrap_content"
+      android:gravity="end"
+      android:includeFontPadding="false"
+      android:maxLines="1"
+      android:text="0:00"
+      android:textColor="#A6CBD5E1"
+      android:textSize="11sp" />
+  </LinearLayout>
+</LinearLayout>

@@ -6,14 +6,17 @@ import {
   buildGenreGroups,
   buildNativeDspPayload,
   buildNestedFolderTree,
+  buildSignalChainStages,
   buildSimilarSongRadio,
   clampDacVolumeDb,
   clampSeekSec,
   computeAutoPreampDb,
   computeCumulativeHeadroomDb,
+  computeDacGainStageDb,
   computeGlassSurfaceTokens,
   computeListeningStats,
   computeMsebFilters,
+  computeYearRecapStory,
   dbToLinearGain,
   exportToM3u,
   filterActiveLibrary,
@@ -40,6 +43,7 @@ import {
   resolveNextPlaybackAction,
   resolveOtherAppAudioMode,
   searchTracks,
+  shouldAutoExitPureMode,
   shouldConfirmLoudVolume,
   shouldScrollMarqueeTitle,
   shouldUseHardwareVolume,
@@ -52,7 +56,7 @@ import { inferDacCapabilities, isLikelyExternalUsbAudioLabel } from './usbDetect
 import { mergeScannedTracks } from './localScanner';
 import { resolveAbsoluteArtworkUrl } from '../playback/mediaSession';
 import { pickBestLrclibCandidate, sanitizeTrackMetadataForLyrics } from './lyricsOnline';
-import type { DspSettings, Track } from './types';
+import type { DspSettings, PlayHistoryEntry, Track } from './types';
 
 const baseDsp: DspSettings = {
   pureMode: false,
@@ -1044,3 +1048,207 @@ test('sanitizeMeshSyncOffsetMs and backup restore preserve negative/zero values 
     assert.equal(clampedBackup.state.librarySettings.theme.meshSyncOffsetMs, 350);
   }
 });
+
+test('computeYearRecapStory aggregates 2026 story slides accurately and addedAt sorts newest first', () => {
+  const trackOlder: Track = {
+    ...SEED_TRACKS[0],
+    id: 'story-old',
+    title: 'Oldest Inserted Track',
+    artist: 'Belal Khan, Liza',
+    album: 'Pakhi',
+    durationSec: 240,
+    addedAt: 1700000000000,
+    playCount: 0,
+  };
+  const trackNewer: Track = {
+    ...SEED_TRACKS[1],
+    id: 'story-new',
+    title: 'Newest Inserted Track',
+    artist: 'Sanjay Leela Bhansali, Shreya Ghoshal',
+    album: 'Ram-Leela',
+    durationSec: 180,
+    addedAt: 1765000000000,
+    playCount: 0,
+  };
+
+  const sortedByInserted = searchTracks([trackOlder, trackNewer], '', 'all', 'addedAt');
+  assert.equal(sortedByInserted[0].id, 'story-new');
+  assert.equal(sortedByInserted[1].id, 'story-old');
+
+  const history: PlayHistoryEntry[] = [
+    {
+      id: 'h1',
+      trackId: 'story-new',
+      title: trackNewer.title,
+      artist: trackNewer.artist,
+      album: trackNewer.album,
+      playedAt: new Date(2026, 10, 6, 10, 0).getTime(), // Nov 6
+    },
+    {
+      id: 'h2',
+      trackId: 'story-old',
+      title: trackOlder.title,
+      artist: trackOlder.artist,
+      album: trackOlder.album,
+      playedAt: new Date(2026, 11, 2, 12, 0).getTime(), // Dec 2
+    },
+    {
+      id: 'h3',
+      trackId: 'story-old',
+      title: trackOlder.title,
+      artist: trackOlder.artist,
+      album: trackOlder.album,
+      playedAt: new Date(2026, 11, 3, 14, 0).getTime(), // Dec 3 (streak = 2 days)
+    },
+  ];
+
+  const story = computeYearRecapStory([trackOlder, trackNewer], history, 2026);
+  assert.equal(story.totalPlays, 3);
+  assert.equal(story.totalMinutes, 11);
+  assert.equal(story.activeDays, 3);
+  assert.equal(story.biggestMonth?.fullName, 'December');
+  assert.equal(story.firstListeningDay?.dateLabel, 'Nov 6');
+  assert.equal(story.firstListeningDay?.topTrack?.id, 'story-new');
+  assert.equal(story.topArtist?.name, 'Belal Khan');
+  assert.equal(story.topSong?.track.id, 'story-old');
+  assert.equal(story.topAlbum?.album, 'Pakhi');
+  assert.equal(story.longestStreakDays, 2);
+});
+
+test('shouldAutoExitPureMode and computeDacGainStageDb enforce honest Pure bypass and Developer Option gains', () => {
+  assert.equal(shouldAutoExitPureMode({ eqEnabled: true }), true);
+  assert.equal(shouldAutoExitPureMode({ mseb: { ...baseDsp.mseb, enabled: true } }), true);
+  assert.equal(shouldAutoExitPureMode({ replayGainMode: 'track' }), true);
+  assert.equal(shouldAutoExitPureMode({ replayGainMode: 'album' }), true);
+  assert.equal(shouldAutoExitPureMode({ balance: -0.25 }), true);
+  assert.equal(shouldAutoExitPureMode({ nightListeningEnabled: true }), true);
+  assert.equal(shouldAutoExitPureMode({ pcmDitherMode: 'tpdf' }), true);
+  assert.equal(shouldAutoExitPureMode({ equalizerEngine: 'system' }), true);
+  assert.equal(shouldAutoExitPureMode({ analogWarmthMode: 'tube' }), true);
+  assert.equal(shouldAutoExitPureMode({ replayGainMode: 'off', balance: 0, preampDb: 0 }), false);
+  assert.equal(shouldAutoExitPureMode({ eqEnabled: false, equalizerEngine: 'studio' }), false);
+
+  assert.equal(computeDacGainStageDb({ gainMode: 'high', maxVolumeBoostDb: 4 }, true), 0);
+  assert.equal(computeDacGainStageDb({ gainMode: 'low', maxVolumeBoostDb: 3.5 }, false), 3.5);
+  assert.equal(computeDacGainStageDb({ gainMode: 'high', maxVolumeBoostDb: 0 }, false), 2.5);
+  assert.equal(computeDacGainStageDb({ gainMode: 'high', maxVolumeBoostDb: 6 }, false), 6);
+});
+
+test('Phone EQ Only preserves balance, ReplayGain, and gain stage while buildSignalChainStages exposes buffer, filter, and Lanczos-3 telemetry', () => {
+  const track = SEED_TRACKS[0];
+  const dac = {
+    ...SEED_DAC_DEVICES[0],
+    usbBufferMs: 10 as const,
+    digitalFilter: 'nos' as const,
+    gainMode: 'high' as const,
+    maxVolumeBoostDb: 2,
+    dsdMode: 'dop' as const,
+  };
+  const phoneEqOnlyDsp: DspSettings = {
+    ...baseDsp,
+    pureMode: false,
+    equalizerEngine: 'system',
+    eqEnabled: false,
+    replayGainMode: 'track',
+    balance: 0.3,
+    mseb: { ...baseDsp.mseb, enabled: true, bass: 4 },
+    resamplerQuality: 'ultra-64bit',
+    pcmDitherMode: 'tpdf',
+  };
+
+  const phoneEff = resolveEffectiveDsp(track, phoneEqOnlyDsp, dac);
+  assert.equal(phoneEff.effectiveBalance, 0.3);
+  assert.equal(phoneEff.effectiveReplayGainDb, track.replayGainTrackDb);
+  assert.equal(phoneEff.msebFilters.length, 0);
+  assert.equal(phoneEff.effectiveGainStageDb, 4.5);
+  assert.equal(phoneEff.effectiveDigitalFilter, 'nos');
+
+  const studioDsp: DspSettings = {
+    ...phoneEqOnlyDsp,
+    equalizerEngine: 'studio',
+  };
+  const stages = buildSignalChainStages({
+    track,
+    dac,
+    dsp: studioDsp,
+    activeOutputBitDepth: 16,
+  });
+  const dspStage = stages.find((s) => s.id === 'dsp');
+  const mixerStage = stages.find((s) => s.id === 'mixer');
+  const outStage = stages.find((s) => s.id === 'output');
+
+  assert.ok(dspStage?.primary.includes('MSEB'));
+  assert.ok(dspStage?.secondary.includes('Bal R30'));
+  assert.ok(mixerStage?.secondary.includes('64-bit Lanczos-3'));
+  assert.ok(mixerStage?.secondary.includes('10ms'));
+  assert.ok(mixerStage?.secondary.includes('TPDF'));
+  assert.ok(outStage?.secondary.includes('HIGH'));
+});
+
+test('resolveEffectiveDsp bypasses all DSP and limiter in Pure Mode even on non-USB internal/Bluetooth output', () => {
+  const internalDac = SEED_DAC_DEVICES.find((d) => !d.bitPerfectEnabled) ?? {
+    ...SEED_DAC_DEVICES[0],
+    id: 'internal-ldac',
+    bitPerfectEnabled: false,
+  };
+  const track = SEED_TRACKS[0];
+  const heavyDsp: DspSettings = {
+    ...baseDsp,
+    pureMode: true,
+    eqEnabled: true,
+    bassBoostDb: 6,
+    virtualizerPct: 45,
+    crossfeedPct: 30,
+    replayGainMode: 'track',
+    autoPreamp: true,
+    preampDb: -3,
+    limiterEnabled: true,
+    loudnessEnabled: true,
+    nightListeningEnabled: true,
+    analogWarmthMode: 'tube',
+    reverbPreset: 'concert-hall',
+    reverbWetPct: 25,
+    pcmDitherMode: 'tpdf',
+    vocalRemoverEnabled: true,
+  };
+
+  const eff = resolveEffectiveDsp(track, heavyDsp, internalDac);
+  assert.equal(eff.isBitPerfectPath, true);
+  assert.equal(eff.eqActive, false);
+  assert.equal(eff.effectiveReplayGainDb, 0);
+  assert.equal(eff.effectivePreampDb, 0);
+  assert.equal(eff.effectiveBassBoostDb, 0);
+  assert.equal(eff.effectiveVirtualizerPct, 0);
+  assert.equal(eff.effectiveCrossfeedPct, 0);
+  assert.equal(eff.effectiveAnalogWarmthMode, 'off');
+  assert.equal(eff.effectiveReverbPreset, 'off');
+  assert.equal(eff.effectiveReverbWetPct, 0);
+  assert.equal(eff.nightListeningEnabled, false);
+  assert.equal(eff.vocalRemoverEnabled, false);
+  assert.equal(eff.loudnessEnabled, false);
+  assert.equal(eff.limiterEnabled, false);
+  assert.equal(eff.pcmDitherMode, 'off');
+
+  const payload = buildNativeDspPayload({
+    track,
+    dsp: heavyDsp,
+    dac: internalDac,
+    useHardwareVolume: false,
+    repeatMode: 'all',
+    shuffle: false,
+  });
+  assert.equal(payload.pureMode, true);
+  assert.equal(payload.limiterEnabled, false);
+  assert.equal(payload.bitPerfectEnabled, false);
+
+  const stages = buildSignalChainStages({
+    track,
+    dac: internalDac,
+    dsp: heavyDsp,
+    activeOutputBitDepth: 24,
+  });
+  const outStage = stages.find((s) => s.id === 'output');
+  assert.equal(outStage?.isBitPerfect, false);
+});
+
+

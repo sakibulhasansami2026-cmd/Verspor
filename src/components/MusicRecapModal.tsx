@@ -349,7 +349,7 @@ export function MusicRecapModal({
       role="dialog"
       aria-modal="true"
       aria-label="2026 Audio Recap Card"
-      className="fixed inset-0 z-[75] flex items-center justify-center p-2 sm:p-5 bg-slate-900/45 dark:bg-black/80 backdrop-blur-md"
+      className="fixed inset-0 z-[95] flex items-center justify-center p-2 sm:p-5 bg-slate-900/45 dark:bg-black/80 backdrop-blur-md"
     >
       <div className="flex w-full max-w-3xl max-h-[94vh] flex-col overflow-hidden rounded-3xl border border-slate-200 dark:border-white/[0.12] bg-white dark:bg-zinc-950 text-slate-900 dark:text-zinc-100 shadow-2xl">
         <div className="flex items-center justify-between gap-3 border-b border-slate-200 dark:border-white/[0.08] px-4 py-3.5">

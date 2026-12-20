@@ -13,6 +13,7 @@ import {
   resolveLyricsAnimationStyle,
 } from '../core/libraryEngine';
 import { formatTrackToLrcDocument, getLrcDownloadFilename } from '../core/tagCleaner';
+import { readLyricsTextFromFile } from '../core/tagParser';
 import type { LyricsAnimationStyle, Track } from '../core/types';
 
 interface FullLyricsModalProps {
@@ -92,8 +93,15 @@ export function FullLyricsModal({
 
   const handleFileImport = async (file: File | undefined) => {
     if (!file) return;
-    const text = await file.text();
+    const text = await readLyricsTextFromFile(file);
+    if (!text) {
+      setLrcNotice(`"${file.name}" was empty.`);
+      window.setTimeout(() => setLrcNotice(null), 3200);
+      return;
+    }
     onImportLrc(track.id, text);
+    setLrcNotice(`Loaded "${file.name}".`);
+    window.setTimeout(() => setLrcNotice(null), 3200);
   };
 
   const lrcExportDoc = formatTrackToLrcDocument(track);
@@ -222,9 +230,13 @@ export function FullLyricsModal({
             <span className="hidden sm:inline">Import .lrc</span>
             <input
               type="file"
-              accept=".lrc,.txt"
+              accept=".lrc,.txt,text/plain,application/octet-stream,*/*"
               className="sr-only"
-              onChange={(e) => void handleFileImport(e.target.files?.[0])}
+              onChange={(e) => {
+                const file = e.currentTarget.files?.[0];
+                e.currentTarget.value = '';
+                void handleFileImport(file);
+              }}
             />
           </label>
 

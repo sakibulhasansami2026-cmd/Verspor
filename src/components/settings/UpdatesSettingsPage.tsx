@@ -26,7 +26,6 @@ interface UpdatesSettingsPageProps {
   accentInkColor: string;
   onCheckUpdates: () => void;
   onInstallUpdate: () => void;
-  onOpenAdminConsole?: () => void;
   onBack: () => void;
 }
 
@@ -41,7 +40,6 @@ export function UpdatesSettingsPage({
   accentInkColor,
   onCheckUpdates,
   onInstallUpdate,
-  onOpenAdminConsole,
   onBack,
 }: UpdatesSettingsPageProps) {
   const hasUpdate = isNewerAppVersion(
@@ -236,24 +234,13 @@ export function UpdatesSettingsPage({
             </>
           ) : hasUpdate && !hasValidApkLink ? (
             <div className="text-xs text-amber-500">
-              A newer version number is published, but no valid HTTPS APK link has been attached yet in /admin.
+              A newer version is announced, and the download package will be available shortly.
             </div>
           ) : (
             <div className="inline-flex items-center gap-2 text-xs text-slate-500 dark:text-zinc-400">
               <ShieldCheck className="h-4 w-4 text-emerald-500" aria-hidden="true" />
               <span>You are running the latest Verspor Hi-Fi release.</span>
             </div>
-          )}
-
-          {onOpenAdminConsole && (
-            <button
-              type="button"
-              onClick={onOpenAdminConsole}
-              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full border border-slate-200 dark:border-white/[0.12] px-4 text-xs font-medium text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-white/[0.06]"
-            >
-              <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Open Admin Studio</span>
-            </button>
           )}
         </div>
       </div>

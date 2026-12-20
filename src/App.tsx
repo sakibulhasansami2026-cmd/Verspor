@@ -3,7 +3,7 @@ import { Download, Megaphone, Usb, Volume2, X } from 'lucide-react';
 import { AbxTestModal } from './components/AbxTestModal';
 import { AdminConsoleView } from './components/AdminConsoleView';
 import { AmbientBackdrop } from './components/AmbientBackdrop';
-import { BatchEnrichModal } from './components/BatchEnrichModal';
+import { BatchEnrichModal, type BatchEnrichFinalPayload } from './components/BatchEnrichModal';
 import { BatchTagFixModal } from './components/BatchTagFixModal';
 import { DrScannerModal } from './components/DrScannerModal';
 import { EarBalanceTestModal } from './components/EarBalanceTestModal';
@@ -21,7 +21,7 @@ import { SearchView } from './components/SearchView';
 import { SettingsView, type SettingsSubPage } from './components/SettingsView';
 import { ShareCardModal } from './components/ShareCardModal';
 import { SplashScreen } from './components/SplashScreen';
-import { TagEditorModal } from './components/TagEditorModal';
+import { TagEditorModal, type TagEditorSavePayload } from './components/TagEditorModal';
 import { TopBar } from './components/TopBar';
 import { UsbDacView } from './components/UsbDacView';
 import type { ApkUpdateProgressState } from './components/settings/UpdatesSettingsPage';
@@ -44,6 +44,7 @@ import {
   requestNativeAudioPermission,
   requestNativeUsbHardwareAccess,
   saveNativeLocalBackup,
+  saveNativeTextFile,
   scanAllNativeDeviceAudio,
   setNativeHardwareVolume,
   setNativeVolumeInterceptEnabled,
@@ -62,13 +63,14 @@ import {
   type AppRemoteConfig,
   type InstalledAppVersion,
 } from './core/appUpdates';
-import type { BatchEnrichResult } from './core/batchEnricher';
 import {
   fetchPublicAppConfig,
   testFirestoreConnection,
 } from './core/firebaseClient';
+import { embedMetadataPermanentlyInTrack } from './core/fileEmbedService';
 import { SilenceTrimmerTracker } from './core/silenceTrimmer';
 import type { ProposedTagFix } from './core/tagCleaner';
+import { classifyLyricsText } from './core/tagParser';
 import {
   clearSavedDirectoryHandle,
   collectEntriesFromDirectoryHandle,
@@ -93,6 +95,7 @@ import {
   resolveEffectiveThemeMode,
   resolveNextPlaybackAction,
   resolveOtherAppAudioMode,
+  shouldAutoExitPureMode,
   shouldConfirmLoudVolume,
   stepDacVolume100,
   volumeStepToDb,
@@ -152,6 +155,7 @@ const HANDLED_UPDATE_VERSION_KEY = 'vesper_handled_update_version_code_v1';
 
 function detectIsAdminRoute(): boolean {
   if (typeof window === 'undefined') return false;
+  if (hasNativePlaybackEngine()) return false;
   return isAdminRouteLocation(window.location);
 }
 
@@ -230,6 +234,8 @@ export default function App() {
 
   const [isScanning, setIsScanning] = useState(false);
   const [scanStatusNotice, setScanStatusNotice] = useState<string | null>(null);
+  const [diagnosticsStatusMessage, setDiagnosticsStatusMessage] = useState<string | null>(null);
+  const [dacStudioBypassGuard, setDacStudioBypassGuard] = useState(false);
   const [isFetchingOnlineLyrics, setIsFetchingOnlineLyrics] = useState(false);
   const [onlineLookupError, setOnlineLookupError] = useState<string | null>(null);
   const [detectedUsbDacs, setDetectedUsbDacs] = useState<DetectedUsbDac[]>([]);
@@ -1007,14 +1013,34 @@ export default function App() {
           if (!granted || cancelled) return;
           setIsScanning(true);
           try {
-            const entries = await collectEntriesFromDirectoryHandle(handle);
-            const scanned = await scanLocalEntries(entries);
+            const entries = await collectEntriesFromDirectoryHandle(handle, {
+              onProgress: (info) => {
+                if (!cancelled) {
+                  setScanStatusNotice(
+                    `Scanning folders (${info.scannedFolders}) — found ${info.foundFiles} files...`
+                  );
+                }
+              },
+            });
+            const scanned = await scanLocalEntries(entries, {
+              onProgress: (p) => {
+                if (!cancelled) {
+                  setScanStatusNotice(
+                    p.phase === 'reading'
+                      ? `Reading tags ${p.completed} / ${p.total}...`
+                      : `Caching library ${p.completed} / ${p.total}...`
+                  );
+                }
+              },
+            });
             if (!cancelled && scanned.length > 0) {
               setLocalImportedTracks((prev) => mergeScannedTracks(prev, scanned));
               setQueue((prev) => (prev.length === 0 ? scanned : prev));
               restoreSessionForTracks(scanned);
               appendLog('SCAN', `Auto-scanned ${scanned.length} local tracks from "${handle.name}" on launch.`);
             }
+          } catch {
+            // Non-fatal on launch auto-scan
           } finally {
             if (!cancelled) setIsScanning(false);
           }
@@ -2154,39 +2180,50 @@ export default function App() {
     };
   }, [handleStepHardwareVolume]);
 
-  // Continuously persist last playback session so reopening app resumes exact second
+  // Persist last playback session cleanly without forcing full-App React re-renders during active ticks
   useEffect(() => {
     if (!activeTrackId) return;
-    const saveSession = () => {
+    const persistSessionSnapshot = (syncReactState: boolean) => {
       if (!hydrationDoneRef.current) return;
       const pos = Math.max(0, currentTimeRef.current);
-      setPersisted((prev) => ({
-        ...prev,
-        lastPlaybackSession: {
-          trackId: activeTrackId,
-          positionSec: pos,
-          timestamp: Date.now(),
-        },
-      }));
+      const nextSession = {
+        trackId: activeTrackId,
+        positionSec: pos,
+        timestamp: Date.now(),
+      };
+      persistedRef.current = {
+        ...persistedRef.current,
+        lastPlaybackSession: nextSession,
+      };
+      savePersistedState(persistedRef.current);
+      if (syncReactState) {
+        setPersisted((prev) => ({
+          ...prev,
+          lastPlaybackSession: nextSession,
+        }));
+      }
       flushPlaybackSession(activeTrackId, pos);
     };
 
+    const onPeriodicSave = () => persistSessionSnapshot(false);
+    const onLifecycleSave = () => persistSessionSnapshot(true);
+
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') {
-        saveSession();
+        persistSessionSnapshot(true);
       }
     };
 
-    const interval = window.setInterval(saveSession, 2500);
-    window.addEventListener('beforeunload', saveSession);
-    window.addEventListener('pagehide', saveSession);
+    const interval = window.setInterval(onPeriodicSave, 10000);
+    window.addEventListener('beforeunload', onLifecycleSave);
+    window.addEventListener('pagehide', onLifecycleSave);
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
       window.clearInterval(interval);
-      window.removeEventListener('beforeunload', saveSession);
-      window.removeEventListener('pagehide', saveSession);
+      window.removeEventListener('beforeunload', onLifecycleSave);
+      window.removeEventListener('pagehide', onLifecycleSave);
       document.removeEventListener('visibilitychange', onVisibility);
-      saveSession();
+      persistSessionSnapshot(true);
     };
   }, [activeTrackId, flushPlaybackSession]);
 
@@ -2229,16 +2266,22 @@ export default function App() {
   ) => {
     if (!files || files.length === 0) return;
     setIsScanning(true);
-    setScanStatusNotice(null);
+    setScanStatusNotice(`Preparing ${files.length} selected files...`);
     try {
-      const scanned = await scanLocalFileList(files);
+      const scanned = await scanLocalFileList(files, {
+        onProgress: (p) => {
+          setScanStatusNotice(
+            p.phase === 'reading'
+              ? `Reading tags ${p.completed} / ${p.total}...`
+              : `Caching library ${p.completed} / ${p.total}...`
+          );
+        },
+      });
       if (scanned.length > 0) {
-        setLocalImportedTracks((prev) => {
-          const merged = mergeScannedTracks(prev, scanned);
-          setQueue(merged);
-          return merged;
-        });
-        setActiveTrackId(scanned[0].id);
+        const mergedNext = mergeScannedTracks(localImportedTracks, scanned);
+        setLocalImportedTracks(mergedNext);
+        setQueue(mergedNext);
+        setActiveTrackId((prevId) => prevId ?? scanned[0].id);
         setPersisted((prev) => ({
           ...prev,
           librarySettings: {
@@ -2247,7 +2290,7 @@ export default function App() {
             savedFolderLabel: scanned[0].folderPath.split('/').slice(0, 3).join('/'),
           },
         }));
-        const msg = `Added ${scanned.length} audio tracks (cached offline with embedded tags, art & lyrics).`;
+        const msg = `Added ${scanned.length} audio tracks (ready offline with embedded tags, art & lyrics).`;
         setScanStatusNotice(msg);
         appendLog('SCAN', msg);
         setActiveSection('library');
@@ -2256,6 +2299,13 @@ export default function App() {
         setScanStatusNotice(msg);
         appendLog('SCAN', msg);
       }
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message
+          ? `Import interrupted: ${err.message}`
+          : 'Could not read selected files. Try importing smaller folder batches.';
+      setScanStatusNotice(msg);
+      appendLog('SCAN', msg);
     } finally {
       if (inputEl) inputEl.value = '';
       setIsScanning(false);
@@ -2313,13 +2363,29 @@ export default function App() {
       const handle = await pickDirectoryHandle();
       if (handle) {
         setIsScanning(true);
+        setScanStatusNotice(`Scanning "${handle.name}"...`);
         try {
-          const entries = await collectEntriesFromDirectoryHandle(handle);
-          const scanned = await scanLocalEntries(entries);
+          const entries = await collectEntriesFromDirectoryHandle(handle, {
+            onProgress: (info) => {
+              setScanStatusNotice(
+                `Scanning "${info.currentFolder}" (${info.scannedFolders} folders, ${info.foundFiles} files)...`
+              );
+            },
+          });
+          const scanned = await scanLocalEntries(entries, {
+            onProgress: (p) => {
+              setScanStatusNotice(
+                p.phase === 'reading'
+                  ? `Reading tags ${p.completed} / ${p.total}...`
+                  : `Caching library ${p.completed} / ${p.total}...`
+              );
+            },
+          });
           if (scanned.length > 0) {
-            setLocalImportedTracks((prev) => mergeScannedTracks(prev, scanned));
-            setQueue(scanned);
-            setActiveTrackId(scanned[0].id);
+            const mergedNext = mergeScannedTracks(localImportedTracks, scanned);
+            setLocalImportedTracks(mergedNext);
+            setQueue(mergedNext);
+            setActiveTrackId((prevId) => prevId ?? scanned[0].id);
             setPersisted((prev) => ({
               ...prev,
               librarySettings: {
@@ -2335,6 +2401,14 @@ export default function App() {
           } else {
             setScanStatusNotice(`Folder "${handle.name}" opened, but contained 0 audio files.`);
           }
+          return;
+        } catch (err) {
+          const msg =
+            err instanceof Error && err.message
+              ? `Folder scan interrupted: ${err.message}`
+              : 'Could not complete folder scan.';
+          setScanStatusNotice(msg);
+          appendLog('SCAN', msg);
           return;
         } finally {
           setIsScanning(false);
@@ -2381,13 +2455,32 @@ export default function App() {
       if (ok) {
         setIsScanning(true);
         try {
-          const entries = await collectEntriesFromDirectoryHandle(handle);
-          const scanned = await scanLocalEntries(entries);
+          const entries = await collectEntriesFromDirectoryHandle(handle, {
+            onProgress: (info) => {
+              setScanStatusNotice(
+                `Rescanning "${info.currentFolder}" (${info.foundFiles} files)...`
+              );
+            },
+          });
+          const scanned = await scanLocalEntries(entries, {
+            onProgress: (p) => {
+              setScanStatusNotice(
+                p.phase === 'reading'
+                  ? `Reading tags ${p.completed} / ${p.total}...`
+                  : `Caching library ${p.completed} / ${p.total}...`
+              );
+            },
+          });
           if (scanned.length > 0) {
             setLocalImportedTracks((prev) => mergeScannedTracks(prev, scanned));
           }
           setScanStatusNotice(`Rescanned "${handle.name}": ${scanned.length} local tracks indexed.`);
           appendLog('SCAN', `Rescanned "${handle.name}": ${scanned.length} local tracks indexed.`);
+          return;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Folder rescan failed.';
+          setScanStatusNotice(msg);
+          appendLog('SCAN', msg);
           return;
         } finally {
           setIsScanning(false);
@@ -2460,11 +2553,7 @@ export default function App() {
 
   const handleUpdateDsp = (patch: Partial<DspSettings>) => {
     setPersisted((prev) => {
-      const nextSpeed = patch.playbackSpeed;
-      const shouldExitPure =
-        patch.pureMode === undefined &&
-        typeof nextSpeed === 'number' &&
-        Math.abs(nextSpeed - 1) > 0.01;
+      const shouldExitPure = shouldAutoExitPureMode(patch);
       return {
         ...prev,
         dsp: {
@@ -2599,7 +2688,7 @@ export default function App() {
     appendLog('SCAN', `DR & ReplayGain scan stored results for ${entries.length} tracks.`);
   };
 
-  const handleApplyBatchEnrich = (result: BatchEnrichResult) => {
+  const handleApplyBatchEnrich = (result: BatchEnrichFinalPayload) => {
     setPersisted((prev) => {
       const nextOverrides = { ...prev.trackOverrides };
       for (const [trackId, artUrl] of Object.entries(result.artUpdates)) {
@@ -2613,12 +2702,24 @@ export default function App() {
           ...nextOverrides[trackId],
           lrcLyrics: lyr.lrcLyrics,
           plainLyrics: lyr.plainLyrics,
-          lyricsSource: lyr.lyricsSource,
+          lyricsSource: result.embeddedFileCount ? 'embedded' : lyr.lyricsSource,
         };
       }
       return { ...prev, trackOverrides: nextOverrides };
     });
-    const msg = `Enriched ${result.foundArtCount} album covers & ${result.foundLyricsCount} lyrics offline.`;
+
+    if (result.objectUrlUpdates && Object.keys(result.objectUrlUpdates).length > 0) {
+      const updates = result.objectUrlUpdates;
+      setLocalImportedTracks((prev) =>
+        prev.map((t) => (updates[t.id] ? { ...t, objectUrl: updates[t.id] } : t))
+      );
+    }
+
+    const fileNote =
+      result.embeddedFileCount && result.embeddedFileCount > 0
+        ? ` Wrote tags permanently into ${result.embeddedFileCount} audio files.`
+        : '';
+    const msg = `Enriched ${result.foundArtCount} album covers & ${result.foundLyricsCount} lyrics offline.${fileNote}`;
     setScanStatusNotice(msg);
     appendLog('SCAN', msg);
   };
@@ -2655,20 +2756,87 @@ export default function App() {
     }
   };
 
-  const handleSaveTags = (
-    trackId: string,
-    patch: { title: string; artist: string; album: string; genre: string; year: number }
-  ) => {
+  const handleSaveTags = async (trackId: string, payload: TagEditorSavePayload) => {
+    const targetTrack = allRawTracks.find((t) => t.id === trackId);
+    const lyricsText = payload.lyrics?.trim();
+    const classifiedLyrics = lyricsText ? classifyLyricsText(lyricsText) : {};
+    const tempArtUrl = payload.artFile
+      ? URL.createObjectURL(payload.artFile)
+      : payload.artRemoteUrl || undefined;
+
     setPersisted((prev) => ({
       ...prev,
       trackOverrides: {
         ...prev.trackOverrides,
         [trackId]: {
           ...prev.trackOverrides[trackId],
-          ...patch,
+          title: payload.title,
+          artist: payload.artist,
+          album: payload.album,
+          genre: payload.genre,
+          year: payload.year,
+          ...(lyricsText
+            ? {
+                lrcLyrics: classifiedLyrics.lrcLyrics,
+                plainLyrics: classifiedLyrics.plainLyrics,
+                lyricsSource: 'manual' as const,
+              }
+            : {
+                lrcLyrics: undefined,
+                plainLyrics: undefined,
+              }),
+          ...(tempArtUrl ? { artUrl: tempArtUrl } : {}),
         },
       },
     }));
+
+    if (payload.embedInFile && targetTrack) {
+      const outcome = await embedMetadataPermanentlyInTrack(targetTrack, {
+        title: payload.title,
+        artist: payload.artist,
+        album: payload.album,
+        genre: payload.genre,
+        year: payload.year,
+        lyrics: lyricsText,
+        artFile: payload.artFile,
+        artRemoteUrl: payload.artRemoteUrl,
+      });
+
+      if (!outcome.ok) {
+        setScanStatusNotice(outcome.message);
+        appendLog('SCAN', outcome.message);
+        throw new Error(outcome.message);
+      }
+
+      setPersisted((prev) => ({
+        ...prev,
+        trackOverrides: {
+          ...prev.trackOverrides,
+          [trackId]: {
+            ...prev.trackOverrides[trackId],
+            ...(outcome.updatedArtUrl ? { artUrl: outcome.updatedArtUrl } : {}),
+            ...(lyricsText ? { lyricsSource: 'embedded' as const } : {}),
+          },
+        },
+      }));
+
+      if (outcome.updatedObjectUrl || outcome.updatedArtUrl) {
+        setLocalImportedTracks((prev) =>
+          prev.map((t) =>
+            t.id === trackId
+              ? {
+                  ...t,
+                  ...(outcome.updatedObjectUrl ? { objectUrl: outcome.updatedObjectUrl } : {}),
+                  ...(outcome.updatedArtUrl ? { artUrl: outcome.updatedArtUrl } : {}),
+                }
+              : t
+          )
+        );
+      }
+
+      setScanStatusNotice(outcome.message);
+      appendLog('SCAN', outcome.message);
+    }
   };
 
   const handleApplyBatchTagFixes = (fixes: ProposedTagFix[]) => {
@@ -2706,18 +2874,50 @@ export default function App() {
   };
 
   const handleImportLrc = (trackId: string, lrcText: string) => {
+    const classified = classifyLyricsText(lrcText);
     setPersisted((prev) => ({
       ...prev,
       trackOverrides: {
         ...prev.trackOverrides,
         [trackId]: {
           ...prev.trackOverrides[trackId],
-          lrcLyrics: lrcText,
+          lrcLyrics: classified.lrcLyrics,
+          plainLyrics: classified.plainLyrics,
           lyricsSource: 'manual',
         },
       },
     }));
     appendLog('LYRICS', `Imported external .lrc lyrics for track ${trackId}.`);
+  };
+
+  const handleSaveAndEmbedLrc = async (trackId: string, lrcText: string) => {
+    handleImportLrc(trackId, lrcText);
+    const targetTrack = allRawTracks.find((t) => t.id === trackId);
+    if (!targetTrack) return;
+    const outcome = await embedMetadataPermanentlyInTrack(targetTrack, {
+      lyrics: lrcText,
+    });
+    if (outcome.ok) {
+      setPersisted((prev) => ({
+        ...prev,
+        trackOverrides: {
+          ...prev.trackOverrides,
+          [trackId]: {
+            ...prev.trackOverrides[trackId],
+            lrcLyrics: lrcText,
+            lyricsSource: 'embedded',
+          },
+        },
+      }));
+      if (outcome.updatedObjectUrl) {
+        const nextUrl = outcome.updatedObjectUrl;
+        setLocalImportedTracks((prev) =>
+          prev.map((t) => (t.id === trackId ? { ...t, objectUrl: nextUrl } : t))
+        );
+      }
+    }
+    setScanStatusNotice(outcome.message);
+    appendLog('LYRICS', outcome.message);
   };
 
   const handleRateTrack = (trackId: string, rating: number) => {
@@ -2836,23 +3036,49 @@ export default function App() {
   };
 
   const handleExportDiagnostics = () => {
+    const diag = vesperAudio.getDiagnostics();
     const header = [
       `Verspor Hi-Fi Diagnostic Log — ${new Date().toISOString()}`,
-      `Active DAC: ${activeDac.name} (${activeDac.chipset}) · Step ${activeDac.volumeStep}/100 (${activeDac.currentDb} dB)`,
-      `DSP: ${persisted.dsp.pureMode ? 'Pure Bit-Perfect' : 'DSP Active'} · Speed=${persisted.dsp.playbackSpeed}x`,
+      `Active DAC: ${activeDac.name} (${activeDac.chipset}) · Driver=${activeDac.driverPath} · Filter=${activeDac.digitalFilter} · Gain=${activeDac.gainMode}(+${activeDac.maxVolumeBoostDb}dB) · Buffer=${activeDac.usbBufferMs}ms · DSD=${activeDac.dsdMode}`,
+      `Volume: Step ${activeDac.volumeStep}/100 (${activeDac.currentDb} dB)`,
+      `DSP: ${persisted.dsp.pureMode ? 'Pure Bit-Perfect' : 'Studio DSP'} · Engine=${persisted.dsp.equalizerEngine ?? 'studio'} · Resampler=${persisted.dsp.resamplerQuality} · Speed=${persisted.dsp.playbackSpeed}x`,
+      `Path: ${diag.signalPath} · SampleRate=${diag.contextSampleRateHz ?? 'native'}Hz`,
       `Theme: ${theme.mode} · Accent=${effectiveAccent}`,
       '--- EVENTS ---',
     ];
     const lines = persisted.diagnosticLogs.map(
       (l) => `${l.timestamp} [${l.category}] ${l.message}`
     );
-    const blob = new Blob([[...header, ...lines].join('\n') + '\n'], { type: 'text/plain' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'vesper-hifi-diagnostics.log';
-    a.click();
-    URL.revokeObjectURL(url);
+    const content = [...header, ...lines].join('\n') + '\n';
+    const fileName = `vesper-hifi-diagnostics-${new Date().toISOString().slice(0, 10)}.log`;
+
+    const nativeSave = saveNativeTextFile({
+      content,
+      fileName,
+      subFolder: 'Logs',
+      mimeType: 'text/plain',
+    });
+    if (nativeSave?.ok) {
+      const msg = `Saved log to ${nativeSave.location ?? fileName}`;
+      setDiagnosticsStatusMessage(msg);
+      appendLog('SCAN', `Exported diagnostics (${msg}).`);
+      return;
+    }
+
+    try {
+      const blob = new Blob([content], { type: 'text/plain' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      a.click();
+      URL.revokeObjectURL(url);
+      const msg = `Downloaded ${fileName} (${persisted.diagnosticLogs.length} events)`;
+      setDiagnosticsStatusMessage(msg);
+      appendLog('SCAN', `Exported diagnostics log (${fileName}).`);
+    } catch {
+      setDiagnosticsStatusMessage('Unable to export diagnostic log on this browser.');
+    }
   };
 
   const hasUpdateAvailable =
@@ -2904,12 +3130,19 @@ export default function App() {
     markUpdateVersionHandled,
   ]);
 
-  const handleNavigateSection = (section: AppSection) => {
+  const handleNavigateSection = (
+    section: AppSection,
+    options?: { allowDisconnectedDac?: boolean }
+  ) => {
     if (section === 'equalizer' && !remoteConfig.enableEqualizer) {
       return;
     }
-    if (section === 'dac' && (!remoteConfig.enableUsbDacMode || !isUsbDacConnected)) {
+    const allowOfflineDac = Boolean(options?.allowDisconnectedDac);
+    if (section === 'dac' && (!remoteConfig.enableUsbDacMode || (!isUsbDacConnected && !allowOfflineDac))) {
       return;
+    }
+    if (section === 'dac') {
+      setDacStudioBypassGuard(allowOfflineDac);
     }
     if (section === 'equalizer' || section === 'dac') {
       lastSubReturnSectionRef.current = activeSection;
@@ -3075,7 +3308,7 @@ export default function App() {
         type="file"
         multiple
         webkitdirectory=""
-        accept="audio/*,.flac,.wav,.dsf,.dff,.opus,.m4a,.mp3,.aac,.alac,.aiff,.lrc,.cue"
+        accept="audio/*,.flac,.wav,.dsf,.dff,.opus,.m4a,.mp3,.aac,.alac,.aiff,.lrc,.cue,.jpg,.jpeg,.png,.webp"
         className="sr-only"
         onChange={(e) => void handleLocalFilesSelected(e.target.files, e.currentTarget)}
       />
@@ -3085,7 +3318,7 @@ export default function App() {
         ref={audioFilesInputRef}
         type="file"
         multiple
-        accept="audio/*,.flac,.wav,.dsf,.dff,.m4a,.opus,.ogg,.mp3,.aac,.alac,.aiff,.lrc,.cue"
+        accept="audio/*,.flac,.wav,.dsf,.dff,.m4a,.opus,.ogg,.mp3,.aac,.alac,.aiff,.lrc,.cue,.jpg,.jpeg,.png,.webp"
         className="sr-only"
         onChange={(e) => void handleLocalFilesSelected(e.target.files, e.currentTarget)}
       />
@@ -3180,6 +3413,7 @@ export default function App() {
               currentTrack={currentTrack}
               isPlaying={isPlaying}
               isScanning={isScanning}
+              scanStatusNotice={scanStatusNotice}
               storagePermissionGranted={persisted.librarySettings.storagePermissionGranted}
               savedFolderLabel={persisted.librarySettings.savedFolderLabel}
               localTrackCount={localImportedTracks.length}
@@ -3215,7 +3449,7 @@ export default function App() {
                 }
               }}
               onOpenEqualizer={() => handleNavigateSection('equalizer')}
-              onOpenDac={() => handleNavigateSection('dac')}
+              onOpenDac={() => handleNavigateSection('dac', { allowDisconnectedDac: true })}
               onOpenStats={() => {
                 setSettingsSubPage('stats');
                 setActiveSection('settings');
@@ -3247,6 +3481,7 @@ export default function App() {
               onPlayFolder={handlePlayFolder}
               onAddToQueueNext={handleAddToQueueNext}
               onEditTags={(t) => setEditingTrack(t)}
+              onImportLrc={handleImportLrc}
               onGrantAndAutoScan={() => void triggerFolderPermissionAndScan()}
               onScanLocalFolder={() => void triggerFolderPermissionAndScan()}
               onPickAudioFiles={handlePickAudioFiles}
@@ -3285,6 +3520,7 @@ export default function App() {
               onCutRingtone={(t) => setRingtoneTrack(t)}
               onStartRadio={handleStartSimilarRadio}
               onHideTracks={handleHideTracks}
+              playHistoryEntries={persisted.playHistoryEntries}
             />
           )}
 
@@ -3353,6 +3589,7 @@ export default function App() {
               }}
               onEditTags={(t) => setEditingTrack(t)}
               onSaveLrc={handleImportLrc}
+              onSaveAndEmbedLrc={handleSaveAndEmbedLrc}
               onTogglePureMode={() => handleUpdateDsp({ pureMode: !persisted.dsp.pureMode })}
               onConnectUsbDac={() => void handleConnectUsbDac()}
               onOpenDacPanel={() => handleNavigateSection('dac')}
@@ -3423,6 +3660,7 @@ export default function App() {
               currentTrack={currentTrack}
               dsp={persisted.dsp}
               isPlaying={isPlaying}
+              allowDisconnectedStudio={dacStudioBypassGuard}
               autoSwitchProfilePerOutput={persisted.librarySettings.autoSwitchProfilePerOutput}
               savedOutputProfiles={persisted.savedOutputProfiles}
               accentColor={effectiveAccent}
@@ -3446,7 +3684,10 @@ export default function App() {
               onDeleteSavedProfile={handleDeleteSavedProfile}
               onUpdateSavedProfileLimit={handleUpdateSavedProfileLimit}
               onOpenAbxTest={() => setAbxOpen(true)}
-              onBack={() => setActiveSection(lastSubReturnSectionRef.current)}
+              onBack={() => {
+                setDacStudioBypassGuard(false);
+                setActiveSection(lastSubReturnSectionRef.current);
+              }}
             />
           )}
 
@@ -3480,8 +3721,9 @@ export default function App() {
               onExportBackup={handleExportBackup}
               onImportBackup={(file) => void handleImportBackup(file)}
               onExportDiagnostics={handleExportDiagnostics}
+              diagnosticsStatusMessage={diagnosticsStatusMessage}
               onOpenEqualizer={() => handleNavigateSection('equalizer')}
-              onOpenDac={() => handleNavigateSection('dac')}
+              onOpenDac={() => handleNavigateSection('dac', { allowDisconnectedDac: true })}
               onPlayTrack={handlePlayTrack}
               installedVersion={installedVersion}
               remoteConfig={remoteConfig}
@@ -3499,15 +3741,6 @@ export default function App() {
               isPlaying={isPlaying}
               onOpenAbxTest={() => setAbxOpen(true)}
               onOpenEarBalanceTest={() => setEarBalanceOpen(true)}
-              onOpenAdminConsole={() => {
-                setSplashVisible(false);
-                if (typeof window !== 'undefined') {
-                  const url = new URL(window.location.href);
-                  url.hash = '#/admin';
-                  window.history.pushState({}, '', `${url.pathname}${url.search}${url.hash}`);
-                }
-                setIsAdminRoute(true);
-              }}
               onOpenDrScanner={(tracksToScan, scopeTitle) =>
                 setDrScannerTarget({ tracks: tracksToScan, scopeTitle })
               }
@@ -3746,6 +3979,7 @@ export default function App() {
           onTogglePlay={handleTogglePlay}
           onSeek={handleSeek}
           onSaveLrc={handleImportLrc}
+          onSaveAndEmbedLrc={handleSaveAndEmbedLrc}
         />
 
         <ShareCardModal
