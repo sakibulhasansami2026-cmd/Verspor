@@ -6,8 +6,11 @@ import {
   Globe,
   Info,
   LayoutGrid,
+  ListMusic,
   Lock,
+  MessageSquareQuote,
   Mic2,
+  MoreHorizontal,
   Pause,
   Play,
   Repeat,
@@ -17,7 +20,10 @@ import {
   SkipBack,
   SkipForward,
   Sliders,
+  Star,
   StopCircle,
+  Volume1,
+  Volume2,
   X,
 } from 'lucide-react';
 import { getSystemAudioEffectsInfo, openSystemAudioEffectsPanel } from '../core/androidBridge';
@@ -47,12 +53,68 @@ import type {
 } from '../core/types';
 import { vesperAudio } from '../playback/audioEngine';
 import { AlbumCover } from './AlbumCover';
+import { AudioInfoSheet, getTrackQualityLabel } from './AudioInfoSheet';
 import { LyricsSyncEditorModal } from './LyricsSyncEditorModal';
 import { PlayerInfoSheet, type InfoModalTab } from './PlayerInfoSheet';
 import { ShareCardModal } from './ShareCardModal';
 import { SpectrumCanvas } from './SpectrumCanvas';
 import { UsbHqBadge } from './UsbHqBadge';
 import { WaveformSeekbar } from './WaveformSeekbar';
+
+function LosslessWaveGlyph({ className = 'h-3 w-4' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 14"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      <path d="M2 7c1.6-4.2 3.2-4.2 4.8 0s3.2 4.2 4.8 0 3.2-4.2 4.8 0 3.2 4.2 4.8 0" />
+      <path d="M2 10.2c1.6-4.2 3.2-4.2 4.8 0s3.2 4.2 4.8 0 3.2-4.2 4.8 0 3.2 4.2 4.8 0" opacity="0.6" />
+    </svg>
+  );
+}
+
+function AppleRewindGlyph({ className = 'h-9 w-11' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 42 26" fill="currentColor" className={className} aria-hidden="true">
+      <path d="M20.2 3.6c0-1.3-1.4-2.1-2.5-1.4L2.4 11.6c-1 .6-1 2.2 0 2.8l15.3 9.4c1.1.7 2.5-.1 2.5-1.4V3.6z" />
+      <path d="M39.2 3.6c0-1.3-1.4-2.1-2.5-1.4L21.4 11.6c-1 .6-1 2.2 0 2.8l15.3 9.4c1.1.7 2.5-.1 2.5-1.4V3.6z" />
+    </svg>
+  );
+}
+
+function AppleFastForwardGlyph({ className = 'h-9 w-11' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 42 26" fill="currentColor" className={className} aria-hidden="true">
+      <path d="M2.8 3.6c0-1.3 1.4-2.1 2.5-1.4l15.3 9.4c1 .6 1 2.2 0 2.8L5.3 23.8c-1.1.7-2.5-.1-2.5-1.4V3.6z" />
+      <path d="M21.8 3.6c0-1.3 1.4-2.1 2.5-1.4l15.3 9.4c1 .6 1 2.2 0 2.8L24.3 23.8c-1.1.7-2.5-.1-2.5-1.4V3.6z" />
+    </svg>
+  );
+}
+
+function AirPlayWaveGlyph({ className = 'h-6 w-6' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      <path d="M6.4 16.6a8 8 0 1 1 11.2 0" />
+      <path d="M9.1 13.9a4.2 4.2 0 1 1 5.8 0" />
+      <path d="M12 12.2l3.8 6.8H8.2L12 12.2z" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
 
 interface NowPlayingViewProps {
   track: Track | null;
@@ -219,6 +281,8 @@ export const NowPlayingView = memo(function NowPlayingView({
 }: NowPlayingViewProps) {
   const [controlsModalOpen, setControlsModalOpen] = useState(false);
   const [controlsInitialTab, setControlsInitialTab] = useState<InfoModalTab>('controls');
+  const [audioInfoOpen, setAudioInfoOpen] = useState(false);
+  const [localVolPct, setLocalVolPct] = useState<number>(dac.volumeStep ?? 55);
   const [syncEditorOpen, setSyncEditorOpen] = useState(false);
   const [shareCardOpen, setShareCardOpen] = useState(false);
   const [layoutPickerOpen, setLayoutPickerOpen] = useState(false);
@@ -270,6 +334,12 @@ export const NowPlayingView = memo(function NowPlayingView({
       setLiveTimeSec(currentTimeSec);
     }
   }, [currentTimeSec, track?.id]);
+
+  useEffect(() => {
+    if (typeof dac.volumeStep === 'number' && Number.isFinite(dac.volumeStep)) {
+      setLocalVolPct(Math.max(0, Math.min(100, dac.volumeStep)));
+    }
+  }, [dac.volumeStep]);
 
   useEffect(() => {
     if (!isPlaying) return;
@@ -1781,62 +1851,296 @@ export const NowPlayingView = memo(function NowPlayingView({
 
       case 'immersive-blur':
       default: {
+        const qualityInfo = getTrackQualityLabel(track);
+        const progressPct =
+          track.durationSec > 0
+            ? Math.max(0, Math.min(100, (effectiveTimeSec / track.durationSec) * 100))
+            : 0;
+        const remainingSec = Math.max(0, track.durationSec - effectiveTimeSec);
+        const isStarred = (track.rating ?? 0) > 0;
+        const coverScale = Math.max(0.65, Math.min(1, (librarySettings.coverSizePct ?? 100) / 100));
+        const activeRouteLabel =
+          usbDacConnected && dac.usbExclusiveMode && isBitPerfectActive
+            ? 'USB Bit-Perfect'
+            : isBitPerfectActive
+            ? 'Bit-Perfect'
+            : null;
+
         return (
-          <div className="flex-1 flex flex-col justify-between min-h-0">
-            {topHeaderBar}
-            {layoutQuickDock}
+          <div className="relative flex flex-1 flex-col justify-between min-h-[100dvh] px-6 sm:px-8 pt-2 pb-7 text-white select-none">
+            {/* Subtle blurred album tint layer for authentic iOS 26 Now Playing warmth */}
+            {track.artUrl && (
+              <img
+                src={track.artUrl}
+                alt=""
+                aria-hidden="true"
+                className="pointer-events-none fixed inset-0 h-full w-full scale-150 object-cover opacity-[0.22] blur-[90px]"
+              />
+            )}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none fixed inset-0"
+              style={{
+                background: `linear-gradient(180deg, ${palettePrimary}66 0%, ${palettePrimary}4a 45%, rgba(28, 22, 19, 0.72) 100%)`,
+              }}
+            />
 
-            <div className="mx-auto flex w-full max-w-xl flex-1 flex-col items-center justify-center px-5 sm:px-8 py-4 gap-6 sm:gap-7">
-              {/* Floating Center Art with Seamless Multi-Stop Radial Aura Glow (hidden in Minimal UI or Live Mesh mode) */}
-              <div className="relative flex items-center justify-center">
-                {!isMinimalUi && !isMeshWaveBackdrop && (
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute -inset-28 sm:-inset-36 transition-[opacity,transform] duration-700"
-                    style={{
-                      opacity: isPlaying ? (isMaterial ? 0.44 : 0.72) : isMaterial ? 0.24 : 0.42,
-                      transform: isPlaying ? 'scale(1.05)' : 'scale(0.95)',
-                      background: `radial-gradient(circle closest-side, ${palettePrimary}85 0%, ${paletteSecondary}46 32%, ${palettePrimary}1e 56%, ${palettePrimary}08 74%, transparent 100%)`,
-                    }}
-                  />
-                )}
-                {renderInteractiveCoverButton(
-                  `relative h-[272px] w-[272px] sm:h-[328px] sm:w-[328px] rounded-[2.1rem] ${
-                    isMinimalUi
-                      ? 'shadow-lg ring-1 ring-black/10 dark:ring-white/15'
-                      : 'shadow-[0_28px_60px_-18px_rgba(0,0,0,0.55)] dark:shadow-[0_30px_68px_-16px_rgba(0,0,0,0.8)] ring-1 ring-white/20'
-                  } bg-zinc-950`
-                )}
-              </div>
-
-              {/* Track Metadata */}
-              <div className="w-full text-center space-y-1.5 px-1">
-                <div className="font-mono text-[11px] font-semibold tracking-wide truncate" style={{ color: accentColor }}>
-                  {routeLine}
-                  {dsp.playbackSpeed !== 1 ? ` · ${dsp.playbackSpeed.toFixed(2)}x` : ''}
-                </div>
-                {renderMarqueeTitle('text-center', 'text-2xl sm:text-[30px]')}
-                <p className="text-sm text-slate-600 dark:text-zinc-300/95 truncate">
-                  {track.artist} · {track.album} ({track.year})
-                </p>
-                <div className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-zinc-400 truncate">
-                  {specLine}
-                </div>
-              </div>
-
-              {/* Docked Pure Transport Console */}
-              <div
-                onClick={handleControlCardTapToDismissLyrics}
-                className={`w-full rounded-[30px] p-4 sm:p-5 space-y-4 ${
-                  isMaterial ? 'border border-[var(--mat-border)]' : 'vesper-glass'
-                }`}
-                style={isMaterial ? { backgroundColor: 'var(--mat-card)' } : undefined}
+            {/* Minimal Top Header: Back handle + EQ / Lock buttons */}
+            <div className="relative z-20 mx-auto flex w-full max-w-md items-center justify-between pt-1 pb-2 px-1">
+              <button
+                type="button"
+                onClick={onOpenEqualizerPanel}
+                aria-label="Open Equalizer and Phone EQ"
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-white/90 transition-colors hover:bg-white/20 active:scale-95"
               >
-                {renderWaveformScrubber(false)}
-                {renderTransportRow('center', false)}
+                <Sliders className="h-4 w-4" aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                onClick={onBack}
+                aria-label="Back"
+                data-testid="player-back-button"
+                className="group flex h-8 w-24 items-center justify-center rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
+              >
+                <span className="h-[5px] w-10 rounded-full bg-white/35 transition-colors group-hover:bg-white/60" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const opened = openSystemAudioEffectsPanel();
+                  if (!opened) {
+                    onOpenEqualizerPanel();
+                  }
+                }}
+                aria-label="Phone System EQ"
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-white/90 transition-colors hover:bg-white/20 active:scale-95"
+                title="Phone System EQ & Admin Lock"
+              >
+                <Lock className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            {/* Centered Artwork Stage */}
+            <div className="relative z-10 mx-auto flex w-full max-w-md flex-1 items-center justify-center py-3 sm:py-5">
+              <div
+                className="w-full flex items-center justify-center transition-transform duration-300"
+                style={{
+                  maxWidth: `${Math.round(332 * coverScale)}px`,
+                  transform: isPlaying ? 'scale(1)' : 'scale(0.95)',
+                }}
+              >
+                {renderInteractiveCoverButton(
+                  'relative aspect-square w-full rounded-[20px] shadow-[0_24px_56px_-14px_rgba(0,0,0,0.62)] ring-1 ring-white/[0.08] bg-zinc-950',
+                  '',
+                  false
+                )}
               </div>
             </div>
-            <div className="pb-2" />
+
+            {/* Lower Apple Music / iOS 26 Control Deck */}
+            <div
+              onClick={handleControlCardTapToDismissLyrics}
+              className="relative z-10 mx-auto w-full max-w-md space-y-6"
+            >
+              {/* Title, Artist + Star & More (···) */}
+              <div className="flex items-center justify-between gap-4">
+                <div className="min-w-0 flex-1">
+                  {renderMarqueeTitle('text-left', 'text-[22px] sm:text-[25px] leading-tight', true)}
+                  <p className="mt-0.5 truncate text-[16px] sm:text-[17px] text-white/65 leading-snug">
+                    {track.artist}
+                  </p>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onRateTrack(track.id, isStarred ? 0 : 5)}
+                    aria-label={isStarred ? 'Remove favorite' : 'Favorite track'}
+                    aria-pressed={isStarred}
+                    className="flex h-10 w-10 items-center justify-center rounded-full text-white/85 transition-colors hover:bg-white/10 active:scale-95"
+                  >
+                    <Star
+                      className={`h-6 w-6 ${isStarred ? 'fill-white text-white' : 'text-white/80'}`}
+                      aria-hidden="true"
+                    />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setControlsInitialTab('controls');
+                      setControlsModalOpen(true);
+                    }}
+                    aria-label="More options"
+                    data-testid="np-more-options-btn"
+                    className="flex h-10 w-10 items-center justify-center rounded-full text-white/90 transition-colors hover:bg-white/10 active:scale-95"
+                  >
+                    <MoreHorizontal className="h-6 w-6" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Sleek Capsule Progress Scrubber + Clickable Lossless Pill */}
+              <div className="space-y-2.5" data-no-swipe>
+                <div className="relative flex h-6 items-center">
+                  <div className="h-[7px] w-full overflow-hidden rounded-full bg-white/[0.18]">
+                    <div
+                      className="h-full rounded-full bg-white/75 transition-[width] duration-75"
+                      style={{ width: `${progressPct}%` }}
+                    />
+                  </div>
+                  <input
+                    id="now-playing-seek"
+                    type="range"
+                    min={0}
+                    max={Math.max(1, track.durationSec)}
+                    step={0.1}
+                    value={Math.min(track.durationSec, Math.max(0, effectiveTimeSec))}
+                    aria-label="Seek position"
+                    onPointerDown={() => {
+                      isScrubbingRef.current = true;
+                    }}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      setScrubSec(val);
+                    }}
+                    onPointerUp={(e) => {
+                      commitScrub(Number((e.target as HTMLInputElement).value));
+                    }}
+                    onTouchEnd={(e) => {
+                      commitScrub(Number((e.target as HTMLInputElement).value));
+                    }}
+                    className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-2 text-[12px] font-medium tabular-nums">
+                  <span className="min-w-[44px] text-white/55">
+                    {formatDuration(effectiveTimeSec)}
+                  </span>
+
+                  <button
+                    type="button"
+                    data-testid="np-quality-badge"
+                    onClick={() => setAudioInfoOpen(true)}
+                    aria-label={`Audio info: ${qualityInfo.label}`}
+                    className="inline-flex items-center gap-1.5 rounded-[7px] bg-white/[0.13] px-2.5 py-[3px] text-[12px] font-medium text-white/85 backdrop-blur-md transition-colors hover:bg-white/[0.22] active:scale-95"
+                  >
+                    {qualityInfo.isLossless && (
+                      <LosslessWaveGlyph className="h-[11px] w-[17px] text-white/90" />
+                    )}
+                    <span>{qualityInfo.label}</span>
+                  </button>
+
+                  <span className="min-w-[44px] text-right text-white/55">
+                    -{formatDuration(remainingSec)}
+                  </span>
+                </div>
+              </div>
+
+              {/* Bold Bare Transport Row */}
+              <div className="flex items-center justify-center gap-11 py-1">
+                <button
+                  type="button"
+                  onClick={onPrev}
+                  aria-label="Previous track"
+                  className="flex h-14 w-14 items-center justify-center text-white transition-transform hover:opacity-90 active:scale-90"
+                >
+                  <AppleRewindGlyph className="h-7 w-10" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onTogglePlay}
+                  aria-label={isPlaying ? 'Pause playback' : 'Play track'}
+                  className="flex h-16 w-16 items-center justify-center text-white transition-transform hover:opacity-90 active:scale-90"
+                >
+                  {isPlaying ? (
+                    <Pause className="h-12 w-12 fill-white" aria-hidden="true" />
+                  ) : (
+                    <Play className="h-12 w-12 fill-white ml-1" aria-hidden="true" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onNext}
+                  aria-label="Next track"
+                  className="flex h-14 w-14 items-center justify-center text-white transition-transform hover:opacity-90 active:scale-90"
+                >
+                  <AppleFastForwardGlyph className="h-7 w-10" />
+                </button>
+              </div>
+
+              {/* Sleek Volume Slider Bar */}
+              <div className="flex items-center gap-3.5 pt-1" data-no-swipe>
+                <Volume1 className="h-[18px] w-[18px] shrink-0 text-white/55" aria-hidden="true" />
+                <div className="relative flex h-6 flex-1 items-center">
+                  <div className="h-[7px] w-full overflow-hidden rounded-full bg-white/[0.18]">
+                    <div
+                      className="h-full rounded-full bg-white/85"
+                      style={{ width: `${localVolPct}%` }}
+                    />
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={localVolPct}
+                    aria-label="Playback volume"
+                    onChange={(e) => {
+                      const nextVal = Number(e.target.value);
+                      setLocalVolPct(nextVal);
+                      onSetVolumeStep?.(nextVal);
+                    }}
+                    className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                  />
+                </div>
+                <Volume2 className="h-[18px] w-[18px] shrink-0 text-white/55" aria-hidden="true" />
+              </div>
+
+              {/* Bottom 3-Icon Toolbar: Lyrics · Output/DAC · Queue */}
+              <div className="flex items-center justify-around pt-1">
+                <button
+                  type="button"
+                  onClick={onOpenFullLyrics}
+                  aria-label="Lyrics"
+                  data-testid="np-lyrics-btn"
+                  className="flex h-11 w-14 items-center justify-center rounded-full text-white/70 transition-colors hover:bg-white/10 hover:text-white active:scale-95"
+                >
+                  <MessageSquareQuote className="h-[22px] w-[22px]" aria-hidden="true" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onOpenDacPanel}
+                  aria-label="Audio output and DAC"
+                  data-testid="np-output-btn"
+                  className={`flex h-11 w-14 items-center justify-center rounded-full transition-colors hover:bg-white/10 active:scale-95 ${
+                    usbDacConnected || isBitPerfectActive
+                      ? 'text-white'
+                      : 'text-white/70 hover:text-white'
+                  }`}
+                >
+                  <AirPlayWaveGlyph className="h-[24px] w-[24px]" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setControlsInitialTab('queue');
+                    setControlsModalOpen(true);
+                  }}
+                  aria-label="Queue"
+                  data-testid="np-queue-btn"
+                  className="flex h-11 w-14 items-center justify-center rounded-full text-white/70 transition-colors hover:bg-white/10 hover:text-white active:scale-95"
+                >
+                  <ListMusic className="h-[22px] w-[22px]" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
           </div>
         );
       }
@@ -1847,7 +2151,7 @@ export const NowPlayingView = memo(function NowPlayingView({
     <section
       data-player-layout={playerLayout}
       onTouchStart={(e) => {
-        if (controlsModalOpen || syncEditorOpen || shareCardOpen || layoutPickerOpen) return;
+        if (controlsModalOpen || audioInfoOpen || syncEditorOpen || shareCardOpen || layoutPickerOpen) return;
         const target = e.target as HTMLElement | null;
         if (target?.closest('input, textarea, select, [data-no-swipe], [data-testid="spotify-lyrics-stage"], [data-testid="artwork-lyrics-overlay"]')) {
           verticalTouchRef.current = null;
@@ -1861,7 +2165,7 @@ export const NowPlayingView = memo(function NowPlayingView({
       onTouchEnd={(e) => {
         const start = verticalTouchRef.current;
         verticalTouchRef.current = null;
-        if (!start || controlsModalOpen || syncEditorOpen || shareCardOpen || layoutPickerOpen) return;
+        if (!start || controlsModalOpen || audioInfoOpen || syncEditorOpen || shareCardOpen || layoutPickerOpen) return;
         const t = e.changedTouches[0];
         if (!t) return;
         const dx = t.clientX - start.x;
@@ -1964,6 +2268,20 @@ export const NowPlayingView = memo(function NowPlayingView({
         currentTimeSec={effectiveTimeSec}
         accentColor={accentColor}
         onClose={() => setShareCardOpen(false)}
+      />
+
+      <AudioInfoSheet
+        open={audioInfoOpen}
+        track={track}
+        dac={dac}
+        dsp={dsp}
+        settings={librarySettings}
+        usbDacConnected={usbDacConnected}
+        onClose={() => setAudioInfoOpen(false)}
+        onOpenSpectrumAnalysis={() => {
+          setControlsInitialTab('tags');
+          setControlsModalOpen(true);
+        }}
       />
     </section>
   );

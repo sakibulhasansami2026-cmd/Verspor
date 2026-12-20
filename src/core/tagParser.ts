@@ -743,10 +743,67 @@ function findFlacMetadataEndOffset(bytes: Uint8Array): { complete: boolean; endO
   return { complete: false, endOffset: Math.max(bytes.length * 2, 262_144) };
 }
 
+export function parseWavHeader(bytes: Uint8Array): ExtractedAudioTags {
+  const result: ExtractedAudioTags = {};
+  if (bytes.length < 44) return result;
+  if (
+    bytes[0] !== 0x52 || bytes[1] !== 0x49 || bytes[2] !== 0x46 || bytes[3] !== 0x46 || // RIFF
+    bytes[8] !== 0x57 || bytes[9] !== 0x41 || bytes[10] !== 0x56 || bytes[11] !== 0x45 // WAVE
+  ) {
+    return result;
+  }
+
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let pos = 12;
+  let byteRate = 0;
+  let dataSize = 0;
+
+  while (pos + 8 <= bytes.length) {
+    const id = String.fromCharCode(bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]);
+    const chunkSize = view.getUint32(pos + 4, true);
+    const bodyStart = pos + 8;
+
+    if (id === 'fmt ' && bodyStart + 16 <= bytes.length) {
+      const channels = view.getUint16(bodyStart + 2, true);
+      const sampleRateHz = view.getUint32(bodyStart + 4, true);
+      byteRate = view.getUint32(bodyStart + 8, true);
+      const bitsPerSample = view.getUint16(bodyStart + 14, true);
+      if (channels > 0) result.channels = channels;
+      if (sampleRateHz > 0) result.sampleRateHz = sampleRateHz;
+      if (bitsPerSample === 16 || bitsPerSample === 24 || bitsPerSample === 32) {
+        result.bitDepth = bitsPerSample;
+      } else if (bitsPerSample > 24) {
+        result.bitDepth = 32;
+      } else if (bitsPerSample > 16) {
+        result.bitDepth = 24;
+      } else if (bitsPerSample > 0) {
+        result.bitDepth = 16;
+      }
+    } else if (id === 'data') {
+      dataSize = chunkSize;
+      break;
+    }
+
+    pos = bodyStart + chunkSize + (chunkSize % 2);
+  }
+
+  if (byteRate > 0 && dataSize > 0) {
+    result.durationSec = Math.max(0.1, dataSize / byteRate);
+  }
+  return result;
+}
+
 export async function extractAudioTagsFromFile(file: File): Promise<ExtractedAudioTags> {
   const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
   try {
     if (file.size === 0) return {};
+
+    // WAV: read header chunks (typically first 4KB) for exact PCM metadata and duration
+    if (ext === 'wav' || ext === 'wave') {
+      const headBytes = new Uint8Array(await file.slice(0, Math.min(file.size, 65_536)).arrayBuffer());
+      const parsed = parseWavHeader(headBytes);
+      return parsed;
+    }
 
     // MP3: read only 10-byte ID3 header first instead of 6MB per file
     if (ext === 'mp3') {
@@ -806,8 +863,16 @@ export async function extractAudioTagsFromFile(file: File): Promise<ExtractedAud
       return headParsed;
     }
 
-    // Unknown container extension: quick 16-byte sniff for ID3/fLaC magic
+    // Unknown container extension: quick 16-byte sniff for RIFF/fLaC/ID3 magic
     const sniff = new Uint8Array(await file.slice(0, Math.min(file.size, 16)).arrayBuffer());
+    if (
+      sniff.length >= 12 &&
+      sniff[0] === 0x52 && sniff[1] === 0x49 && sniff[2] === 0x46 && sniff[3] === 0x46 &&
+      sniff[8] === 0x57 && sniff[9] === 0x41 && sniff[10] === 0x56 && sniff[11] === 0x45
+    ) {
+      const headBytes = new Uint8Array(await file.slice(0, Math.min(file.size, 65_536)).arrayBuffer());
+      return parseWavHeader(headBytes);
+    }
     if (sniff[0] === 0x66 && sniff[1] === 0x4c && sniff[2] === 0x61 && sniff[3] === 0x43) {
       const headBytes = new Uint8Array(await file.slice(0, Math.min(file.size, 262_144)).arrayBuffer());
       return parseFlacMetadata(headBytes);

@@ -117,8 +117,8 @@ class VesperMediaService : Service() {
   private var bandGainsDb: DoubleArray = DoubleArray(10) { 0.0 }
   private var currentDspConfig = VesperPcmDspEngine.DspConfig()
   private var usbExclusiveMode: Boolean = true
-  private var ignoreAudioFocus: Boolean = true
-  private var otherAppAudioMode: String = "ignore"
+  private var ignoreAudioFocus: Boolean = false
+  private var otherAppAudioMode: String = "pause"
   @Volatile private var duckedByFocus: Boolean = false
   private var volumeInterceptEnabled: Boolean = false
   private var volumeLongPressSkipEnabled: Boolean = false
@@ -169,79 +169,85 @@ class VesperMediaService : Service() {
 
   private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
     val focusMode = resolveFocusMode()
+    if (focusMode == "ignore") {
+      return@OnAudioFocusChangeListener
+    }
     when (focusChange) {
       AudioManager.AUDIOFOCUS_LOSS -> {
+        // Permanent audio focus loss (another music app started, user started long playback elsewhere):
+        // Pause playback completely
         audioFocusGranted = false
-        if (focusMode == "ignore") {
-          return@OnAudioFocusChangeListener
-        }
         mainHandler.post {
-          if (focusMode == "duck") {
-            duckedByFocus = true
-            dspEngine.setDuckGainFactor(0.20)
-            try {
-              mediaPlayer?.setVolume(0.20f, 0.20f)
-            } catch (_: Exception) {
-            }
-            if (!nativePlaybackActive) {
-              onMediaAction?.invoke("focus_duck", null)
-            }
-          } else {
-            pausedByTransientFocus = false
-            duckedByFocus = false
-            dspEngine.setDuckGainFactor(1.0)
-            if (nativePlaybackActive && desiredPlaying) {
-              pauseNative(userInitiated = true)
-            } else if (!nativePlaybackActive) {
-              onMediaAction?.invoke("focus_pause", null)
-            }
-          }
-        }
-      }
-      AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
-      AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-        if (focusMode == "ignore") {
-          return@OnAudioFocusChangeListener
-        }
-        mainHandler.post {
-          if (focusMode == "duck") {
-            duckedByFocus = true
-            dspEngine.setDuckGainFactor(0.20)
-            try {
-              mediaPlayer?.setVolume(0.20f, 0.20f)
-            } catch (_: Exception) {
-            }
-            if (!nativePlaybackActive) {
-              onMediaAction?.invoke("focus_duck", null)
-            }
-          } else {
-            duckedByFocus = false
-            dspEngine.setDuckGainFactor(1.0)
-            if (nativePlaybackActive && desiredPlaying) {
-              pausedByTransientFocus = true
-              pauseNative(userInitiated = false)
-            } else if (!nativePlaybackActive) {
-              onMediaAction?.invoke("focus_pause", null)
-            }
-          }
-        }
-      }
-      AudioManager.AUDIOFOCUS_GAIN -> {
-        audioFocusGranted = true
-        mainHandler.post {
-          val wasDucked = duckedByFocus
+          pausedByTransientFocus = false
           duckedByFocus = false
           dspEngine.setDuckGainFactor(1.0)
           try {
             mediaPlayer?.setVolume(1.0f, 1.0f)
           } catch (_: Exception) {
           }
-          if (nativePlaybackActive && pausedByTransientFocus && !userPausedExplicitly && currentTrack() != null) {
-            pausedByTransientFocus = false
+          if (nativePlaybackActive && desiredPlaying) {
+            pauseNative(userInitiated = true)
+          } else if (!nativePlaybackActive) {
+            onMediaAction?.invoke("focus_pause", null)
+          }
+        }
+      }
+      AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+        // Transient audio focus loss without ducking (e.g. Facebook video, Instagram Reels, YouTube, phone call):
+        // Music MUST PAUSE completely!
+        mainHandler.post {
+          duckedByFocus = false
+          dspEngine.setDuckGainFactor(1.0)
+          try {
+            mediaPlayer?.setVolume(1.0f, 1.0f)
+          } catch (_: Exception) {
+          }
+          if (nativePlaybackActive && desiredPlaying) {
+            pausedByTransientFocus = true
+            pauseNative(userInitiated = false)
+          } else if (!nativePlaybackActive) {
+            pausedByTransientFocus = true
+            onMediaAction?.invoke("focus_pause", null)
+          }
+        }
+      }
+      AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+        // Transient loss with ducking permitted (e.g. notification sound, incoming message chime, navigation alert):
+        // DO NOT PAUSE! Duck music volume smoothly so notification chime is clearly heard!
+        mainHandler.post {
+          duckedByFocus = true
+          dspEngine.setDuckGainFactor(0.20)
+          try {
+            mediaPlayer?.setVolume(0.20f, 0.20f)
+          } catch (_: Exception) {
+          }
+          if (!nativePlaybackActive) {
+            onMediaAction?.invoke("focus_duck", null)
+          }
+        }
+      }
+      AudioManager.AUDIOFOCUS_GAIN -> {
+        // Focus returned (Facebook video paused/ended, notification sound finished, phone call ended):
+        audioFocusGranted = true
+        mainHandler.post {
+          val wasDucked = duckedByFocus
+          val wasTransientPaused = pausedByTransientFocus
+          duckedByFocus = false
+          pausedByTransientFocus = false
+          dspEngine.setDuckGainFactor(1.0)
+          try {
+            mediaPlayer?.setVolume(1.0f, 1.0f)
+          } catch (_: Exception) {
+          }
+          if (nativePlaybackActive && wasTransientPaused && !userPausedExplicitly && currentTrack() != null) {
             resumeNative()
-          } else if (!nativePlaybackActive && (wasDucked || pausedByTransientFocus)) {
-            pausedByTransientFocus = false
-            onMediaAction?.invoke("focus_restore", null)
+          } else if (!nativePlaybackActive) {
+            if (wasDucked) {
+              onMediaAction?.invoke("focus_restore", null)
+            }
+            if (wasTransientPaused) {
+              onMediaAction?.invoke("focus_resume", null)
+            }
           }
         }
       }
@@ -1938,7 +1944,7 @@ class VesperMediaService : Service() {
   }
 
   private fun requestAudioFocus() {
-    val wantsPauseWhenDucked = resolveFocusMode() == "pause"
+    val wantsPauseWhenDucked = false
     val res = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       if (audioFocusRequest == null || audioFocusBuiltForPause != wantsPauseWhenDucked) {
         audioFocusRequest?.let { prev ->
@@ -1954,11 +1960,11 @@ class VesperMediaService : Service() {
               .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
               .build()
           )
-          .setWillPauseWhenDucked(wantsPauseWhenDucked)
+          .setWillPauseWhenDucked(false)
           .setAcceptsDelayedFocusGain(true)
           .setOnAudioFocusChangeListener(audioFocusListener, mainHandler)
           .build()
-        audioFocusBuiltForPause = wantsPauseWhenDucked
+        audioFocusBuiltForPause = false
       }
       audioFocusRequest?.let { audioManager.requestAudioFocus(it) } ?: AudioManager.AUDIOFOCUS_REQUEST_FAILED
     } else {

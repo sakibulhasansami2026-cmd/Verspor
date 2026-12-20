@@ -12,6 +12,7 @@ import { FullLyricsModal } from './components/FullLyricsModal';
 import { GlassVolumeOverlay } from './components/GlassVolumeOverlay';
 import { HomeView } from './components/HomeView';
 import { LibraryView } from './components/LibraryView';
+import { LiquidGlassFilter } from './components/LiquidGlassFilter';
 import { LyricsSyncEditorModal } from './components/LyricsSyncEditorModal';
 import { MiniPlayer } from './components/MiniPlayer';
 import { NowPlayingView } from './components/NowPlayingView';
@@ -588,6 +589,8 @@ export default function App() {
       glassOutlines: theme.glassOutlines,
     });
     root.classList.toggle('vesper-android-webview', hasNativePlaybackEngine());
+    root.dataset.glassOutlines = String(Boolean(theme.glassOutlines));
+    root.dataset.activeSection = activeSection;
     root.style.setProperty('--vesper-glass-outline-alpha', String(glassTokens.outlineAlpha));
     root.style.setProperty('--vesper-ui-scale', `${theme.interfaceScalePct}%`);
     root.style.setProperty(
@@ -640,6 +643,7 @@ export default function App() {
     theme.animationSpeedPct,
     theme.interfaceScalePct,
     effectiveAccent,
+    activeSection,
   ]);
 
   // Debounced persistence to localStorage so playback ticks never block the main thread
@@ -1551,9 +1555,10 @@ export default function App() {
           setIsPlaying(false);
           vesperAudio.setPlayingState(false, currentTrackRef.current, dspRef.current, activeDacRef.current);
         }
-      } else if (action === 'focus_restore') {
+      } else if (action === 'focus_restore' || action === 'focus_resume') {
         vesperAudio.setFocusDuckFactor(1.0);
         if (pausedByWebFocus && !isPlayingRef.current) {
+          pausedByWebFocus = false;
           onPlay();
         }
       } else if (action === 'pause' || action === 'stop') onPause();
@@ -3268,6 +3273,7 @@ export default function App() {
           : undefined
       }
     >
+      <LiquidGlassFilter />
       {splashVisible && <SplashScreen onComplete={() => setSplashVisible(false)} />}
 
       {/* Warm Tube radial filament glow (zero-lag CSS gradient) */}

@@ -335,7 +335,7 @@ export function AmbientBackdrop({
 
   if (backgroundStyle === 'wallpaper' && customWallpaperDataUrl) {
     return (
-      <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
+      <div aria-hidden="true" data-vesper-backdrop="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden transition-opacity duration-300">
         <img src={customWallpaperDataUrl} alt="" className="h-full w-full object-cover" />
         <div
           className="absolute inset-0"
@@ -351,7 +351,7 @@ export function AmbientBackdrop({
 
   if (backgroundStyle === 'mesh-wave') {
     return (
-      <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
+      <div aria-hidden="true" data-vesper-backdrop="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden transition-opacity duration-300">
         <canvas
           ref={canvasRef}
           className="vesper-canvas-mesh h-full w-full block"
@@ -392,7 +392,7 @@ export function AmbientBackdrop({
   const alphaMid = isLight ? '52' : isAmoled ? '3c' : '48';
 
   return (
-    <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
+    <div aria-hidden="true" data-vesper-backdrop="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden transition-opacity duration-300">
       <div
         className="absolute -inset-8 transition-[opacity,transform] duration-700 ease-out"
         style={{

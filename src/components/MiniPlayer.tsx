@@ -60,8 +60,8 @@ export const MiniPlayer = memo(function MiniPlayer({
     : isWalkman
     ? 'fixed bottom-[calc(66px+env(safe-area-inset-bottom,0px))] md:bottom-4 left-0 right-0 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 overflow-hidden border-t-2 md:border-2 md:rounded-lg border-[var(--theme-border)] bg-[var(--theme-surface)] shadow-lg'
     : isMatcha
-    ? 'vesper-glass vesper-glass-floating fixed bottom-[calc(76px+env(safe-area-inset-bottom,0px))] md:bottom-4 left-3 right-3 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 rounded-[28px]'
-    : 'vesper-glass vesper-glass-floating fixed bottom-[calc(76px+env(safe-area-inset-bottom,0px))] md:bottom-4 left-3 right-3 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 rounded-[26px] md:rounded-full';
+    ? 'vesper-glass vesper-glass-floating fixed bottom-[calc(74px+env(safe-area-inset-bottom,0px))] md:bottom-4 left-3 right-3 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 rounded-[28px]'
+    : 'vesper-glass vesper-glass-floating fixed bottom-[calc(74px+env(safe-area-inset-bottom,0px))] md:bottom-4 left-3 right-3 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 rounded-full';
 
   const artShapeClass =
     isObsidian || isWalkman
@@ -74,7 +74,7 @@ export const MiniPlayer = memo(function MiniPlayer({
       ? 'rounded-xl'
       : isMatcha
       ? 'rounded-2xl'
-      : 'rounded-xl md:rounded-full';
+      : 'rounded-full';
 
   const playBtnShapeClass =
     isObsidian || isWalkman
@@ -89,20 +89,8 @@ export const MiniPlayer = memo(function MiniPlayer({
 
   return (
     <aside aria-label="Mini player" className={containerClass}>
-      <div className="overflow-hidden rounded-[inherit]">
-        {/* Progress indicator hairline */}
-        <div className={`${isMaterial ? 'h-[3px]' : 'h-[2.5px]'} w-full bg-slate-900/[0.08] dark:bg-white/[0.08]`}>
-          <div
-            className="h-full transition-all duration-300"
-            style={{
-              width: `${progressPct}%`,
-              backgroundColor: accentColor,
-              boxShadow: minimalUi ? undefined : `0 0 10px ${accentColor}99`,
-            }}
-          />
-        </div>
-
-        <div className="flex items-center justify-between gap-2 md:gap-4 px-3 md:px-4 py-2">
+      <div className="relative z-10 overflow-hidden rounded-[inherit]">
+        <div className={`flex items-center justify-between gap-2 md:gap-4 ${isGlassTheme ? 'px-2.5 md:px-3.5 py-1.5' : 'px-3 md:px-4 py-2'}`}>
         <button
           type="button"
           onClick={onOpenNowPlaying}
@@ -180,7 +168,7 @@ export const MiniPlayer = memo(function MiniPlayer({
               isMaterial
                 ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
                 : isGlassTheme
-                ? ({ '--vesper-btn-tint': accentColor, color: accentInkColor } as CSSProperties)
+                ? undefined
                 : {
                     backgroundColor: accentColor,
                     color: accentInkColor,
@@ -191,14 +179,14 @@ export const MiniPlayer = memo(function MiniPlayer({
               isMaterial
                 ? 'border border-[var(--mat-border)]'
                 : isGlassTheme
-                ? 'vesper-liquid-btn-accent'
+                ? 'text-slate-900 dark:text-white md:vesper-liquid-btn'
                 : ''
             }`}
           >
             {isPlaying ? (
-              <Pause className="h-4 w-4 fill-current" aria-hidden="true" />
+              <Pause className={`${isGlassTheme ? 'h-[20px] w-[20px]' : 'h-4 w-4'} fill-current`} aria-hidden="true" />
             ) : (
-              <Play className="h-4 w-4 fill-current ml-0.5" aria-hidden="true" />
+              <Play className={`${isGlassTheme ? 'h-[20px] w-[20px]' : 'h-4 w-4'} fill-current ml-0.5`} aria-hidden="true" />
             )}
           </button>
 
@@ -210,13 +198,27 @@ export const MiniPlayer = memo(function MiniPlayer({
               isObsidian || isWalkman
                 ? 'rounded-md border border-[var(--theme-border)] bg-[var(--theme-surface-alt)] text-slate-700 dark:text-zinc-100'
                 : isGlassTheme
-                ? 'rounded-full vesper-liquid-btn text-slate-900 dark:text-white'
+                ? 'rounded-full text-slate-900 dark:text-white md:vesper-liquid-btn hover:bg-black/5 dark:hover:bg-white/10'
                 : 'rounded-full text-slate-700 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.08]'
             } transition-colors`}
           >
-            <SkipForward className="h-4 w-4 fill-current" aria-hidden="true" />
+            <SkipForward className={`${isGlassTheme ? 'h-[19px] w-[19px]' : 'h-4 w-4'} fill-current`} aria-hidden="true" />
           </button>
         </div>
+        </div>
+
+        {/* Tucked bottom progress hairline inside the rounded capsule */}
+        <div
+          className={`${isGlassTheme ? 'mx-5 mb-0.5 h-[2px] rounded-full' : isMaterial ? 'h-[3px]' : 'h-[2px]'} bg-slate-900/[0.08] dark:bg-white/[0.10] overflow-hidden`}
+        >
+          <div
+            className="h-full rounded-full transition-all duration-300"
+            style={{
+              width: `${progressPct}%`,
+              backgroundColor: accentColor,
+              boxShadow: minimalUi ? undefined : `0 0 8px ${accentColor}aa`,
+            }}
+          />
         </div>
       </div>
     </aside>

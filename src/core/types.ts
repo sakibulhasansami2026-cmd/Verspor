@@ -354,6 +354,21 @@ export interface LibrarySettings {
   ambientSoundClarity?: AmbientSoundClarity;
   shakeToSkipEnabled?: boolean;
   shakeSensitivityPct?: number; // 10..100
+  playerMode?: 'builtin' | 'external';
+  finePlayerVolume?: boolean;
+  playAlbumsStraightThrough?: boolean;
+  autoMixAutoDuration?: boolean;
+  beatMatchingMode?: 'off' | 'standard' | 'tight';
+  podcastSkipBackSec?: 5 | 10 | 15 | 30 | 60;
+  podcastSkipForwardSec?: 10 | 15 | 30 | 45 | 60;
+  rewindOnResume?: boolean;
+  shuffleLibraryWhenEmpty?: boolean;
+  stopWhenClearedFromRecents?: boolean;
+  coverSizePct?: number; // 60..100
+  movingBackground?: boolean;
+  fullscreenAnimatedArtwork?: boolean;
+  hideStatusBarAnimatedArt?: boolean;
+  newPlaybackEngine?: boolean;
 }
 
 export interface FolderNode {

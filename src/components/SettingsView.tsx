@@ -12,6 +12,7 @@ import {
   FolderMinus,
   FolderPlus,
   HardDrive,
+  Info,
   Palette,
   RotateCcw,
   Search,
@@ -304,12 +305,12 @@ export const SettingsView = memo(function SettingsView({
         onClick: () => setSubPage('developer'),
       },
       {
-        id: 'developer-credit',
+        id: 'about',
         group: 'system' as SettingsGroupId,
-        title: 'Developer Credit',
-        subtitle: `${remoteConfig.devName} · ${remoteConfig.devStudio}`,
-        keywords: 'developer credit about studio website socials',
-        icon: Code2,
+        title: 'About',
+        subtitle: `Verspor Hi-Fi · App Guide, Info & Developer`,
+        keywords: 'about developer credit app guide info manual version license tips',
+        icon: Info,
         onClick: () => setDevCreditOpen(true),
       },
     ],
@@ -924,12 +925,12 @@ export const SettingsView = memo(function SettingsView({
 
   // MAIN SETTINGS HUB
   return (
-    <section className="mx-auto max-w-3xl space-y-5 min-w-0">
-      <div className="space-y-1">
-        <h1 className="font-display text-3xl md:text-4xl font-bold tracking-tight text-slate-900 dark:text-zinc-50">
+    <section className="mx-auto max-w-2xl space-y-5 pb-10 min-w-0">
+      <div className="space-y-1 px-1">
+        <h1 className="font-display text-3xl md:text-4xl font-bold tracking-tight text-slate-900 dark:text-white">
           Settings
         </h1>
-        <p className="text-xs text-slate-500 dark:text-zinc-400">
+        <p className="text-[13px] text-slate-500 dark:text-[#8e8e93]">
           Customize theme, lossless playback, equalizers, storage &amp; backups.
         </p>
       </div>
@@ -937,7 +938,7 @@ export const SettingsView = memo(function SettingsView({
       {/* Universal Settings Search */}
       <div className="relative">
         <Search
-          className="pointer-events-none absolute left-4 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-zinc-400"
+          className="pointer-events-none absolute left-4 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-slate-400 dark:text-[#8e8e93]"
           aria-hidden="true"
         />
         <input
@@ -945,11 +946,11 @@ export const SettingsView = memo(function SettingsView({
           aria-label="Search settings"
           value={settingsQuery}
           onChange={(e) => setSettingsQuery(e.target.value)}
-          placeholder="Search settings (e.g. blur, EQ, lyrics, backup)"
-          className={`h-12 w-full rounded-full pl-11 pr-11 text-sm text-slate-900 dark:text-zinc-100 placeholder:text-slate-500 dark:placeholder:text-zinc-400 focus:outline-2 ${
+          placeholder="Search settings"
+          className={`h-11 w-full rounded-full pl-11 pr-11 text-[15px] text-slate-900 dark:text-white placeholder:text-slate-500 dark:placeholder:text-[#8e8e93] focus:outline-2 ${
             isMaterial
               ? 'border border-[var(--mat-border)]'
-              : 'vesper-glass border border-slate-200/80 dark:border-white/[0.1]'
+              : 'bg-black/[0.06] dark:bg-[#1c1c1e] ring-1 ring-black/[0.04] dark:ring-white/[0.06]'
           }`}
           style={isMaterial ? { backgroundColor: 'var(--mat-card)' } : undefined}
         />
@@ -966,24 +967,24 @@ export const SettingsView = memo(function SettingsView({
       </div>
 
       {visibleRows.length === 0 ? (
-        <div className="vesper-glass rounded-3xl p-8 text-center text-sm text-slate-500 dark:text-zinc-400">
+        <div className="rounded-[24px] bg-white dark:bg-[#1c1c1e] p-8 text-center text-sm text-slate-500 dark:text-[#8e8e93]">
           No settings match "{settingsQuery}".
         </div>
       ) : (
-        <div className="space-y-5">
+        <div className="space-y-6">
           {HUB_GROUPS.map((grp) => {
             const groupRows = visibleRows.filter((r) => r.group === grp.id);
             if (groupRows.length === 0) return null;
             return (
-              <div key={grp.id} className="space-y-2">
-                <h2 className="px-1.5 text-xs font-semibold text-slate-500 dark:text-zinc-400">
+              <div key={grp.id} className="space-y-1.5">
+                <h2 className="px-4 text-[14px] font-medium text-slate-500 dark:text-[#8e8e93]">
                   {grp.label}
                 </h2>
                 <div
-                  className={`vesper-glass overflow-hidden rounded-3xl divide-y ${
+                  className={`overflow-hidden rounded-[24px] divide-y ${
                     isMaterial
-                      ? 'divide-[var(--mat-border)]'
-                      : 'divide-slate-200/70 dark:divide-white/[0.06]'
+                      ? 'bg-[var(--mat-card)] border border-[var(--mat-border)] divide-[var(--mat-border)]'
+                      : 'bg-white dark:bg-[#1c1c1e] divide-black/[0.06] dark:divide-white/[0.065]'
                   }`}
                 >
                   {groupRows.map((row) => {
@@ -994,31 +995,31 @@ export const SettingsView = memo(function SettingsView({
                         type="button"
                         data-testid={`settings-row-${row.id}`}
                         onClick={row.onClick}
-                        className="flex w-full min-h-[64px] items-center justify-between gap-3 px-5 py-3.5 text-left hover:bg-slate-50 dark:hover:bg-white/[0.04]"
+                        className="flex w-full min-h-[62px] items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.03]"
                       >
                         <div className="flex items-center gap-3.5 min-w-0">
                           <div
-                            className={`flex h-10 w-10 shrink-0 items-center justify-center ${
-                              isMaterial ? 'rounded-full border border-[var(--mat-border)]' : 'rounded-2xl'
+                            className={`flex h-9 w-9 shrink-0 items-center justify-center ${
+                              isMaterial ? 'rounded-full border border-[var(--mat-border)]' : 'rounded-xl'
                             }`}
                             style={
                               isMaterial
                                 ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
-                                : { backgroundColor: `${accentColor}22`, color: accentColor }
+                                : { backgroundColor: `${accentColor}1f`, color: accentColor }
                             }
                           >
-                            <Icon className="h-5 w-5" aria-hidden="true" />
+                            <Icon className="h-[19px] w-[19px]" aria-hidden="true" />
                           </div>
                           <div className="min-w-0">
-                            <div className="text-[15px] font-medium text-slate-900 dark:text-zinc-100">
+                            <div className="text-[16px] font-medium text-slate-900 dark:text-white">
                               {row.title}
                             </div>
-                            <div className="text-xs text-slate-500 dark:text-zinc-400 truncate">
+                            <div className="text-[13px] text-slate-500 dark:text-[#8e8e93] truncate">
                               {row.subtitle}
                             </div>
                           </div>
                         </div>
-                        <ChevronRight className="h-4 w-4 text-slate-400 shrink-0" aria-hidden="true" />
+                        <ChevronRight className="h-4 w-4 shrink-0 text-slate-400 dark:text-[#636366]" aria-hidden="true" />
                       </button>
                     );
                   })}

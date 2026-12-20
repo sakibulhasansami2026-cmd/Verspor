@@ -1,5 +1,20 @@
 import { useEffect, useState } from 'react';
-import { ArrowUpRight, Check, Copy, Globe, Mail, X } from 'lucide-react';
+import {
+  ArrowUpRight,
+  BookOpen,
+  Check,
+  Copy,
+  Cpu,
+  Globe,
+  Info,
+  Mail,
+  Sliders,
+  Sparkles,
+  Usb,
+  User,
+  Volume2,
+  X,
+} from 'lucide-react';
 import { buildSocialHref, type AppRemoteConfig } from '../core/appUpdates';
 import type { AppStyle } from '../core/types';
 
@@ -11,9 +26,20 @@ interface DeveloperCreditModalProps {
   onClose: () => void;
 }
 
+type AboutTab = 'guide' | 'info' | 'developer';
+
 function InstagramIcon({ className = 'h-4 w-4' }: { className?: string }) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
       <rect x="2.5" y="2.5" width="19" height="19" rx="5.5" />
       <circle cx="12" cy="12" r="4.2" />
       <circle cx="17.5" cy="6.5" r="1" fill="currentColor" stroke="none" />
@@ -53,6 +79,7 @@ export function DeveloperCreditModal({
   accentColor,
   onClose,
 }: DeveloperCreditModalProps) {
+  const [activeTab, setActiveTab] = useState<AboutTab>('guide');
   const [copiedEmail, setCopiedEmail] = useState(false);
   const [bannerError, setBannerError] = useState(false);
   const [avatarError, setAvatarError] = useState(false);
@@ -77,7 +104,6 @@ export function DeveloperCreditModal({
   if (!open) return null;
 
   const isMaterial = appStyle === 'material';
-  const useGlassOrb = appStyle === 'mornye' || appStyle === 'midnight-matcha';
   const websiteHref = buildSocialHref('website', remoteConfig.devWebsiteUrl);
   const instagramHref = buildSocialHref('instagram', remoteConfig.devInstagram);
   const facebookHref = buildSocialHref('facebook', remoteConfig.devFacebook);
@@ -102,305 +128,399 @@ export function DeveloperCreditModal({
     <div
       role="dialog"
       aria-modal="true"
-      aria-labelledby="dev-credit-title"
-      data-testid="developer-credit-modal"
-      data-card-theme={isMaterial ? 'material' : appStyle}
+      aria-labelledby="about-modal-title"
+      data-testid="about-app-modal"
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 dark:bg-black/65 px-4 py-6 backdrop-blur-md"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4 py-6 backdrop-blur-md"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`relative w-full max-w-md overflow-hidden rounded-[28px] transition-colors ${
-          isMaterial
-            ? 'bg-[var(--mat-card)] border border-[var(--mat-border)] text-slate-900 dark:text-zinc-100'
-            : 'vesper-glass vesper-glass-modal text-slate-900 dark:text-zinc-100 shadow-2xl'
-        }`}
+        className="relative flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-[30px] border border-white/15 bg-zinc-950/90 text-white shadow-2xl backdrop-blur-3xl"
+        style={{
+          background:
+            'linear-gradient(180deg, rgba(28, 32, 44, 0.88) 0%, rgba(14, 16, 22, 0.94) 100%)',
+        }}
       >
-        {/* Ambient Crystal Glow on Glass Themes */}
-        {useGlassOrb && (
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -top-16 -right-12 h-48 w-48 rounded-full opacity-30 blur-3xl"
-            style={{ backgroundColor: accentColor }}
-          />
-        )}
-
-        {/* Top Banner Header */}
-        <div
-          className="relative h-32 sm:h-36 w-full overflow-hidden"
-          style={
-            !hasCustomBanner
-              ? isMaterial
-                ? {
-                    background: `linear-gradient(135deg, var(--mat-card-alt) 0%, var(--mat-container) 100%)`,
-                  }
-                : {
-                    background: `linear-gradient(135deg, rgba(13,16,28,0.92) 0%, ${accentColor}40 52%, rgba(99,102,241,0.34) 100%)`,
-                  }
-              : undefined
-          }
-        >
-          {hasCustomBanner && (
-            <img
-              src={remoteConfig.devBannerUrl}
-              alt=""
-              referrerPolicy="no-referrer"
-              onError={() => setBannerError(true)}
-              className="h-full w-full object-cover"
-            />
-          )}
-
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/40 via-transparent to-black/35"
-          />
-
-          <div className="absolute inset-x-4 top-3.5 flex items-center justify-between gap-2">
-            <span
-              className="rounded-full px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.14em]"
-              style={
-                isMaterial && !hasCustomBanner
-                  ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
-                  : { backgroundColor: 'rgba(10,12,18,0.52)', color: '#a7f3d0' }
-              }
-            >
-              Developer Credit
-            </span>
-
+        {/* Top Header Bar */}
+        <div className="relative shrink-0 px-5 pt-3 pb-2.5">
+          <div className="mx-auto mb-2.5 h-1 w-10 rounded-full bg-white/25" />
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <h2 id="about-modal-title" className="text-[19px] font-semibold text-white tracking-tight">
+                About Verspor Hi-Fi
+              </h2>
+              <p className="text-[12px] text-white/55 tabular-nums">
+                v{remoteConfig.latestVersionName || '2.6.0'} · Build {remoteConfig.latestVersionCode || '2604'}
+              </p>
+            </div>
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close developer credit"
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-md hover:bg-black/65 transition-colors"
+              aria-label="Close"
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-white/80 hover:bg-white/20 transition-colors"
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
-        </div>
 
-        {/* Profile Avatar + Identity */}
-        <div className="relative px-5 pb-5">
-          <div className="flex items-end justify-between gap-3">
-            <div
-              className={`-mt-10 h-20 w-20 overflow-hidden rounded-2xl border-4 shrink-0 ${
-                isMaterial
-                  ? 'border-[var(--mat-card)] bg-[var(--mat-container)]'
-                  : 'border-white/80 dark:border-zinc-900 bg-zinc-950 shadow-lg'
+          {/* Segmented Switcher */}
+          <div className="mt-3.5 flex rounded-full bg-black/35 p-1">
+            <button
+              type="button"
+              onClick={() => setActiveTab('guide')}
+              className={`flex flex-1 items-center justify-center gap-1.5 rounded-full py-1.5 text-[13px] font-semibold transition-all ${
+                activeTab === 'guide'
+                  ? 'bg-white/15 text-white shadow-sm'
+                  : 'text-white/55 hover:text-white/80'
               }`}
             >
-              <img
-                src={hasCustomAvatar ? remoteConfig.devAvatarUrl : '/assets/aistudio/Verspor_Hi-Fi_67aded97.png'}
-                alt={remoteConfig.devName}
-                referrerPolicy="no-referrer"
-                onError={() => setAvatarError(true)}
-                className="h-full w-full object-cover"
-              />
-            </div>
-
-            {remoteConfig.devStudio && (
-              <span
-                className={`mb-1 inline-flex items-center rounded-full px-3 py-1 text-[11px] font-semibold ${
-                  isMaterial ? 'border border-[var(--mat-border)]' : 'vesper-glass-subtle'
-                }`}
-                style={
-                  isMaterial
-                    ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
-                    : { color: accentColor }
-                }
-              >
-                {remoteConfig.devStudio}
-              </span>
-            )}
-          </div>
-
-          <div className="mt-3 space-y-1">
-            <h2
-              id="dev-credit-title"
-              className="font-display text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-zinc-50"
+              <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Guide</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('info')}
+              className={`flex flex-1 items-center justify-center gap-1.5 rounded-full py-1.5 text-[13px] font-semibold transition-all ${
+                activeTab === 'info'
+                  ? 'bg-white/15 text-white shadow-sm'
+                  : 'text-white/55 hover:text-white/80'
+              }`}
             >
-              {remoteConfig.devName}
-            </h2>
-            <p className="text-xs sm:text-sm font-medium">
-              <span style={{ color: accentColor }}>{remoteConfig.devRole}</span>
-              {remoteConfig.devStudio && (
-                <>
-                  <span className="mx-1.5 text-slate-400">·</span>
-                  <span className="text-slate-600 dark:text-zinc-400">{remoteConfig.devStudio}</span>
-                </>
-              )}
-            </p>
-            {remoteConfig.devBio && (
-              <p className="pt-1 text-xs leading-relaxed text-slate-600 dark:text-zinc-300">
-                {remoteConfig.devBio}
-              </p>
-            )}
+              <Info className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>App Info</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('developer')}
+              className={`flex flex-1 items-center justify-center gap-1.5 rounded-full py-1.5 text-[13px] font-semibold transition-all ${
+                activeTab === 'developer'
+                  ? 'bg-white/15 text-white shadow-sm'
+                  : 'text-white/55 hover:text-white/80'
+              }`}
+            >
+              <User className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Developer</span>
+            </button>
           </div>
+        </div>
 
-          {/* Clickable Links & Email Copy List */}
-          <div
-            className={`mt-4 overflow-hidden rounded-2xl divide-y ${
-              isMaterial
-                ? 'bg-[var(--mat-card-alt)] border border-[var(--mat-border)] divide-[var(--mat-border)]'
-                : 'vesper-glass-subtle divide-slate-200/70 dark:divide-white/[0.08]'
-            }`}
-          >
-            {websiteHref && (
-              <a
-                href={websiteHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                data-testid="dev-link-website"
-                className="flex items-center justify-between gap-3 px-3.5 py-2.5 hover:bg-black/[0.03] dark:hover:bg-white/[0.04] transition-colors"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-500/12 text-sky-500">
-                    <Globe className="h-4 w-4" aria-hidden="true" />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">
-                      Website
-                    </div>
-                    <div className="truncate text-xs sm:text-sm font-semibold text-slate-900 dark:text-zinc-100">
-                      {formatHandleLabel(remoteConfig.devWebsiteUrl)}
-                    </div>
+        {/* Scrollable Tab Body */}
+        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+          {/* TAB 1: GUIDE */}
+          {activeTab === 'guide' && (
+            <div className="space-y-3.5">
+              <div className="rounded-[22px] bg-white/[0.06] p-4 space-y-1.5">
+                <div className="flex items-center gap-2 text-[15px] font-semibold text-[#0a84ff]">
+                  <Usb className="h-4 w-4" />
+                  <span>Bit-Perfect Direct USB DAC</span>
+                </div>
+                <p className="text-[13px] leading-relaxed text-white/70">
+                  Connect any external USB-C DAC or amp. Verspor automatically activates direct
+                  hardware mode, locks the exact native sample rate (up to 384 kHz & DSD), and
+                  bypasses phone mixer resampling.
+                </p>
+              </div>
+
+              <div className="rounded-[22px] bg-white/[0.06] p-4 space-y-2">
+                <div className="flex items-center gap-2 text-[15px] font-semibold text-emerald-400">
+                  <Sparkles className="h-4 w-4" />
+                  <span>Touch & Gestures in Now Playing</span>
+                </div>
+                <ul className="space-y-1 text-[13px] leading-relaxed text-white/70 list-disc list-inside">
+                  <li><strong className="text-white">Tap Cover:</strong> Show synchronized karaoke lyrics (.lrc).</li>
+                  <li><strong className="text-white">Double-Tap Cover:</strong> Play or pause playback.</li>
+                  <li><strong className="text-white">Swipe Cover Left / Right:</strong> Skip to next or previous track.</li>
+                  <li><strong className="text-white">Bottom Seeker:</strong> Drag hairline scrubber to smoothly seek with exact timecode.</li>
+                </ul>
+              </div>
+
+              <div className="rounded-[22px] bg-white/[0.06] p-4 space-y-1.5">
+                <div className="flex items-center gap-2 text-[15px] font-semibold text-amber-400">
+                  <Cpu className="h-4 w-4" />
+                  <span>Audio Info & Authenticity Spectrum Check</span>
+                </div>
+                <p className="text-[13px] leading-relaxed text-white/70">
+                  Tap the <code className="rounded bg-white/10 px-1 py-0.5 font-mono text-[11px] text-white">≈ Lossless</code> badge
+                  under the seeker in Now Playing to open detailed audio telemetry. Tap <strong className="text-white">&ldquo;Check&rdquo;</strong> to run a live spectrum analysis that verifies whether your file is genuine lossless or a lossy MP3 transcode.
+                </p>
+              </div>
+
+              <div className="rounded-[22px] bg-white/[0.06] p-4 space-y-1.5">
+                <div className="flex items-center gap-2 text-[15px] font-semibold text-indigo-400">
+                  <Sliders className="h-4 w-4" />
+                  <span>Permanent Lyrics & Artwork Embedding</span>
+                </div>
+                <p className="text-[13px] leading-relaxed text-white/70">
+                  Open the Tag Editor via the <code className="rounded bg-white/10 px-1 py-0.5 font-mono text-[11px] text-white">···</code> menu in Now Playing. You can embed synced .lrc lyrics and album covers permanently into your music files right from your phone without re-encoding!
+                </p>
+              </div>
+
+              <div className="rounded-[22px] bg-white/[0.06] p-4 space-y-1.5">
+                <div className="flex items-center gap-2 text-[15px] font-semibold text-sky-400">
+                  <Volume2 className="h-4 w-4" />
+                  <span>Smart Audio Focus & Notification Ducking</span>
+                </div>
+                <p className="text-[13px] leading-relaxed text-white/70">
+                  Verspor integrates seamlessly with Android: when you open a video in Facebook or YouTube, playback pauses automatically. When notifications chime, it gently ducks the volume so you hear every alert.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 2: APP INFO */}
+          {activeTab === 'info' && (
+            <div className="space-y-3.5">
+              <div className="flex items-center gap-4 rounded-[22px] bg-white/[0.06] p-4">
+                <div className="h-16 w-16 shrink-0 overflow-hidden rounded-2xl bg-zinc-900 border border-white/15">
+                  <img
+                    src="/assets/aistudio/Verspor_Hi-Fi_67aded97.png"
+                    alt="Verspor Hi-Fi Logo"
+                    className="h-full w-full object-cover"
+                  />
+                </div>
+                <div>
+                  <h3 className="text-[17px] font-bold text-white">Verspor Hi-Fi</h3>
+                  <p className="text-[12px] text-white/55">FLAC-First Lossless Studio Player</p>
+                  <div className="mt-1 inline-flex items-center rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-400">
+                    Bit-Perfect Direct USB Engine
                   </div>
                 </div>
-                <ArrowUpRight className="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
-              </a>
-            )}
+              </div>
 
-            {instagramHref && (
-              <a
-                href={instagramHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                data-testid="dev-link-instagram"
-                className="flex items-center justify-between gap-3 px-3.5 py-2.5 hover:bg-black/[0.03] dark:hover:bg-white/[0.04] transition-colors"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-pink-500/12 text-pink-500">
-                    <InstagramIcon className="h-4 w-4" />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">
-                      Instagram
-                    </div>
-                    <div className="truncate text-xs sm:text-sm font-semibold text-slate-900 dark:text-zinc-100">
-                      {formatHandleLabel(remoteConfig.devInstagram)}
-                    </div>
-                  </div>
+              <div className="overflow-hidden rounded-[22px] bg-white/[0.06] divide-y divide-white/[0.07] text-[14px]">
+                <div className="flex items-center justify-between px-4 py-3">
+                  <span className="text-white/60">Version</span>
+                  <span className="font-mono text-white/90">v{remoteConfig.latestVersionName || '2.6.0'}</span>
                 </div>
-                <ArrowUpRight className="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
-              </a>
-            )}
-
-            {facebookHref && (
-              <a
-                href={facebookHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                data-testid="dev-link-facebook"
-                className="flex items-center justify-between gap-3 px-3.5 py-2.5 hover:bg-black/[0.03] dark:hover:bg-white/[0.04] transition-colors"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-500/12 text-blue-500">
-                    <FacebookIcon className="h-4 w-4" />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">
-                      Facebook
-                    </div>
-                    <div className="truncate text-xs sm:text-sm font-semibold text-slate-900 dark:text-zinc-100">
-                      {formatHandleLabel(remoteConfig.devFacebook)}
-                    </div>
-                  </div>
+                <div className="flex items-center justify-between px-4 py-3">
+                  <span className="text-white/60">Build Code</span>
+                  <span className="font-mono text-white/90">{remoteConfig.latestVersionCode || '2604'}</span>
                 </div>
-                <ArrowUpRight className="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
-              </a>
-            )}
-
-            {githubHref && (
-              <a
-                href={githubHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                data-testid="dev-link-github"
-                className="flex items-center justify-between gap-3 px-3.5 py-2.5 hover:bg-black/[0.03] dark:hover:bg-white/[0.04] transition-colors"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-500/15 text-slate-700 dark:text-zinc-200">
-                    <GitHubIcon className="h-4 w-4" />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">
-                      GitHub
-                    </div>
-                    <div className="truncate text-xs sm:text-sm font-semibold text-slate-900 dark:text-zinc-100">
-                      {formatHandleLabel(remoteConfig.devGithub)}
-                    </div>
-                  </div>
+                <div className="flex items-center justify-between px-4 py-3">
+                  <span className="text-white/60">Audio Engine</span>
+                  <span className="text-right text-white/90">Verspor PCM 32-bit Float</span>
                 </div>
-                <ArrowUpRight className="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
-              </a>
-            )}
+                <div className="flex items-center justify-between px-4 py-3">
+                  <span className="text-white/60">Hardware USB Driver</span>
+                  <span className="text-right text-white/90">Direct UAC2 Passthrough</span>
+                </div>
+                <div className="flex items-center justify-between px-4 py-3">
+                  <span className="text-white/60">Supported Codecs</span>
+                  <span className="text-right text-white/90">FLAC, WAV, ALAC, DSD, OPUS, MP3</span>
+                </div>
+                <div className="flex items-center justify-between px-4 py-3">
+                  <span className="text-white/60">Target Android</span>
+                  <span className="text-right text-white/90">Android 15 (API 35)</span>
+                </div>
+                <div className="flex items-center justify-between px-4 py-3">
+                  <span className="text-white/60">Privacy Policy</span>
+                  <span className="text-right text-emerald-400 font-medium">100% Offline & Local-First</span>
+                </div>
+              </div>
 
-            {remoteConfig.devEmail && (
-              <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
-                <a
-                  href={`mailto:${remoteConfig.devEmail}`}
-                  className="flex items-center gap-3 min-w-0 flex-1"
-                >
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/12 text-emerald-500">
-                    <Mail className="h-4 w-4" aria-hidden="true" />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="text-[11px] font-medium text-slate-500 dark:text-zinc-400">
-                      Email
-                    </div>
-                    <div className="truncate text-xs sm:text-sm font-semibold text-slate-900 dark:text-zinc-100">
-                      {remoteConfig.devEmail}
-                    </div>
-                  </div>
-                </a>
+              <div className="rounded-[22px] bg-white/[0.06] p-4 text-[13px] leading-relaxed text-white/65">
+                Verspor Hi-Fi does not collect, transmit, or monetize any user data, track history, or library contents. All tags, lyrics, spectrum analysis, and DSP calculations execute 100% locally on your device.
+              </div>
+            </div>
+          )}
 
-                <button
-                  type="button"
-                  onClick={() => void handleCopyEmail()}
-                  data-testid="dev-copy-email"
-                  className={`inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold transition-colors ${
-                    isMaterial
-                      ? 'border border-[var(--mat-border)]'
-                      : 'border border-slate-200/80 dark:border-white/[0.12] bg-white/70 dark:bg-white/[0.06] text-slate-800 dark:text-zinc-100 hover:bg-white dark:hover:bg-white/[0.12]'
-                  }`}
+          {/* TAB 3: DEVELOPER */}
+          {activeTab === 'developer' && (
+            <div className="space-y-4">
+              {/* Profile Card */}
+              <div className="relative overflow-hidden rounded-[24px] bg-white/[0.06] border border-white/10">
+                <div
+                  className="h-28 w-full"
                   style={
-                    isMaterial
-                      ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
-                      : undefined
+                    hasCustomBanner
+                      ? undefined
+                      : {
+                          background: `linear-gradient(135deg, rgba(16,20,32,0.95) 0%, ${accentColor}40 50%, rgba(99,102,241,0.30) 100%)`,
+                        }
                   }
                 >
-                  {copiedEmail ? (
-                    <>
-                      <Check className="h-3.5 w-3.5 text-emerald-500" aria-hidden="true" />
-                      <span>Copied</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Copy</span>
-                    </>
+                  {hasCustomBanner && (
+                    <img
+                      src={remoteConfig.devBannerUrl}
+                      alt=""
+                      onError={() => setBannerError(true)}
+                      className="h-full w-full object-cover"
+                    />
                   )}
-                </button>
-              </div>
-            )}
-          </div>
+                </div>
 
-          {/* Studio & Platform Footer */}
-          <div className="mt-4 flex items-center justify-between text-[11px] font-medium text-slate-500 dark:text-zinc-400 px-1">
-            <span>{remoteConfig.devStudio}</span>
-            <span>{remoteConfig.devFooterLabel}</span>
-          </div>
+                <div className="relative px-5 pb-5">
+                  <div className="flex items-end justify-between gap-3">
+                    <div className="-mt-10 h-20 w-20 shrink-0 overflow-hidden rounded-2xl border-4 border-zinc-900 bg-zinc-950 shadow-xl">
+                      <img
+                        src={hasCustomAvatar ? remoteConfig.devAvatarUrl : '/assets/aistudio/Verspor_Hi-Fi_67aded97.png'}
+                        alt={remoteConfig.devName}
+                        onError={() => setAvatarError(true)}
+                        className="h-full w-full object-cover"
+                      />
+                    </div>
+                    {remoteConfig.devStudio && (
+                      <span className="mb-1 rounded-full bg-white/10 px-3 py-1 text-[11px] font-semibold text-[#0a84ff]">
+                        {remoteConfig.devStudio}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="mt-3 space-y-1">
+                    <h3 className="text-xl font-bold text-white tracking-tight">
+                      {remoteConfig.devName || 'Sakibul Hasan Sami'}
+                    </h3>
+                    <p className="text-[13px] font-medium text-white/65">
+                      <span className="text-[#0a84ff]">{remoteConfig.devRole || 'Lead Developer & Audio Architect'}</span>
+                      {remoteConfig.devStudio && (
+                        <>
+                          <span className="mx-1.5 text-white/30">·</span>
+                          <span>{remoteConfig.devStudio}</span>
+                        </>
+                      )}
+                    </p>
+                    {remoteConfig.devBio && (
+                      <p className="pt-1.5 text-[13px] leading-relaxed text-white/70">
+                        {remoteConfig.devBio}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Social Links & Contact */}
+              <div className="overflow-hidden rounded-[22px] bg-white/[0.06] divide-y divide-white/[0.07]">
+                {remoteConfig.devEmail && (
+                  <div className="flex items-center justify-between gap-3 px-4 py-3">
+                    <a
+                      href={`mailto:${remoteConfig.devEmail}`}
+                      className="flex items-center gap-3 min-w-0 flex-1"
+                    >
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400">
+                        <Mail className="h-4 w-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-[11px] text-white/50">Email</div>
+                        <div className="truncate text-[13px] font-semibold text-white">
+                          {remoteConfig.devEmail}
+                        </div>
+                      </div>
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyEmail()}
+                      className="inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-full bg-white/10 px-3 text-[12px] font-semibold text-white hover:bg-white/20 transition-colors"
+                    >
+                      {copiedEmail ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 text-emerald-400" />
+                          <span>Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5" />
+                          <span>Copy</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                )}
+
+                {websiteHref && (
+                  <a
+                    href={websiteHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-white/[0.04] transition-colors"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-500/15 text-sky-400">
+                        <Globe className="h-4 w-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-[11px] text-white/50">Website</div>
+                        <div className="truncate text-[13px] font-semibold text-white">
+                          {formatHandleLabel(remoteConfig.devWebsiteUrl)}
+                        </div>
+                      </div>
+                    </div>
+                    <ArrowUpRight className="h-4 w-4 text-white/40" />
+                  </a>
+                )}
+
+                {facebookHref && (
+                  <a
+                    href={facebookHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-white/[0.04] transition-colors"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-500/15 text-blue-400">
+                        <FacebookIcon className="h-4 w-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-[11px] text-white/50">Facebook</div>
+                        <div className="truncate text-[13px] font-semibold text-white">
+                          {formatHandleLabel(remoteConfig.devFacebook)}
+                        </div>
+                      </div>
+                    </div>
+                    <ArrowUpRight className="h-4 w-4 text-white/40" />
+                  </a>
+                )}
+
+                {instagramHref && (
+                  <a
+                    href={instagramHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-white/[0.04] transition-colors"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-pink-500/15 text-pink-400">
+                        <InstagramIcon className="h-4 w-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-[11px] text-white/50">Instagram</div>
+                        <div className="truncate text-[13px] font-semibold text-white">
+                          {formatHandleLabel(remoteConfig.devInstagram)}
+                        </div>
+                      </div>
+                    </div>
+                    <ArrowUpRight className="h-4 w-4 text-white/40" />
+                  </a>
+                )}
+
+                {githubHref && (
+                  <a
+                    href={githubHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-white/[0.04] transition-colors"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-500/20 text-white">
+                        <GitHubIcon className="h-4 w-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-[11px] text-white/50">GitHub</div>
+                        <div className="truncate text-[13px] font-semibold text-white">
+                          {formatHandleLabel(remoteConfig.devGithub)}
+                        </div>
+                      </div>
+                    </div>
+                    <ArrowUpRight className="h-4 w-4 text-white/40" />
+                  </a>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>
   );
 }
+
+// Alias export for backward compatibility
+export const AboutAppModal = DeveloperCreditModal;

@@ -345,7 +345,7 @@ export const TopBar = memo(function TopBar({
       ) : (
         <nav
           aria-label="Mobile navigation"
-          className={`vesper-glass vesper-glass-floating fixed bottom-[calc(0.625rem+env(safe-area-inset-bottom,0px))] left-3 right-3 z-40 grid h-[60px] grid-cols-4 items-center gap-1 ${
+          className={`vesper-glass vesper-glass-floating fixed bottom-[calc(0.55rem+env(safe-area-inset-bottom,0px))] left-3 right-3 z-40 grid h-[58px] grid-cols-4 items-center gap-1 ${
             isMatcha ? 'rounded-[28px]' : 'rounded-full'
           } px-1.5 py-1 md:hidden`}
         >
@@ -358,25 +358,17 @@ export const TopBar = memo(function TopBar({
                 type="button"
                 onClick={() => onNavigate(item.id)}
                 aria-current={active ? 'page' : undefined}
-                style={
-                  active
-                    ? isMatcha
-                      ? { color: accentColor, backgroundColor: `${accentColor}20` }
-                      : { color: accentColor }
-                    : undefined
-                }
-                className={`flex h-full min-h-[46px] flex-col items-center justify-center gap-0.5 ${
+                style={active ? { color: accentColor } : undefined}
+                className={`relative z-10 flex h-full min-h-[44px] flex-col items-center justify-center gap-0.5 ${
                   isMatcha ? 'rounded-[22px]' : 'rounded-full'
-                } text-[11px] font-medium whitespace-nowrap transition-all ${
+                } text-[10.5px] font-medium whitespace-nowrap transition-all duration-200 ${
                   active
-                    ? isMatcha
-                      ? 'vesper-liquid-pill font-semibold'
-                      : 'vesper-liquid-pill font-semibold'
-                    : 'text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-white'
+                    ? 'vesper-nav-active-lens font-semibold'
+                    : 'text-slate-700 dark:text-white/85 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
-                <Icon className="h-[19px] w-[19px]" aria-hidden="true" />
-                <span>{item.label}</span>
+                <Icon className={`h-[19px] w-[19px] transition-transform duration-200 ${active ? 'scale-105' : ''}`} aria-hidden="true" />
+                <span className="leading-none">{item.label}</span>
               </button>
             );
           })}

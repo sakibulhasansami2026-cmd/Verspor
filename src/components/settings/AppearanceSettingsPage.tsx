@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import {
   ArrowDown,
-  ArrowLeft,
   ArrowUp,
   Check,
   ChevronRight,
@@ -37,6 +36,13 @@ import type {
   ThemeSettings,
   VisualizerMode,
 } from '../../core/types';
+import {
+  IosDottedSlider,
+  IosGroup,
+  IosPageHeader,
+  IosSectionTitle,
+  IosSwitch,
+} from './IosSettingsPrimitives';
 
 interface AppearanceSettingsPageProps {
   settings: LibrarySettings;
@@ -231,21 +237,8 @@ export function AppearanceSettingsPage({
   const showFont = sectionTab === 'all' || sectionTab === 'font';
 
   return (
-    <section className="mx-auto max-w-3xl space-y-5 min-w-0">
-      <div className="space-y-2">
-        <button
-          type="button"
-          onClick={onBack}
-          className="inline-flex min-h-[44px] items-center gap-1 rounded-full pr-3 text-sm font-medium hover:opacity-80"
-          style={{ color: accentColor }}
-        >
-          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-          <span>Settings</span>
-        </button>
-        <h1 className="font-display text-3xl font-bold tracking-tight text-slate-900 dark:text-zinc-50">
-          Appearance
-        </h1>
-      </div>
+    <section className="mx-auto max-w-2xl space-y-5 pb-10 min-w-0">
+      <IosPageHeader title="Appearance" onBack={onBack} />
 
       {/* Category Filter Bar */}
       <div
@@ -786,154 +779,128 @@ export function AppearanceSettingsPage({
       {showGlass && (
         <div className="space-y-5">
           {supportsGlass && (
-            <div className="space-y-2.5">
-              <div className="px-1.5 text-xs font-semibold text-slate-500 dark:text-zinc-400">
-                Glass Surface
-              </div>
-              <div className="vesper-glass rounded-3xl p-5 space-y-4">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
-                      Glass Finish &amp; Clarity
+            <div className="space-y-1.5">
+              <IosSectionTitle>Glass Surface</IosSectionTitle>
+              <IosGroup>
+                <div className="p-4 space-y-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-[16px] font-medium text-slate-900 dark:text-white">
+                        Glass clarity
+                      </div>
+                      <p className="mt-0.5 text-[13px] text-slate-500 dark:text-[#8e8e93]">
+                        Adjust transparency in Verspor menus and navigation. Text contrast is preserved.
+                      </p>
                     </div>
-                    <p className="text-xs text-slate-500 dark:text-zinc-400">
-                      Choose iPhone-style Liquid Glass blur or zero-blur Pure Transparent crystal glass.
-                    </p>
-                  </div>
-                  <span
-                    className="shrink-0 font-mono text-xs font-semibold tabular-nums"
-                    style={{ color: accentColor }}
-                  >
-                    {theme.glassClarityPct}%
-                  </span>
-                </div>
-
-                {/* Single Clean Two-Mode Glass Selector (no duplicate switch!) */}
-                <div className="grid grid-cols-2 gap-1.5 rounded-2xl bg-slate-900/[0.05] dark:bg-white/[0.06] p-1">
-                  <button
-                    type="button"
-                    onClick={() => onUpdateTheme({ alwaysUseBlur: true })}
-                    style={theme.alwaysUseBlur ? { backgroundColor: accentColor, color: '#ffffff' } : undefined}
-                    className={`min-h-[44px] rounded-xl px-3 text-xs font-semibold transition-colors ${
-                      theme.alwaysUseBlur
-                        ? 'shadow-sm'
-                        : 'text-slate-600 dark:text-zinc-300 hover:bg-white/40 dark:hover:bg-white/[0.06]'
-                    }`}
-                  >
-                    Liquid Glass (Blur)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onUpdateTheme({ alwaysUseBlur: false })}
-                    style={!theme.alwaysUseBlur ? { backgroundColor: accentColor, color: '#ffffff' } : undefined}
-                    className={`min-h-[44px] rounded-xl px-3 text-xs font-semibold transition-colors ${
-                      !theme.alwaysUseBlur
-                        ? 'shadow-sm'
-                        : 'text-slate-600 dark:text-zinc-300 hover:bg-white/40 dark:hover:bg-white/[0.06]'
-                    }`}
-                  >
-                    Pure Transparent (Clear)
-                  </button>
-                </div>
-
-                <div
-                  className="relative overflow-hidden rounded-2xl p-2.5"
-                  style={{
-                    background: `linear-gradient(120deg, ${accentColor} 0%, #0d9488 48%, #9333ea 100%)`,
-                  }}
-                >
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute -right-4 -top-5 h-16 w-16 rounded-full bg-white/45"
-                  />
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute left-10 bottom-0 h-10 w-24 rounded-full bg-amber-300/50"
-                  />
-                  <div
-                    className={`relative flex items-center justify-between rounded-xl px-4 py-3 ${
-                      previewMode === 'light' ? 'text-slate-900' : 'text-white'
-                    }`}
-                    style={{
-                      background: theme.alwaysUseBlur
-                        ? `linear-gradient(148deg, ${
-                            previewMode === 'light' ? 'rgba(255,255,255,0.42)' : 'rgba(255,255,255,0.18)'
-                          } 0%, rgba(255,255,255,0.03) 36%, rgba(255,255,255,0.09) 100%), linear-gradient(145deg, ${glassPreviewTokens.topRgba} 0%, ${glassPreviewTokens.midRgba} 50%, ${glassPreviewTokens.bottomRgba} 100%)`
-                        : `linear-gradient(145deg, ${glassPreviewTokens.topRgba} 0%, ${glassPreviewTokens.midRgba} 52%, ${glassPreviewTokens.bottomRgba} 100%)`,
-                      border: theme.glassOutlines
-                        ? `1px solid ${
-                            previewMode === 'light'
-                              ? `rgba(255, 255, 255, ${Math.min(0.9, glassPreviewTokens.outlineAlpha + 0.32)})`
-                              : `rgba(255, 255, 255, ${glassPreviewTokens.outlineAlpha})`
-                          }`
-                        : '1px solid transparent',
-                      boxShadow: theme.alwaysUseBlur
-                        ? previewMode === 'light'
-                          ? 'inset 0 1px 0 0 rgba(255,255,255,0.92), inset 0 -1px 0 0 rgba(255,255,255,0.38)'
-                          : 'inset 0 1px 0.5px 0 rgba(255,255,255,0.44), inset 0 -1px 0 0 rgba(255,255,255,0.10)'
-                        : undefined,
-                      backdropFilter: theme.alwaysUseBlur
-                        ? `blur(${glassPreviewTokens.blurPx}px) saturate(215%) contrast(1.04) brightness(1.05)`
-                        : 'none',
-                      WebkitBackdropFilter: theme.alwaysUseBlur
-                        ? `blur(${glassPreviewTokens.blurPx}px) saturate(215%) contrast(1.04) brightness(1.05)`
-                        : 'none',
-                      transform: 'translateZ(0)',
-                    }}
-                  >
                     <span
-                      className={`text-sm font-semibold ${
-                        previewMode === 'light' && (!theme.alwaysUseBlur || theme.glassClarityPct > 65)
-                          ? 'text-white drop-shadow-sm'
-                          : ''
-                      }`}
-                    >
-                      {theme.alwaysUseBlur ? `${styleDescriptor.label} · Liquid Glass` : `${styleDescriptor.label} · Clear`}
-                    </span>
-                    <span
-                      className={`font-mono text-xs tabular-nums ${
-                        previewMode === 'light' && (!theme.alwaysUseBlur || theme.glassClarityPct > 65)
-                          ? 'text-white drop-shadow-sm'
-                          : ''
-                      }`}
+                      className="shrink-0 font-mono text-[13px] font-semibold tabular-nums"
+                      style={{ color: accentColor }}
                     >
                       {theme.glassClarityPct}%
-                      {theme.alwaysUseBlur ? ` · Blur ${glassPreviewTokens.blurPx}px` : ' · No Blur'}
                     </span>
                   </div>
-                </div>
 
-                <div className="space-y-1">
-                  <input
-                    type="range"
-                    aria-label="Glass transparency"
-                    min={0}
-                    max={100}
-                    step={2}
-                    value={theme.glassClarityPct}
-                    onChange={(e) => onUpdateTheme({ glassClarityPct: Number(e.target.value) })}
-                    className="vesper-slider w-full"
-                  />
-                  <div className="flex justify-between text-[11px] text-slate-500 dark:text-zinc-400">
-                    <span>{theme.alwaysUseBlur ? 'Dense Frost (0%)' : 'Light Tint (0%)'}</span>
-                    <span>{theme.alwaysUseBlur ? 'Sheer Liquid (100%)' : '100% Crystal Clear'}</span>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between gap-3 border-t border-slate-200/70 dark:border-white/[0.06] pt-4">
-                  <div className="min-w-0">
-                    <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">Glass outlines</div>
-                    <div className="text-xs text-slate-500 dark:text-zinc-400">
-                      Show subtle specular borders around Verspor glass surfaces
+                  {/* Live Optical Refraction Capsule Preview (mirrors reference video) */}
+                  <div
+                    className="relative overflow-hidden rounded-2xl p-3"
+                    style={{
+                      background:
+                        'linear-gradient(115deg, #2563eb 0%, #0ea5e9 34%, #f59e0b 78%, #d97706 100%)',
+                    }}
+                  >
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -right-5 -top-6 h-20 w-20 rounded-full bg-white/40"
+                    />
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute left-14 -bottom-4 h-14 w-28 rounded-full bg-amber-200/45"
+                    />
+                    <div
+                      className={`relative flex items-center justify-between rounded-full px-4 py-3 ${
+                        theme.alwaysUseBlur ? 'vesper-glass-floating' : ''
+                      } ${previewMode === 'light' ? 'text-slate-900' : 'text-white'}`}
+                      style={
+                        !theme.alwaysUseBlur
+                          ? {
+                              background: `linear-gradient(145deg, ${glassPreviewTokens.topRgba} 0%, ${glassPreviewTokens.midRgba} 52%, ${glassPreviewTokens.bottomRgba} 100%)`,
+                              border: theme.glassOutlines
+                                ? `1px solid rgba(255, 255, 255, ${glassPreviewTokens.outlineAlpha})`
+                                : '1px solid transparent',
+                              backdropFilter: 'none',
+                              WebkitBackdropFilter: 'none',
+                            }
+                          : undefined
+                      }
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Music className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        <span className="text-sm font-semibold truncate drop-shadow-sm">
+                          Verspor
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2.5 shrink-0">
+                        <span
+                          className="rounded-full px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums text-white"
+                          style={{ backgroundColor: accentColor }}
+                        >
+                          {theme.glassClarityPct}%
+                        </span>
+                        <Play className="h-4 w-4 fill-current drop-shadow-sm" aria-hidden="true" />
+                      </div>
                     </div>
                   </div>
-                  <GreenSwitch
+
+                  <div className="space-y-1">
+                    <IosDottedSlider
+                      ariaLabel="Glass transparency"
+                      min={0}
+                      max={100}
+                      step={2}
+                      value={theme.glassClarityPct}
+                      dots={17}
+                      leftLabel="Tinted"
+                      rightLabel="Clear"
+                      onChange={(val) => onUpdateTheme({ glassClarityPct: val })}
+                    />
+                    <p className="pt-1 text-[12px] text-slate-500 dark:text-[#8e8e93]">
+                      Very clear glass may use more power and feel less smooth on older devices. Lower clarity if needed.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+                  <div className="min-w-0">
+                    <div className="text-[16px] font-medium text-slate-900 dark:text-white">
+                      Full Liquid Glass
+                    </div>
+                    <div className="mt-0.5 text-[13px] text-slate-500 dark:text-[#8e8e93]">
+                      Refract the backdrop behind the navigation bar and mini player on supported renderers.
+                    </div>
+                  </div>
+                  <IosSwitch
+                    checked={theme.alwaysUseBlur}
+                    label="Full Liquid Glass"
+                    onToggle={() => onUpdateTheme({ alwaysUseBlur: !theme.alwaysUseBlur })}
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+                  <div className="min-w-0">
+                    <div className="text-[16px] font-medium text-slate-900 dark:text-white">
+                      Glass outlines
+                    </div>
+                    <div className="mt-0.5 text-[13px] text-slate-500 dark:text-[#8e8e93]">
+                      Show decorative edges around Verspor glass. Turning this off keeps blur and refraction.
+                    </div>
+                  </div>
+                  <IosSwitch
                     checked={theme.glassOutlines}
                     label="Glass outlines"
                     onToggle={() => onUpdateTheme({ glassOutlines: !theme.glassOutlines })}
                   />
                 </div>
-              </div>
+              </IosGroup>
             </div>
           )}
 
