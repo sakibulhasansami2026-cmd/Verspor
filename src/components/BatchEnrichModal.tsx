@@ -148,12 +148,12 @@ export function BatchEnrichModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4 backdrop-blur-md"
+      className="vesper-glass-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Missing Album Art and Auto-Lyrics Fetcher"
     >
-      <div className="w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl border border-slate-200 dark:border-white/[0.12] bg-white dark:bg-[#101219] p-5 sm:p-6 shadow-2xl space-y-5">
+      <div className="vesper-glass vesper-glass-modal w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl border p-5 sm:p-6 space-y-5 text-slate-900 dark:text-zinc-100">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <div

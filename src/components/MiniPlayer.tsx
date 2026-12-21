@@ -1,4 +1,4 @@
-import { memo, type CSSProperties } from 'react';
+import { memo } from 'react';
 import { Pause, Play, SkipForward, Volume2 } from 'lucide-react';
 import { formatDuration, formatOutputRoute } from '../core/libraryEngine';
 import type { AppStyle, DacDeviceProfile, DspSettings, Track } from '../core/types';
@@ -47,21 +47,22 @@ export const MiniPlayer = memo(function MiniPlayer({
   const isNordic = appStyle === 'nordic-paper';
   const isMatcha = appStyle === 'midnight-matcha';
   const isWalkman = appStyle === 'walkman-retro';
-  const isGlassTheme = appStyle === 'mornye' || isMatcha;
+
+  const isGlass = !isMaterial && !isWarmTube && !isObsidian && !isNordic && !isWalkman;
 
   const containerClass = isMaterial
-    ? 'fixed bottom-[calc(74px+env(safe-area-inset-bottom,0px))] md:bottom-4 left-2.5 right-2.5 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 overflow-hidden rounded-[22px] border border-[var(--mat-border-strong)] bg-[var(--mat-card)] shadow-lg'
+    ? 'fixed bottom-[calc(74px+env(safe-area-inset-bottom,0px))] left-2.5 right-2.5 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 overflow-hidden rounded-[22px] border border-[var(--mat-border-strong)] bg-[var(--mat-card)] shadow-lg'
     : isWarmTube
-    ? 'fixed bottom-[calc(68px+env(safe-area-inset-bottom,0px))] md:bottom-4 left-0 right-0 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 overflow-hidden border-t md:border md:rounded-[18px] border-[var(--theme-border-strong)] bg-[var(--theme-surface)] shadow-xl'
+    ? 'fixed bottom-[calc(68px+env(safe-area-inset-bottom,0px))] left-0 right-0 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 overflow-hidden border-t md:border md:rounded-[18px] border-[var(--theme-border-strong)] bg-[var(--theme-surface)] shadow-xl'
     : isObsidian
-    ? 'fixed bottom-[calc(64px+env(safe-area-inset-bottom,0px))] md:bottom-4 left-0 right-0 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 overflow-hidden border-t md:border md:rounded-lg border-[var(--theme-border)] bg-[var(--theme-surface)]'
+    ? 'fixed bottom-[calc(64px+env(safe-area-inset-bottom,0px))] left-0 right-0 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 overflow-hidden border-t md:border md:rounded-lg border-[var(--theme-border)] bg-[var(--theme-surface)]'
     : isNordic
-    ? 'fixed bottom-[calc(64px+env(safe-area-inset-bottom,0px))] md:bottom-4 left-0 right-0 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 overflow-hidden border-t md:border md:rounded-xl border-[var(--theme-border)] bg-[var(--theme-surface)]'
+    ? 'fixed bottom-[calc(64px+env(safe-area-inset-bottom,0px))] left-0 right-0 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 overflow-hidden border-t md:border md:rounded-xl border-[var(--theme-border)] bg-[var(--theme-surface)]'
     : isWalkman
-    ? 'fixed bottom-[calc(66px+env(safe-area-inset-bottom,0px))] md:bottom-4 left-0 right-0 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 overflow-hidden border-t-2 md:border-2 md:rounded-lg border-[var(--theme-border)] bg-[var(--theme-surface)] shadow-lg'
+    ? 'fixed bottom-[calc(66px+env(safe-area-inset-bottom,0px))] left-0 right-0 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 overflow-hidden border-t-2 md:border-2 md:rounded-lg border-[var(--theme-border)] bg-[var(--theme-surface)] shadow-lg'
     : isMatcha
-    ? 'vesper-glass vesper-glass-floating fixed bottom-[calc(74px+env(safe-area-inset-bottom,0px))] md:bottom-4 left-3 right-3 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 rounded-[28px]'
-    : 'vesper-glass vesper-glass-floating fixed bottom-[calc(74px+env(safe-area-inset-bottom,0px))] md:bottom-4 left-3 right-3 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 rounded-full';
+    ? 'vesper-glass vesper-glass-floating vesper-glass-dock vesper-miniplayer-dock fixed bottom-[calc(80px+env(safe-area-inset-bottom,0px))] left-3.5 right-3.5 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-[440px] md:-translate-x-1/2 overflow-hidden rounded-full transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]'
+    : 'vesper-glass vesper-glass-floating vesper-glass-dock vesper-miniplayer-dock fixed bottom-[calc(80px+env(safe-area-inset-bottom,0px))] left-3.5 right-3.5 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-[440px] md:-translate-x-1/2 overflow-hidden rounded-full transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]';
 
   const artShapeClass =
     isObsidian || isWalkman
@@ -72,9 +73,7 @@ export const MiniPlayer = memo(function MiniPlayer({
       ? 'rounded-2xl'
       : isWarmTube
       ? 'rounded-xl'
-      : isMatcha
-      ? 'rounded-2xl'
-      : 'rounded-full';
+      : 'rounded-[11px]';
 
   const playBtnShapeClass =
     isObsidian || isWalkman
@@ -89,8 +88,14 @@ export const MiniPlayer = memo(function MiniPlayer({
 
   return (
     <aside aria-label="Mini player" className={containerClass}>
-      <div className="relative z-10 overflow-hidden rounded-[inherit]">
-        <div className={`flex items-center justify-between gap-2 md:gap-4 ${isGlassTheme ? 'px-2.5 md:px-3.5 py-1.5' : 'px-3 md:px-4 py-2'}`}>
+      {isGlass && (
+        <div aria-hidden="true" className="vesper-miniplayer-scrim pointer-events-none absolute inset-0 z-0" />
+      )}
+      <div
+        className={`relative z-10 flex items-center justify-between gap-2.5 md:gap-3.5 ${
+          isGlass ? 'pl-2.5 pr-2 md:pl-3 md:pr-2.5 py-[7px]' : 'px-3 md:px-4 py-2'
+        }`}
+      >
         <button
           type="button"
           onClick={onOpenNowPlaying}
@@ -101,13 +106,27 @@ export const MiniPlayer = memo(function MiniPlayer({
             title={track.album}
             dominantColor={track.dominantColor}
             size="sm"
-            className={`h-10 w-10 shrink-0 shadow-md shadow-black/20 ring-1 ring-black/5 dark:ring-white/15 ${artShapeClass}`}
+            className={`${isGlass ? 'h-9 w-9' : 'h-11 w-11'} shrink-0 shadow-sm shadow-black/35 ring-1 ring-white/20 ${
+              isGlass ? 'rounded-[9px]' : artShapeClass
+            }`}
           />
           <div className="min-w-0 flex-1">
-            <div className="truncate font-display text-xs md:text-sm font-semibold text-slate-900 dark:text-zinc-100">
+            <div
+              className={`truncate font-display ${
+                isGlass
+                  ? 'text-[13.5px] leading-tight tracking-[-0.01em] text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.58)]'
+                  : 'text-xs md:text-sm text-slate-900 dark:text-zinc-100'
+              } font-semibold`}
+            >
               {track.title}
             </div>
-            <div className="truncate text-[11px] md:text-xs text-slate-500 dark:text-zinc-400">
+            <div
+              className={`truncate ${
+                isGlass
+                  ? 'mt-[1px] text-[11.5px] leading-tight text-white/85 drop-shadow-[0_1px_2px_rgba(0,0,0,0.52)]'
+                  : 'text-[11px] md:text-xs text-slate-500 dark:text-zinc-400'
+              }`}
+            >
               {track.artist}
               {!minimalUi && (
                 <span className="hidden md:inline font-mono">
@@ -118,17 +137,19 @@ export const MiniPlayer = memo(function MiniPlayer({
           </div>
         </button>
 
-        <div className="flex items-center gap-1.5 md:gap-2 shrink-0">
+        <div className="flex items-center gap-1 md:gap-1.5 shrink-0">
           {!minimalUi && (
-            <UsbHqBadge
-              compact
-              dac={dac}
-              dsp={dsp}
-              track={track}
-              usbDacConnected={usbDacConnected}
-              accentColor={accentColor}
-              onClick={onOpenDac}
-            />
+            <span className={isGlass ? 'hidden sm:inline-flex' : 'inline-flex'}>
+              <UsbHqBadge
+                compact
+                dac={dac}
+                dsp={dsp}
+                track={track}
+                usbDacConnected={usbDacConnected}
+                accentColor={accentColor}
+                onClick={onOpenDac}
+              />
+            </span>
           )}
 
           {!minimalUi && (
@@ -152,7 +173,7 @@ export const MiniPlayer = memo(function MiniPlayer({
               } px-3 font-mono text-xs tabular-nums text-slate-800 dark:text-zinc-100 ${
                 isMaterial
                   ? 'border border-[var(--mat-border)] bg-[var(--mat-card-alt)] hover:opacity-90'
-                  : 'border border-slate-200 dark:border-white/[0.1] bg-slate-100/80 dark:bg-white/[0.06] hover:bg-slate-200/70 dark:hover:bg-white/[0.12]'
+                  : 'vesper-glass-subtle vesper-press hover:brightness-105'
               }`}
             >
               <Volume2 className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
@@ -167,7 +188,7 @@ export const MiniPlayer = memo(function MiniPlayer({
             style={
               isMaterial
                 ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
-                : isGlassTheme
+                : isGlass
                 ? undefined
                 : {
                     backgroundColor: accentColor,
@@ -175,18 +196,16 @@ export const MiniPlayer = memo(function MiniPlayer({
                     boxShadow: minimalUi ? undefined : `0 6px 16px -6px ${accentColor}aa`,
                   }
             }
-            className={`vesper-press flex h-10 w-10 items-center justify-center ${playBtnShapeClass} hover:opacity-95 ${
-              isMaterial
-                ? 'border border-[var(--mat-border)]'
-                : isGlassTheme
-                ? 'text-slate-900 dark:text-white md:vesper-liquid-btn'
-                : ''
-            }`}
+            className={`flex items-center justify-center ${
+              isGlass
+                ? 'h-9 w-9 rounded-full text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.50)] hover:bg-white/[0.12] active:scale-90 transition-transform'
+                : `h-10 w-10 ${playBtnShapeClass} hover:opacity-95 vesper-press`
+            } ${isMaterial ? 'border border-[var(--mat-border)]' : ''}`}
           >
             {isPlaying ? (
-              <Pause className={`${isGlassTheme ? 'h-[20px] w-[20px]' : 'h-4 w-4'} fill-current`} aria-hidden="true" />
+              <Pause className={isGlass ? 'h-[19px] w-[19px] fill-current' : 'h-4 w-4 fill-current'} aria-hidden="true" />
             ) : (
-              <Play className={`${isGlassTheme ? 'h-[20px] w-[20px]' : 'h-4 w-4'} fill-current ml-0.5`} aria-hidden="true" />
+              <Play className={isGlass ? 'h-[19px] w-[19px] fill-current ml-0.5' : 'h-4 w-4 fill-current ml-0.5'} aria-hidden="true" />
             )}
           </button>
 
@@ -194,32 +213,44 @@ export const MiniPlayer = memo(function MiniPlayer({
             type="button"
             onClick={onNext}
             aria-label="Skip to next track"
-            className={`flex h-9 w-9 md:h-10 md:w-10 items-center justify-center ${
+            className={`flex items-center justify-center ${
               isObsidian || isWalkman
-                ? 'rounded-md border border-[var(--theme-border)] bg-[var(--theme-surface-alt)] text-slate-700 dark:text-zinc-100'
-                : isGlassTheme
-                ? 'rounded-full text-slate-900 dark:text-white md:vesper-liquid-btn hover:bg-black/5 dark:hover:bg-white/10'
-                : 'rounded-full text-slate-700 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.08]'
+                ? 'h-10 w-10 rounded-md border border-[var(--theme-border)] bg-[var(--theme-surface-alt)] text-slate-700 dark:text-zinc-100'
+                : isGlass
+                ? 'h-9 w-9 rounded-full text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.50)] hover:bg-white/[0.12] active:scale-90 transition-transform'
+                : 'h-10 w-10 rounded-full text-slate-700 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.08]'
             } transition-colors`}
           >
-            <SkipForward className={`${isGlassTheme ? 'h-[19px] w-[19px]' : 'h-4 w-4'} fill-current`} aria-hidden="true" />
+            {isGlass ? (
+              <svg viewBox="0 0 28 18" fill="currentColor" className="h-[15px] w-[22px]" aria-hidden="true">
+                <path d="M1.5 2.2c0-1 1.1-1.6 1.9-1l10 6.8c.7.5.7 1.5 0 2l-10 6.8c-.8.6-1.9 0-1.9-1V2.2z" />
+                <path d="M13.5 2.2c0-1 1.1-1.6 1.9-1l10 6.8c.7.5.7 1.5 0 2l-10 6.8c-.8.6-1.9 0-1.9-1V2.2z" />
+              </svg>
+            ) : (
+              <SkipForward className="h-4 w-4 fill-current" aria-hidden="true" />
+            )}
           </button>
         </div>
-        </div>
+      </div>
 
-        {/* Tucked bottom progress hairline inside the rounded capsule */}
+      {/* Bottom progress hairline */}
+      <div
+        className={`relative z-10 ${
+          isGlass
+            ? 'mx-5 mb-[1.5px] h-[1.5px] rounded-full bg-white/[0.16]'
+            : isMaterial
+            ? 'h-[3px] bg-slate-900/[0.08] dark:bg-white/[0.12]'
+            : 'h-[2px] bg-slate-900/[0.08] dark:bg-white/[0.12]'
+        } overflow-hidden`}
+      >
         <div
-          className={`${isGlassTheme ? 'mx-5 mb-0.5 h-[2px] rounded-full' : isMaterial ? 'h-[3px]' : 'h-[2px]'} bg-slate-900/[0.08] dark:bg-white/[0.10] overflow-hidden`}
-        >
-          <div
-            className="h-full rounded-full transition-all duration-300"
-            style={{
-              width: `${progressPct}%`,
-              backgroundColor: accentColor,
-              boxShadow: minimalUi ? undefined : `0 0 8px ${accentColor}aa`,
-            }}
-          />
-        </div>
+          className={`h-full transition-all duration-300 ${isGlass ? 'rounded-full' : ''}`}
+          style={{
+            width: `${progressPct}%`,
+            backgroundColor: isGlass ? `var(--lg-accent, ${accentColor})` : accentColor,
+            boxShadow: isGlass || minimalUi ? undefined : `0 0 8px ${accentColor}`,
+          }}
+        />
       </div>
     </aside>
   );

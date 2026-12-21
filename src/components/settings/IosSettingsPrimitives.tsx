@@ -14,12 +14,12 @@ export function IosPageHeader({
   rightSlot?: React.ReactNode;
 }) {
   return (
-    <header className="sticky top-0 z-20 -mx-2 flex h-14 items-center justify-between px-2 bg-[#f2f2f7]/88 dark:bg-[#000000]/80 backdrop-blur-lg">
+    <header className="vesper-ios-sticky-header sticky top-0 z-20 -mx-2 flex h-14 items-center justify-between px-2">
       <button
         type="button"
         onClick={onBack}
         aria-label="Back to Settings"
-        className="vesper-ios-back-btn flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-slate-900 dark:text-white transition-transform active:scale-95"
+        className="vesper-ios-back-btn vesper-liquid-btn flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-slate-900 dark:text-white transition-transform active:scale-95"
       >
         <ChevronLeft className="h-5 w-5 -ml-0.5 stroke-[2.2]" aria-hidden="true" />
       </button>
@@ -54,7 +54,7 @@ export function IosGroup({
 }) {
   return (
     <div
-      className={`overflow-hidden rounded-[24px] bg-white dark:bg-[#1c1c1e] divide-y divide-black/[0.06] dark:divide-white/[0.065] shadow-[0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-none ${className}`}
+      className={`vesper-ios-group overflow-hidden rounded-[26px] bg-white dark:bg-white/[0.05] divide-y divide-black/[0.06] dark:divide-white/[0.07] shadow-[0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-none ${className}`}
     >
       {children}
     </div>
@@ -129,7 +129,7 @@ export function IosSegmented<T extends string | number>({
     <div
       role="group"
       aria-label={ariaLabel}
-      className="grid w-full items-center gap-0.5 rounded-full bg-black/[0.06] dark:bg-[#141416] p-[3px] ring-1 ring-black/[0.04] dark:ring-white/[0.06]"
+      className="vesper-ios-segmented grid w-full items-center gap-0.5 rounded-full bg-black/[0.06] dark:bg-[#141416] p-[3px] ring-1 ring-black/[0.04] dark:ring-white/[0.08]"
       style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}
     >
       {options.map((opt) => {
@@ -142,7 +142,7 @@ export function IosSegmented<T extends string | number>({
             onClick={() => onChange(opt.id)}
             className={`min-h-[38px] rounded-full px-2 text-[13px] font-medium transition-all duration-150 ${
               active
-                ? 'bg-white dark:bg-[#3a3a3c] text-slate-900 dark:text-white shadow-[0_1px_4px_rgba(0,0,0,0.22)]'
+                ? 'vesper-ios-segmented-active bg-white dark:bg-[#3a3a3c] text-slate-900 dark:text-white shadow-[0_1px_4px_rgba(0,0,0,0.22)]'
                 : 'text-slate-600 dark:text-[#d1d1d6] hover:text-slate-900 dark:hover:text-white'
             }`}
           >
@@ -190,10 +190,10 @@ export function IosDottedSlider({
       >
         {/* Background track */}
         <div className="relative h-[5px] w-full overflow-hidden rounded-full bg-black/[0.12] dark:bg-[#3a3a3c]">
-          {/* Active iOS blue track fill */}
+          {/* Active accent track fill */}
           <div
-            className="absolute inset-y-0 left-0 rounded-full bg-[#0a84ff]"
-            style={{ width: `${pct}%` }}
+            className="absolute inset-y-0 left-0 rounded-full"
+            style={{ width: `${pct}%`, backgroundColor: 'var(--lg-accent, #0a84ff)' }}
           />
           {/* Subtle discrete dot markers along the track */}
           <div className="pointer-events-none absolute inset-0 flex items-center justify-between px-1.5">
@@ -274,7 +274,11 @@ export function IosCheckRow({
         )}
       </div>
       {selected && (
-        <Check className="h-[18px] w-[18px] shrink-0 text-[#0a84ff] stroke-[2.6]" aria-hidden="true" />
+        <Check
+          className="h-[18px] w-[18px] shrink-0 stroke-[2.6]"
+          style={{ color: 'var(--lg-accent, #0a84ff)' }}
+          aria-hidden="true"
+        />
       )}
     </button>
   );
@@ -344,8 +348,9 @@ export function IosPickerRow<T extends string | number>({
                 <div className="min-w-0">
                   <div
                     className={`text-[14px] font-medium ${
-                      active ? 'text-[#0a84ff]' : 'text-slate-800 dark:text-[#e5e5ea]'
+                      active ? '' : 'text-slate-800 dark:text-[#e5e5ea]'
                     }`}
+                    style={active ? { color: 'var(--lg-accent, #0a84ff)' } : undefined}
                   >
                     {opt.label}
                   </div>
@@ -353,7 +358,13 @@ export function IosPickerRow<T extends string | number>({
                     <div className="text-[12px] text-slate-500 dark:text-[#8e8e93]">{opt.desc}</div>
                   )}
                 </div>
-                {active && <Check className="h-4 w-4 shrink-0 text-[#0a84ff]" aria-hidden="true" />}
+                {active && (
+                  <Check
+                    className="h-4 w-4 shrink-0"
+                    style={{ color: 'var(--lg-accent, #0a84ff)' }}
+                    aria-hidden="true"
+                  />
+                )}
               </button>
             );
           })}

@@ -385,7 +385,7 @@ export function StoryRecapModal({
       role="dialog"
       aria-modal="true"
       aria-label="Your 2026 in Music Story Recap"
-      className="fixed inset-0 z-[80] flex items-center justify-center bg-black/92 sm:p-4 md:p-6 backdrop-blur-xl select-none"
+      className="vesper-glass-backdrop fixed inset-0 z-[80] flex items-center justify-center sm:p-4 md:p-6 select-none"
     >
       {/* Hidden SVG clipPath definition for the scalloped artist spotlight */}
       <svg width="0" height="0" className="absolute pointer-events-none" aria-hidden="true">
@@ -402,7 +402,7 @@ export function StoryRecapModal({
         onClick={goPrev}
         disabled={slideIndex === 0}
         aria-label="Previous story slide"
-        className="hidden md:flex mr-4 h-12 w-12 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20 disabled:opacity-25 transition-colors"
+        className="vesper-liquid-btn hidden md:flex mr-4 h-12 w-12 items-center justify-center rounded-full text-white disabled:opacity-25"
       >
         <ChevronLeft className="h-6 w-6" aria-hidden="true" />
       </button>

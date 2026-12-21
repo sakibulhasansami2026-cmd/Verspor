@@ -1286,11 +1286,10 @@ export const HomeView = memo(function HomeView({
               onClick={onTogglePlay}
               aria-label={isPlaying ? 'Pause' : 'Resume'}
               style={{
-                backgroundColor: accentColor,
+                '--vesper-btn-tint': accentColor,
                 color: accentInkColor,
-                boxShadow: isMinimalUi ? undefined : `0 8px 22px -6px ${accentColor}99`,
-              }}
-              className="vesper-press flex h-12 w-12 sm:h-13 sm:w-13 shrink-0 items-center justify-center rounded-full hover:opacity-95"
+              } as React.CSSProperties}
+              className="vesper-liquid-btn-accent flex h-12 w-12 sm:h-13 sm:w-13 shrink-0 items-center justify-center rounded-full hover:opacity-95"
             >
               {isPlaying ? (
                 <Pause className="h-5 w-5 fill-current" aria-hidden="true" />
@@ -1324,7 +1323,7 @@ export const HomeView = memo(function HomeView({
                 type="button"
                 onClick={() => onPlayAlbum(alb.tracks)}
                 aria-label={`Play ${alb.album} by ${alb.artist}`}
-                className="vesper-press group relative w-[140px] sm:w-[156px] md:w-auto shrink-0 aspect-square overflow-hidden rounded-[22px] text-left shadow-lg shadow-black/20 dark:shadow-black/45 ring-1 ring-black/5 dark:ring-white/10 focus-visible:outline-2"
+                className="vesper-press group relative w-[140px] sm:w-[156px] md:w-auto shrink-0 aspect-square overflow-hidden rounded-[22px] text-left shadow-xl shadow-black/30 dark:shadow-black/55 ring-1 ring-white/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.28)] focus-visible:outline-2"
                 style={{ backgroundColor: alb.dominantColor }}
               >
                 <AlbumCover
@@ -1483,7 +1482,7 @@ export const HomeView = memo(function HomeView({
             type="button"
             onClick={onOpenSearch}
             aria-label="Open search"
-            className="vesper-glass-subtle flex h-10 w-10 items-center justify-center rounded-full text-slate-700 dark:text-zinc-200 hover:bg-white dark:hover:bg-white/[0.12]"
+            className="vesper-liquid-btn flex h-10 w-10 items-center justify-center rounded-full text-slate-800 dark:text-white"
           >
             <Search className="h-[18px] w-[18px]" aria-hidden="true" />
           </button>
@@ -1491,7 +1490,7 @@ export const HomeView = memo(function HomeView({
             type="button"
             onClick={onOpenSettings}
             aria-label="Open settings"
-            className="vesper-glass-subtle flex h-10 w-10 items-center justify-center rounded-full hover:bg-white dark:hover:bg-white/[0.12]"
+            className="vesper-liquid-btn flex h-10 w-10 items-center justify-center rounded-full"
             style={{ color: accentColor }}
           >
             <Settings2 className="h-[18px] w-[18px]" aria-hidden="true" />
@@ -1501,7 +1500,7 @@ export const HomeView = memo(function HomeView({
 
       {/* First-Launch Storage Permission & Auto-Scan Strip */}
       {(!storagePermissionGranted || localTrackCount === 0) && (
-        <div className="vesper-glass-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 rounded-2xl px-4 py-3.5">
+        <div className="vesper-glass flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 rounded-[24px] px-4 py-3.5">
           <div className="min-w-0 space-y-1">
             <div className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
               {savedFolderLabel ? `Connected: ${savedFolderLabel}` : 'Load Device Music & Storage Permission'}
@@ -1516,7 +1515,7 @@ export const HomeView = memo(function HomeView({
               type="button"
               disabled={isScanning}
               onClick={onPickAudioFiles}
-              className="inline-flex min-h-[38px] shrink-0 items-center gap-2 rounded-full border border-slate-200 dark:border-white/[0.12] bg-white/70 dark:bg-white/[0.06] px-3.5 text-xs font-semibold text-slate-800 dark:text-zinc-100 hover:bg-white dark:hover:bg-white/[0.12] disabled:opacity-60"
+              className="vesper-liquid-btn inline-flex min-h-[38px] shrink-0 items-center gap-2 rounded-full px-3.5 text-xs font-semibold text-slate-800 dark:text-zinc-100 disabled:opacity-60"
             >
               <span>Select Audio Files</span>
             </button>

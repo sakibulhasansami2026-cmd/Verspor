@@ -215,7 +215,7 @@ export function SignalChainMeter({
   };
 
   return (
-    <div className={`rounded-2xl border border-slate-200 dark:border-white/[0.1] bg-white/75 dark:bg-white/[0.04] backdrop-blur-xl ${compact ? 'p-3.5 space-y-3' : 'p-4 space-y-4'}`}>
+    <div className={`vesper-glass rounded-2xl ${compact ? 'p-3.5 space-y-3' : 'p-4 space-y-4'}`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Activity className="h-4 w-4 shrink-0" style={{ color: accentColor }} aria-hidden="true" />
@@ -243,7 +243,7 @@ export function SignalChainMeter({
           return (
             <div
               key={stage.id}
-              className="relative rounded-xl border border-slate-200/80 dark:border-white/[0.08] bg-slate-50/80 dark:bg-black/25 p-2.5"
+              className="vesper-glass-subtle relative rounded-xl p-2.5"
             >
               <div className="flex items-center justify-between gap-1.5 mb-1">
                 <div className="flex items-center gap-1.5 min-w-0">

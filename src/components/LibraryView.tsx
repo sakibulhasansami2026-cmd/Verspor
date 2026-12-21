@@ -622,14 +622,14 @@ export const LibraryView = memo(function LibraryView({
         </div>
       ) : effectiveTab === 'hub' ? (
         <div className="space-y-3">
-          <div className="flex items-center justify-end gap-1.5">
+          <div className="flex items-center justify-end gap-2">
             <button
               type="button"
               disabled={isScanning}
               onClick={onScanLocalFolder}
               aria-label="Scan local music folder"
               title="Scan Music Folder"
-              className="flex h-10 w-10 items-center justify-center rounded-full hover:bg-slate-100 dark:hover:bg-white/[0.08] transition-colors"
+              className="vesper-liquid-btn flex h-10 w-10 items-center justify-center rounded-full"
               style={{ color: accentColor }}
             >
               {isScanning ? (
@@ -644,7 +644,7 @@ export const LibraryView = memo(function LibraryView({
               onClick={onNavigateSearch}
               aria-label="Search library"
               title="Search Library"
-              className="flex h-10 w-10 items-center justify-center rounded-full hover:bg-slate-100 dark:hover:bg-white/[0.08] transition-colors"
+              className="vesper-liquid-btn flex h-10 w-10 items-center justify-center rounded-full"
               style={{ color: accentColor }}
             >
               <Search className="h-5 w-5" aria-hidden="true" />
@@ -656,7 +656,7 @@ export const LibraryView = memo(function LibraryView({
               onClick={onPickAudioFiles}
               aria-label="Add audio files"
               title="Select Audio Files"
-              className="flex h-10 w-10 items-center justify-center rounded-full hover:bg-slate-100 dark:hover:bg-white/[0.08] transition-colors"
+              className="vesper-liquid-btn flex h-10 w-10 items-center justify-center rounded-full"
               style={{ color: accentColor }}
             >
               <FileAudio className="h-5 w-5" aria-hidden="true" />
@@ -668,7 +668,7 @@ export const LibraryView = memo(function LibraryView({
                 onClick={() => setMenuOpen((o) => !o)}
                 aria-expanded={menuOpen}
                 aria-label="More library tools"
-                className="flex h-10 w-10 items-center justify-center rounded-full text-slate-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-white/[0.08]"
+                className="vesper-liquid-btn flex h-10 w-10 items-center justify-center rounded-full text-slate-700 dark:text-white"
               >
                 <MoreVertical className="h-5 w-5" aria-hidden="true" />
               </button>
@@ -799,13 +799,13 @@ export const LibraryView = memo(function LibraryView({
       ) : (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2 min-w-0">
+            <div className="flex items-center gap-2.5 min-w-0">
               <button
                 type="button"
                 onClick={() => onChangeTab('hub')}
                 aria-label="Back to Library hub"
                 style={{ color: accentColor }}
-                className="inline-flex min-h-[40px] items-center gap-1 rounded-full pr-3 pl-1 text-sm font-medium hover:bg-slate-100 dark:hover:bg-white/[0.08]"
+                className="vesper-liquid-btn inline-flex h-10 items-center gap-1 rounded-full pr-3.5 pl-2.5 text-sm font-medium"
               >
                 <ArrowLeft className="h-4 w-4" aria-hidden="true" />
                 <span>Library</span>
@@ -815,7 +815,7 @@ export const LibraryView = memo(function LibraryView({
               </h1>
             </div>
 
-            <div className="flex flex-nowrap overflow-x-auto no-scrollbar items-center gap-1 rounded-full border border-slate-200/80 dark:border-white/[0.08] bg-white/75 dark:bg-white/[0.04] p-1 max-w-full">
+            <div className="vesper-ios-segmented flex flex-nowrap overflow-x-auto no-scrollbar items-center gap-1 rounded-full border border-slate-200/80 dark:border-white/[0.08] p-1 max-w-full">
               {HUB_MENU_ITEMS.map((item) => {
                 const active = effectiveTab === item.id;
                 return (
@@ -823,9 +823,11 @@ export const LibraryView = memo(function LibraryView({
                     key={item.id}
                     type="button"
                     onClick={() => onChangeTab(item.id)}
-                    style={active ? { backgroundColor: accentColor, color: accentInkColor } : undefined}
-                    className={`min-h-[34px] rounded-full px-3 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
-                      active ? '' : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100'
+                    style={active ? { color: accentColor } : undefined}
+                    className={`min-h-[34px] rounded-full px-3 text-xs font-medium whitespace-nowrap shrink-0 transition-all ${
+                      active
+                        ? 'vesper-ios-segmented-active font-semibold'
+                        : 'text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-white'
                     }`}
                   >
                     {item.label}
@@ -838,15 +840,15 @@ export const LibraryView = memo(function LibraryView({
       )}
 
       {(statusMessage || scanStatusNotice) && (
-        <div className="rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.04] px-4 py-2.5 text-xs text-slate-700 dark:text-zinc-300">
+        <div className="vesper-glass rounded-2xl px-4 py-2.5 text-xs text-slate-700 dark:text-zinc-200">
           {statusMessage || scanStatusNotice}
         </div>
       )}
 
       {/* MORNYE HUB VIEW */}
       {!isMaterial && effectiveTab === 'hub' && (
-        <div className="space-y-7">
-          <div className="divide-y divide-slate-200/70 dark:divide-white/[0.08] border-y border-slate-200/70 dark:border-white/[0.08]">
+        <div className="space-y-6">
+          <div className="vesper-ios-group overflow-hidden rounded-[26px] divide-y divide-slate-200/70 dark:divide-white/[0.07]">
             {HUB_MENU_ITEMS.map((item) => {
               const Icon = item.icon;
               return (
@@ -854,15 +856,20 @@ export const LibraryView = memo(function LibraryView({
                   key={item.id}
                   type="button"
                   onClick={() => onChangeTab(item.id)}
-                  className="flex w-full min-h-[54px] items-center justify-between gap-3 px-2 py-3 text-left hover:bg-slate-50 dark:hover:bg-white/[0.04] transition-colors"
+                  className="relative z-[2] flex w-full min-h-[58px] items-center justify-between gap-3 px-4 py-3 text-left hover:bg-white/[0.04] active:bg-white/[0.07] transition-colors"
                 >
-                  <div className="flex items-center gap-4 min-w-0">
-                    <Icon className="h-5 w-5 shrink-0" style={{ color: accentColor }} aria-hidden="true" />
-                    <span className="font-display text-lg font-medium text-slate-900 dark:text-zinc-100">
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <span
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ring-1 ring-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]"
+                      style={{ backgroundColor: `${accentColor}24`, color: accentColor }}
+                    >
+                      <Icon className="h-[19px] w-[19px]" aria-hidden="true" />
+                    </span>
+                    <span className="font-display text-[17px] font-medium text-slate-900 dark:text-white">
                       {item.label}
                     </span>
                   </div>
-                  <ChevronRight className="h-4 w-4 text-slate-400 dark:text-zinc-500 shrink-0" aria-hidden="true" />
+                  <ChevronRight className="h-4 w-4 text-slate-400 dark:text-zinc-400 shrink-0" aria-hidden="true" />
                 </button>
               );
             })}
@@ -1947,8 +1954,8 @@ export const LibraryView = memo(function LibraryView({
 
       {/* CREATE PLAYLIST MODAL */}
       {isCreatePlaylistOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="vesper-glass w-full max-w-md max-h-[85vh] flex flex-col rounded-3xl p-5 shadow-2xl border border-white/20 dark:border-white/10 bg-white/95 dark:bg-[#121420]/95">
+        <div className="vesper-glass-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
+          <div className="vesper-glass vesper-glass-modal w-full max-w-md max-h-[85vh] flex flex-col rounded-3xl p-5">
             <div className="flex items-center justify-between pb-3 border-b border-slate-200/80 dark:border-white/[0.08]">
               <div className="flex items-center gap-2">
                 <ListPlus className="h-5 w-5" style={{ color: accentColor }} aria-hidden="true" />
@@ -1975,7 +1982,7 @@ export const LibraryView = memo(function LibraryView({
                   value={newPlaylistName}
                   onChange={(e) => setNewPlaylistName(e.target.value)}
                   placeholder="e.g. Audiophile Favorites, Night Drive..."
-                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-white/[0.12] bg-slate-50 dark:bg-white/[0.06] text-sm text-slate-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className="vesper-glass-input w-full min-h-[44px] px-3.5 rounded-xl text-sm text-slate-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
               </div>
 
@@ -2004,7 +2011,7 @@ export const LibraryView = memo(function LibraryView({
                     value={playlistSearchQuery}
                     onChange={(e) => setPlaylistSearchQuery(e.target.value)}
                     placeholder="Search tracks to add..."
-                    className="w-full min-h-[36px] pl-9 pr-3 rounded-lg border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-white/[0.04] text-xs text-slate-900 dark:text-zinc-100 focus:outline-none"
+                    className="vesper-glass-input w-full min-h-[36px] pl-9 pr-3 rounded-lg text-xs text-slate-900 dark:text-zinc-100 focus:outline-none"
                   />
                 </div>
                 <div className="max-h-56 overflow-y-auto space-y-1 pr-1 divide-y divide-slate-100 dark:divide-white/[0.04]">
@@ -2090,8 +2097,8 @@ export const LibraryView = memo(function LibraryView({
 
       {/* ADD TRACK TO PLAYLIST MODAL */}
       {trackToAddToPlaylist && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="vesper-glass w-full max-w-sm rounded-3xl p-5 shadow-2xl border border-white/20 dark:border-white/10 bg-white/95 dark:bg-[#121420]/95">
+        <div className="vesper-glass-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
+          <div className="vesper-glass vesper-glass-modal w-full max-w-sm rounded-3xl p-5">
             <div className="flex items-center justify-between pb-3 border-b border-slate-200/80 dark:border-white/[0.08]">
               <div>
                 <h3 className="font-display text-base font-bold text-slate-900 dark:text-zinc-100">
@@ -2169,9 +2176,9 @@ export const LibraryView = memo(function LibraryView({
           role="dialog"
           aria-modal="true"
           aria-label="Duplicate Track Cleaner"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200"
+          className="vesper-glass-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 animate-in fade-in duration-200"
         >
-          <div className="vesper-glass vesper-glass-modal w-full max-w-xl max-h-[85vh] flex flex-col rounded-3xl p-5 shadow-2xl border border-white/20 dark:border-white/10">
+          <div className="vesper-glass vesper-glass-modal w-full max-w-xl max-h-[85vh] flex flex-col rounded-3xl p-5 border">
             <div className="flex items-center justify-between gap-3 pb-3 border-b border-slate-200/80 dark:border-white/[0.08]">
               <div>
                 <h3 className="font-display text-lg font-bold text-slate-900 dark:text-zinc-100">
@@ -2392,11 +2399,11 @@ function TrackListTable({
           aria-modal="true"
           aria-label={`Options for ${menuTrack.title}`}
           onClick={() => setMenuTrack(null)}
-          className="fixed inset-0 z-[75] flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-sm sm:p-4"
+          className="vesper-glass-backdrop fixed inset-0 z-[75] flex items-end sm:items-center justify-center sm:p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="vesper-glass vesper-glass-modal w-full sm:max-w-sm rounded-t-3xl sm:rounded-3xl p-4 pb-6 sm:pb-4 vesper-safe-bottom shadow-2xl border border-white/15 space-y-3"
+            className="vesper-glass vesper-glass-modal w-full sm:max-w-sm rounded-t-3xl sm:rounded-3xl p-4 pb-6 sm:pb-4 vesper-safe-bottom border space-y-3"
           >
             <div className="mx-auto h-1 w-10 rounded-full bg-slate-300 dark:bg-white/20 sm:hidden" />
 

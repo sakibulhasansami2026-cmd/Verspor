@@ -39,6 +39,7 @@ import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -52,7 +53,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewAssetLoader
@@ -85,6 +88,7 @@ class MainActivity : AppCompatActivity() {
     val embeddedArt: Boolean
   )
 
+  private var rootContainer: FrameLayout? = null
   private lateinit var webView: WebView
   private lateinit var assetLoader: WebViewAssetLoader
   private var mediaService: VesperMediaService? = null
@@ -331,7 +335,27 @@ class MainActivity : AppCompatActivity() {
       isHapticFeedbackEnabled = true
       setBackgroundColor(Color.parseColor("#06070C"))
     }
-    setContentView(webView)
+    val container = FrameLayout(this).apply {
+      setBackgroundColor(Color.parseColor("#06070C"))
+      addView(
+        webView,
+        FrameLayout.LayoutParams(
+          FrameLayout.LayoutParams.MATCH_PARENT,
+          FrameLayout.LayoutParams.MATCH_PARENT
+        )
+      )
+    }
+    rootContainer = container
+    setContentView(container)
+    if (Build.VERSION.SDK_INT >= 35) {
+      ViewCompat.setOnApplyWindowInsetsListener(container) { view, windowInsets ->
+        val insets = windowInsets.getInsets(
+          WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+        )
+        view.setPadding(insets.left, insets.top, insets.right, insets.bottom)
+        WindowInsetsCompat.CONSUMED
+      }
+    }
     syncNativeSystemBars("#06070C", false)
 
     webView.settings.apply {
@@ -953,64 +977,123 @@ class MainActivity : AppCompatActivity() {
     }
   }
 
-  private fun detectSystemAudioEffects(): SystemAudioEffectsMeta {
-    val sessionId = mediaService?.getActiveAudioSessionId() ?: 0
-    val effectIntent = Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL).apply {
-      putExtra(AudioEffect.EXTRA_AUDIO_SESSION, sessionId)
+  private val knownOemEqPackages = listOf(
+    "com.vivo.audiofx",
+    "com.iqoo.audiofx",
+    "com.bbk.audiofx",
+    "com.vivo.sound",
+    "com.vivo.equalizer",
+    "com.dolby.daxappUI",
+    "com.sec.android.app.soundalive",
+    "com.miui.misound",
+    "com.oplus.audioeffect",
+    "com.oplus.atlas",
+    "com.oneplus.sound.tuner",
+    "com.dts.dtsxultra",
+    "com.android.musicfx",
+    "com.google.android.musicfx"
+  )
+
+  private fun buildSystemEffectPanelIntent(sessionId: Int): Intent {
+    return Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL).apply {
+      if (sessionId > 0) {
+        putExtra(AudioEffect.EXTRA_AUDIO_SESSION, sessionId)
+      } else {
+        putExtra(AudioEffect.EXTRA_AUDIO_SESSION, 0)
+      }
       putExtra(AudioEffect.EXTRA_PACKAGE_NAME, packageName)
       putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
     }
+  }
+
+  private fun resolveExplicitOemEqIntent(): Pair<Intent, String>? {
+    for (pkg in knownOemEqPackages) {
+      val directed = Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL).apply {
+        setPackage(pkg)
+        putExtra(AudioEffect.EXTRA_PACKAGE_NAME, packageName)
+        putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
+      }
+      if (resolveActivityCompat(directed) != null) {
+        return directed to pkg
+      }
+      val launch = try {
+        packageManager.getLaunchIntentForPackage(pkg)
+      } catch (_: Exception) {
+        null
+      }
+      if (launch != null) {
+        return launch to pkg
+      }
+    }
+    return null
+  }
+
+  private fun friendlySystemEqTitle(pkg: String, rawLabel: String = ""): String {
+    val pkgLower = pkg.lowercase()
+    val labelLower = rawLabel.lowercase()
+    val deviceBrand = "${Build.MANUFACTURER} ${Build.BRAND}".lowercase()
+    return when {
+      pkgLower.contains("vivo") ||
+        pkgLower.contains("bbk") ||
+        pkgLower.contains("iqoo") ||
+        labelLower.contains("deepfield") ||
+        deviceBrand.contains("vivo") ||
+        deviceBrand.contains("iqoo") -> "DeepField Sound Effects"
+      pkgLower.contains("dolby") ||
+        pkgLower.contains("dax") ||
+        labelLower.contains("dolby") -> "Dolby Atmos"
+      pkgLower.contains("soundalive") ||
+        pkgLower.contains("samsung") ||
+        labelLower.contains("soundalive") -> "Samsung Sound Quality & Effects"
+      pkgLower.contains("miui") ||
+        pkgLower.contains("xiaomi") ||
+        deviceBrand.contains("xiaomi") ||
+        deviceBrand.contains("redmi") ||
+        deviceBrand.contains("poco") -> "Xiaomi Sound Effects"
+      pkgLower.contains("dirac") ||
+        labelLower.contains("dirac") -> "Dirac Sound Effects"
+      pkgLower.contains("oplus") ||
+        pkgLower.contains("oppo") ||
+        pkgLower.contains("realme") ||
+        pkgLower.contains("oneplus") ||
+        deviceBrand.contains("oppo") ||
+        deviceBrand.contains("realme") ||
+        deviceBrand.contains("oneplus") -> "OReality / Dirac Sound Effects"
+      pkgLower.contains("dts") || labelLower.contains("dts") -> "DTS:X Ultra Audio"
+      pkgLower.contains("audiofx") ||
+        pkgLower.contains("cyanogen") ||
+        pkgLower.contains("lineage") -> "AudioFX Equalizer"
+      pkgLower.contains("musicfx") || labelLower.contains("musicfx") -> "MusicFX Sound Effects"
+      rawLabel.isNotBlank() -> rawLabel
+      else -> "Phone Sound Effects"
+    }
+  }
+
+  private fun detectSystemAudioEffects(): SystemAudioEffectsMeta {
+    val sessionId = mediaService?.getActiveAudioSessionId() ?: 0
+    val effectIntent = buildSystemEffectPanelIntent(sessionId)
     val resolvedEffect = resolveActivityCompat(effectIntent)
     if (resolvedEffect != null) {
       val resolvedPkg = resolvedEffect.activityInfo?.packageName.orEmpty()
-      val pkgLower = resolvedPkg.lowercase()
       val rawLabel = try {
         resolvedEffect.loadLabel(packageManager)?.toString()?.trim().orEmpty()
       } catch (_: Exception) {
         ""
       }
-      val labelLower = rawLabel.lowercase()
-      val deviceBrand = "${Build.MANUFACTURER} ${Build.BRAND}".lowercase()
-
-      val friendlyName = when {
-        pkgLower.contains("vivo") ||
-          pkgLower.contains("bbk") ||
-          labelLower.contains("deepfield") ||
-          deviceBrand.contains("vivo") ||
-          deviceBrand.contains("iqoo") -> "DeepField Sound Effects"
-        pkgLower.contains("dolby") ||
-          pkgLower.contains("dax") ||
-          labelLower.contains("dolby") -> "Dolby Atmos"
-        pkgLower.contains("soundalive") ||
-          pkgLower.contains("samsung") ||
-          labelLower.contains("soundalive") -> "Samsung Sound Quality & Effects"
-        pkgLower.contains("miui") ||
-          pkgLower.contains("xiaomi") ||
-          deviceBrand.contains("xiaomi") ||
-          deviceBrand.contains("redmi") ||
-          deviceBrand.contains("poco") -> "Xiaomi Sound Effects"
-        pkgLower.contains("dirac") ||
-          labelLower.contains("dirac") -> "Dirac Sound Effects"
-        pkgLower.contains("oplus") ||
-          pkgLower.contains("oppo") ||
-          pkgLower.contains("realme") ||
-          pkgLower.contains("oneplus") ||
-          deviceBrand.contains("oppo") ||
-          deviceBrand.contains("realme") ||
-          deviceBrand.contains("oneplus") -> "OReality / Dirac Sound Effects"
-        pkgLower.contains("dts") || labelLower.contains("dts") -> "DTS:X Ultra Audio"
-        pkgLower.contains("audiofx") ||
-          pkgLower.contains("cyanogen") ||
-          pkgLower.contains("lineage") -> "AudioFX Equalizer"
-        pkgLower.contains("musicfx") || labelLower.contains("musicfx") -> "MusicFX Sound Effects"
-        rawLabel.isNotBlank() -> rawLabel
-        else -> "Phone Sound Effects"
-      }
-
       return SystemAudioEffectsMeta(
         supported = true,
-        panelTitle = friendlyName,
+        panelTitle = friendlySystemEqTitle(resolvedPkg, rawLabel),
         packageName = resolvedPkg,
+        isNativeEffectPanel = true
+      )
+    }
+
+    val oemPair = resolveExplicitOemEqIntent()
+    if (oemPair != null) {
+      return SystemAudioEffectsMeta(
+        supported = true,
+        panelTitle = friendlySystemEqTitle(oemPair.second),
+        packageName = oemPair.second,
         isNativeEffectPanel = true
       )
     }
@@ -1047,33 +1130,65 @@ class MainActivity : AppCompatActivity() {
 
   @Suppress("DEPRECATION")
   private fun openSystemAudioEffectsPanel(): Boolean {
-    val sessionId = mediaService?.getActiveAudioSessionId() ?: 0
-    val effectIntent = Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL).apply {
-      putExtra(AudioEffect.EXTRA_AUDIO_SESSION, sessionId)
-      putExtra(AudioEffect.EXTRA_PACKAGE_NAME, packageName)
-      putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
+    var sessionId = mediaService?.getActiveAudioSessionId() ?: 0
+    if (sessionId <= 0) {
+      sessionId = try {
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+          am?.generateAudioSessionId() ?: 0
+        } else 0
+      } catch (_: Exception) {
+        0
+      }
     }
+    val effectIntent = buildSystemEffectPanelIntent(sessionId)
     return try {
       if (resolveActivityCompat(effectIntent) != null) {
         runOnUiThread {
           try {
             startActivityForResult(effectIntent, 902)
           } catch (_: Exception) {
+            try {
+              effectIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+              startActivity(effectIntent)
+            } catch (_: Exception) {
+            }
           }
         }
         true
       } else {
-        val settingsIntent = Intent(Settings.ACTION_SOUND_SETTINGS)
-        if (resolveActivityCompat(settingsIntent) != null) {
+        val oemPair = resolveExplicitOemEqIntent()
+        if (oemPair != null) {
+          val oemIntent = oemPair.first.apply {
+            putExtra(AudioEffect.EXTRA_AUDIO_SESSION, sessionId)
+            putExtra(AudioEffect.EXTRA_PACKAGE_NAME, packageName)
+            putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
+          }
           runOnUiThread {
             try {
-              startActivity(settingsIntent)
+              startActivityForResult(oemIntent, 902)
             } catch (_: Exception) {
+              try {
+                oemIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                startActivity(oemIntent)
+              } catch (_: Exception) {
+              }
             }
           }
           true
         } else {
-          false
+          val settingsIntent = Intent(Settings.ACTION_SOUND_SETTINGS)
+          if (resolveActivityCompat(settingsIntent) != null) {
+            runOnUiThread {
+              try {
+                startActivity(settingsIntent)
+              } catch (_: Exception) {
+              }
+            }
+            true
+          } else {
+            false
+          }
         }
       }
     } catch (_: Exception) {
@@ -1335,6 +1450,7 @@ class MainActivity : AppCompatActivity() {
         window.isNavigationBarContrastEnforced = false
       }
       window.decorView.setBackgroundColor(parsed)
+      rootContainer?.setBackgroundColor(parsed)
       if (::webView.isInitialized) {
         webView.setBackgroundColor(parsed)
       }

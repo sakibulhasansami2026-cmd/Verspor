@@ -322,9 +322,6 @@ export interface LibrarySettings {
   headphoneAutoPlay: HeadphoneAutoPlayMode;
   confirmLoudVolume: boolean;
   loudVolumeThresholdPct: 60 | 70 | 80 | 90;
-  musicHapticsEnabled: boolean;
-  hapticsSensitivityPct: number; // 10..100
-  hapticsStrengthPct: number; // 10..100
   skipSilence: boolean;
   spatialAudio: boolean;
   turnQuietSongsUp: boolean;

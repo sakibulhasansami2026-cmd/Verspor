@@ -131,15 +131,11 @@ export function DeveloperCreditModal({
       aria-labelledby="about-modal-title"
       data-testid="about-app-modal"
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4 py-6 backdrop-blur-md"
+      className="vesper-glass-backdrop fixed inset-0 z-50 flex items-center justify-center px-4 py-6"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="relative flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-[30px] border border-white/15 bg-zinc-950/90 text-white shadow-2xl backdrop-blur-3xl"
-        style={{
-          background:
-            'linear-gradient(180deg, rgba(28, 32, 44, 0.88) 0%, rgba(14, 16, 22, 0.94) 100%)',
-        }}
+        className="vesper-glass-dark relative flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-[30px] border text-white"
       >
         {/* Top Header Bar */}
         <div className="relative shrink-0 px-5 pt-3 pb-2.5">
@@ -157,7 +153,7 @@ export function DeveloperCreditModal({
               type="button"
               onClick={onClose}
               aria-label="Close"
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-white/80 hover:bg-white/20 transition-colors"
+              className="vesper-liquid-btn flex h-8 w-8 items-center justify-center rounded-full text-white/90"
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </button>

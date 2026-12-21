@@ -171,9 +171,9 @@ export function TagEditorModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="tag-editor-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 dark:bg-black/70 p-3 sm:p-4 backdrop-blur-sm"
+      className="vesper-glass-backdrop fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4"
     >
-      <div className="flex w-full max-w-lg max-h-[92vh] flex-col overflow-hidden rounded-3xl border border-slate-200 dark:border-white/[0.12] bg-white dark:bg-[#10121a]/95 backdrop-blur-md shadow-2xl">
+      <div className="vesper-glass vesper-glass-modal flex w-full max-w-lg max-h-[92vh] flex-col overflow-hidden rounded-3xl border text-slate-900 dark:text-zinc-100">
         <div className="flex items-center justify-between gap-4 px-5 py-4 border-b border-slate-200 dark:border-white/[0.08]">
           <div className="min-w-0">
             <h2 id="tag-editor-title" className="font-display text-lg font-semibold text-slate-900 dark:text-zinc-100">
@@ -195,7 +195,7 @@ export function TagEditorModal({
 
         <form onSubmit={(e) => void handleSubmit(e)} className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
           {/* Album Art Picker & Auto-Fetch */}
-          <div className="flex items-center gap-3.5 rounded-2xl border border-slate-200/80 dark:border-white/[0.08] bg-slate-50/75 dark:bg-white/[0.03] p-3">
+          <div className="vesper-glass-subtle flex items-center gap-3.5 rounded-2xl p-3">
             <div className="relative flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-slate-200 dark:bg-zinc-900">
               {artPreviewUrl ? (
                 <img src={artPreviewUrl} alt={album || track.album} className="h-full w-full object-cover" />
@@ -216,7 +216,7 @@ export function TagEditorModal({
                   type="button"
                   disabled={fetchingArt || saving}
                   onClick={() => void handleFetchCover()}
-                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-slate-200 dark:border-white/[0.12] bg-white dark:bg-white/[0.06] px-3 text-xs font-semibold text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-white/[0.1] disabled:opacity-50"
+                  className="vesper-glass-subtle vesper-press inline-flex min-h-[34px] items-center gap-1.5 rounded-xl px-3 text-xs font-semibold text-slate-700 dark:text-zinc-200 hover:brightness-105 disabled:opacity-50"
                 >
                   {fetchingArt ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />

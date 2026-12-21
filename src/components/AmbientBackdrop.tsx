@@ -218,8 +218,8 @@ export function AmbientBackdrop({
       ctx.clearRect(0, 0, w, h);
 
       const combinedFloor = Math.max(sync.bassSustain, sync.vocalBloom, sync.kickPulse * 0.9);
-      const basePresence = isPlaying ? (hasLiveTap ? 0.22 + combinedFloor * 0.26 : 0.30) : 0.18;
-      const modeMult = isLight ? 0.42 : isAmoled ? 0.44 : 0.50;
+      const basePresence = isPlaying ? (hasLiveTap ? 0.16 + combinedFloor * 0.20 : 0.22) : 0.14;
+      const modeMult = isLight ? 0.42 : isAmoled ? 0.24 : 0.28;
 
       // 1. Base Full-Bleed Diagonal Silk Field (smooth foundation, never dark black holes)
       const diagGrad = ctx.createLinearGradient(0, 0, w, h);
@@ -366,42 +366,44 @@ export function AmbientBackdrop({
     );
   }
 
-  // Clean Ambient Glow — soft static atmospheric halo tinted from the active album artwork
+  // Clean Ambient Glow — faint atmospheric halo tinted from cover art, keeping dark pages strictly dark-first
   const alphaTop = isLight
     ? isPlaying
       ? '94'
       : '72'
     : isAmoled
     ? isPlaying
-      ? '7c'
-      : '56'
+      ? '26'
+      : '1a'
     : isPlaying
-    ? '90'
-    : '68';
+    ? '30'
+    : '22';
   const alphaBottom = isLight
     ? isPlaying
       ? '7a'
       : '58'
     : isAmoled
     ? isPlaying
-      ? '62'
-      : '44'
+      ? '1e'
+      : '14'
     : isPlaying
-    ? '74'
-    : '54';
-  const alphaMid = isLight ? '52' : isAmoled ? '3c' : '48';
+    ? '26'
+    : '1a';
+  const alphaMid = isLight ? '52' : isAmoled ? '12' : '18';
+  const tailStop = isLight ? '33' : '0c';
+  const tailBottomStop = isLight ? '2a' : '0a';
 
   return (
     <div aria-hidden="true" data-vesper-backdrop="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden transition-opacity duration-300">
       <div
         className="absolute -inset-8 transition-[opacity,transform] duration-700 ease-out"
         style={{
-          opacity: isPlaying ? 1 : 0.82,
-          transform: isPlaying ? 'scale(1.04) translateZ(0)' : 'scale(1) translateZ(0)',
+          opacity: isPlaying ? 1 : 0.85,
+          transform: isPlaying ? 'scale(1.03) translateZ(0)' : 'scale(1) translateZ(0)',
           background: [
-            `radial-gradient(ellipse 95vw 62vh at 18% 16%, ${c1}${alphaTop} 0%, ${c1}33 48%, transparent 80%)`,
-            `radial-gradient(ellipse 90vw 64vh at 84% 78%, ${c2}${alphaBottom} 0%, ${c2}2a 48%, transparent 80%)`,
-            `radial-gradient(ellipse 82vw 56vh at 50% 48%, ${c3}${alphaMid} 0%, transparent 80%)`,
+            `radial-gradient(ellipse 90vw 58vh at 18% 14%, ${c1}${alphaTop} 0%, ${c1}${tailStop} 46%, transparent 78%)`,
+            `radial-gradient(ellipse 88vw 58vh at 84% 78%, ${c2}${alphaBottom} 0%, ${c2}${tailBottomStop} 46%, transparent 78%)`,
+            `radial-gradient(ellipse 78vw 52vh at 50% 48%, ${c3}${alphaMid} 0%, transparent 78%)`,
           ].join(', '),
         }}
       />

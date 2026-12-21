@@ -241,11 +241,11 @@ export const EqualizerView = memo(function EqualizerView({
     <section className="space-y-3.5 sm:space-y-5">
       <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
         <div className="flex items-center justify-between gap-3">
-          <div className="space-y-0.5">
+          <div className="space-y-1.5">
             <button
               type="button"
               onClick={onBack}
-              className="inline-flex min-h-[32px] items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100"
+              className="vesper-liquid-btn inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium text-slate-800 dark:text-white"
             >
               <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Back</span>
@@ -266,7 +266,7 @@ export const EqualizerView = memo(function EqualizerView({
               <button
                 type="button"
                 onClick={() => onSaveFolderPreset(currentFolderPath)}
-                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-slate-200 dark:border-white/[0.1] bg-white/80 dark:bg-white/[0.06] px-3 text-[11px] font-semibold text-slate-800 dark:text-zinc-100 hover:opacity-90"
+                className="vesper-liquid-pill inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3.5 text-[11px] font-semibold text-slate-800 dark:text-zinc-100 hover:brightness-105"
               >
                 <BookmarkPlus className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
                 <span>{hasSavedFolderPreset ? 'Update Folder EQ' : 'Save for Folder'}</span>
@@ -276,7 +276,7 @@ export const EqualizerView = memo(function EqualizerView({
                   type="button"
                   onClick={() => onClearFolderPreset(currentFolderPath)}
                   title="Remove saved folder auto-preset"
-                  className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-rose-500/30 bg-rose-500/10 px-2.5 text-[11px] font-semibold text-rose-500"
+                  className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-rose-500/30 bg-rose-500/10 px-3 text-[11px] font-semibold text-rose-500"
                 >
                   <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
@@ -288,7 +288,7 @@ export const EqualizerView = memo(function EqualizerView({
             <button
               type="button"
               onClick={onOpenAbxTest}
-              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-slate-200 dark:border-white/[0.1] bg-white/80 dark:bg-white/[0.06] px-3 text-[11px] font-semibold text-slate-800 dark:text-zinc-100 hover:opacity-90"
+              className="vesper-liquid-pill inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3.5 text-[11px] font-semibold text-slate-800 dark:text-zinc-100 hover:brightness-105"
             >
               <FlaskConical className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
               <span>ABX Test</span>
@@ -299,14 +299,16 @@ export const EqualizerView = memo(function EqualizerView({
           <div
             role="group"
             aria-label="Signal processing mode"
-            className="grid grid-cols-2 sm:inline-flex items-center rounded-xl border border-slate-200 dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.04] p-1 backdrop-blur-md w-full sm:w-auto"
+            className="vesper-ios-segmented grid grid-cols-2 sm:inline-flex items-center rounded-full p-1 w-full sm:w-auto ring-1 ring-white/[0.08]"
           >
             <button
               type="button"
               onClick={() => onChangeDsp({ pureMode: true })}
-              style={dsp.pureMode ? { backgroundColor: accentColor, color: accentInkColor } : undefined}
-              className={`min-h-[36px] rounded-lg px-2.5 sm:px-4 py-1 text-[11px] sm:text-xs font-semibold text-center whitespace-nowrap transition-colors ${
-                dsp.pureMode ? '' : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100'
+              style={dsp.pureMode ? { color: accentColor } : undefined}
+              className={`min-h-[36px] rounded-full px-2.5 sm:px-4 py-1 text-[11px] sm:text-xs font-semibold text-center whitespace-nowrap transition-all ${
+                dsp.pureMode
+                  ? 'vesper-ios-segmented-active bg-slate-900 text-white dark:bg-white/15 dark:text-white'
+                  : 'text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
               Pure Bit-Perfect
@@ -314,10 +316,11 @@ export const EqualizerView = memo(function EqualizerView({
             <button
               type="button"
               onClick={() => onChangeDsp({ pureMode: false, eqEnabled: true })}
-              className={`min-h-[36px] rounded-lg px-2.5 sm:px-4 py-1 text-[11px] sm:text-xs font-semibold text-center whitespace-nowrap transition-colors ${
+              style={!dsp.pureMode ? { color: accentColor } : undefined}
+              className={`min-h-[36px] rounded-full px-2.5 sm:px-4 py-1 text-[11px] sm:text-xs font-semibold text-center whitespace-nowrap transition-all ${
                 !dsp.pureMode
-                  ? 'bg-slate-900 text-white dark:bg-zinc-100 dark:text-zinc-950'
-                  : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100'
+                  ? 'vesper-ios-segmented-active bg-slate-900 text-white dark:bg-white/15 dark:text-white'
+                  : 'text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
               DSP Active (EQ)
@@ -347,9 +350,9 @@ export const EqualizerView = memo(function EqualizerView({
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         {/* Left 8 Columns: Dual EQ Engine + MSEB / Graphic EQ / Parametric EQ */}
-        <div className="min-w-0 lg:col-span-8 rounded-3xl border border-slate-200 dark:border-white/[0.08] bg-white/85 dark:bg-[#11131b]/90 p-3.5 sm:p-5 md:p-6 backdrop-blur-md space-y-3.5">
+        <div className="vesper-glass min-w-0 lg:col-span-8 rounded-3xl p-3.5 sm:p-5 md:p-6 space-y-3.5">
           {/* Dual Equalizer Engine Toggle: Studio Headroom EQ vs Phone System EQ */}
-          <div className="rounded-2xl border border-slate-200/80 dark:border-white/[0.08] bg-slate-50/80 dark:bg-black/30 p-2.5 sm:px-3.5 space-y-2.5">
+          <div className="vesper-glass-subtle rounded-2xl p-2.5 sm:px-3.5 space-y-2.5">
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
               <div className="min-w-0">
                 <div className="text-xs font-semibold text-slate-900 dark:text-zinc-100">
@@ -1134,13 +1137,13 @@ export const EqualizerView = memo(function EqualizerView({
         </div>
 
         {/* Right 4 Columns: Pre-amp, Crossfeed, Channel Matrix, Resampler & ReplayGain */}
-        <div className="min-w-0 lg:col-span-4 rounded-3xl border border-slate-200 dark:border-white/[0.08] bg-white/85 dark:bg-white/[0.04] p-5 sm:p-6 backdrop-blur-md space-y-4">
+        <div className="vesper-glass min-w-0 lg:col-span-4 rounded-3xl p-5 sm:p-6 space-y-4">
           <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-zinc-100">
             Pre-amp, Crossfeed & Matrix
           </h2>
 
           {/* Pre-amp + Auto Pre-amp */}
-          <div className="rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-black/25 p-3.5 space-y-2.5">
+          <div className="vesper-glass-subtle rounded-2xl p-3.5 space-y-2.5">
             <div className="flex items-center justify-between text-xs">
               <label htmlFor="preamp-slider" className="font-medium text-slate-700 dark:text-zinc-300">
                 Pre-amp Headroom
@@ -1407,7 +1410,7 @@ export const EqualizerView = memo(function EqualizerView({
       </div>
 
       {/* Studio Pitch Shift & Room Reverb (Slowed + Reverb) */}
-      <div className="rounded-3xl border border-slate-200 dark:border-white/[0.08] bg-white/85 dark:bg-white/[0.04] p-5 backdrop-blur-md space-y-4">
+      <div className="vesper-glass rounded-3xl p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <Music2 className="h-4 w-4 shrink-0" style={{ color: accentColor }} aria-hidden="true" />
@@ -1696,7 +1699,7 @@ export const EqualizerView = memo(function EqualizerView({
 
       {/* Offline Ambient Soundscape Mixer */}
       {onChangeAmbientSound && (
-        <div className="rounded-3xl border border-slate-200 dark:border-white/[0.08] bg-white/85 dark:bg-white/[0.04] p-5 backdrop-blur-md space-y-3.5">
+        <div className="vesper-glass rounded-3xl p-5 space-y-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <CloudRain className="h-4 w-4 shrink-0" style={{ color: accentColor }} aria-hidden="true" />

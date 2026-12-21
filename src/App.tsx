@@ -12,7 +12,6 @@ import { FullLyricsModal } from './components/FullLyricsModal';
 import { GlassVolumeOverlay } from './components/GlassVolumeOverlay';
 import { HomeView } from './components/HomeView';
 import { LibraryView } from './components/LibraryView';
-import { LiquidGlassFilter } from './components/LiquidGlassFilter';
 import { LyricsSyncEditorModal } from './components/LyricsSyncEditorModal';
 import { MiniPlayer } from './components/MiniPlayer';
 import { NowPlayingView } from './components/NowPlayingView';
@@ -460,7 +459,10 @@ export default function App() {
   );
 
   const theme = persisted.librarySettings.theme;
-  const effectiveThemeMode = resolveEffectiveThemeMode(theme.mode, systemPrefersDark);
+  const isGlassTheme = theme.appStyle === 'mornye' || theme.appStyle === 'midnight-matcha';
+  const rawThemeMode = resolveEffectiveThemeMode(theme.mode, systemPrefersDark);
+  const effectiveThemeMode: 'light' | 'dark' | 'amoled' =
+    isGlassTheme && rawThemeMode === 'light' ? 'amoled' : rawThemeMode;
   const activeMaterialPalette =
     MATERIAL_PALETTES.find((p) => p.id === theme.materialPaletteId) ?? MATERIAL_PALETTES[0];
 
@@ -503,13 +505,22 @@ export default function App() {
   // Sync Tailwind dark class, Mornye liquid-glass & Material You tokens, animations, fonts & UI scale on <html>
   useEffect(() => {
     const root = document.documentElement;
-    root.classList.toggle('dark', effectiveThemeMode !== 'light');
+    root.classList.toggle('dark', isGlassTheme || effectiveThemeMode !== 'light');
     root.dataset.appStyle = theme.appStyle;
+    root.dataset.glassTheme = isGlassTheme ? 'true' : 'false';
+    root.dataset.glassFull = theme.alwaysUseBlur ? 'true' : 'false';
     root.dataset.noBlur = theme.alwaysUseBlur ? 'false' : 'true';
     root.dataset.flatLayout = theme.flatLayout ? 'true' : 'false';
     root.dataset.minimalUi = theme.minimalUi ? 'true' : 'false';
     vesperAudio.setMeshSyncOffsetMs(theme.meshSyncOffsetMs ?? 0);
     root.style.setProperty('--vesper-accent', effectiveAccent);
+
+    const accentClean = effectiveAccent.trim().replace(/^#/, '');
+    const accentRgb = /^[0-9a-fA-F]{6}$/.test(accentClean)
+      ? `${parseInt(accentClean.slice(0, 2), 16)}, ${parseInt(accentClean.slice(2, 4), 16)}, ${parseInt(accentClean.slice(4, 6), 16)}`
+      : '59, 130, 246';
+    root.style.setProperty('--lg-accent', effectiveAccent);
+    root.style.setProperty('--lg-accent-rgb', accentRgb);
 
     const isLightMat = effectiveThemeMode === 'light';
     const isAmoledMat = effectiveThemeMode === 'amoled';
@@ -588,6 +599,13 @@ export default function App() {
       alwaysUseBlur: theme.alwaysUseBlur,
       glassOutlines: theme.glassOutlines,
     });
+    const clarityClamped = Math.max(0, Math.min(100, Number(theme.glassClarityPct ?? 48)));
+    const tintFactor = 1 - clarityClamped / 100;
+    const lgTintAlpha = theme.alwaysUseBlur
+      ? 0.44 + 0.38 * Math.pow(tintFactor, 1.1)
+      : 0.86 + 0.10 * tintFactor;
+    const lgBlurPx = theme.alwaysUseBlur ? Math.round(28 - (clarityClamped / 100) * 10) : 0;
+
     root.classList.toggle('vesper-android-webview', hasNativePlaybackEngine());
     root.dataset.glassOutlines = String(Boolean(theme.glassOutlines));
     root.dataset.activeSection = activeSection;
@@ -606,6 +624,9 @@ export default function App() {
     root.style.setProperty('--vesper-glass-bar-top', glassTokens.barTopRgba);
     root.style.setProperty('--vesper-glass-bar-mid', glassTokens.barMidRgba);
     root.style.setProperty('--vesper-glass-bar-bottom', glassTokens.barBottomRgba);
+    root.style.setProperty('--lg-blur', `${lgBlurPx}px`);
+    root.style.setProperty('--lg-tint', lgTintAlpha.toFixed(3));
+    root.style.setProperty('--lg-outline', theme.glassOutlines ? glassTokens.outlineAlpha.toFixed(3) : '0');
 
     const existingStyle = document.getElementById('vesper-custom-font');
     if (theme.customFontDataUrl && theme.customFontName) {
@@ -626,6 +647,7 @@ export default function App() {
       }
     }
   }, [
+    isGlassTheme,
     effectiveThemeMode,
     theme.appStyle,
     activeMaterialPalette,
@@ -1818,40 +1840,6 @@ export default function App() {
     persisted.librarySettings.sleepFadeOutSec,
     isPlaying,
     appendLog,
-  ]);
-
-  // Music Haptics beat pulse effect (Android Vibration API)
-  useEffect(() => {
-    if (
-      !isPlaying ||
-      !currentTrack ||
-      !persisted.librarySettings.musicHapticsEnabled ||
-      typeof navigator === 'undefined' ||
-      typeof navigator.vibrate !== 'function'
-    ) {
-      return;
-    }
-    const bpm = currentTrack.synthProfile?.tempoBpm ?? currentTrack.bpm ?? 110;
-    const baseBeatMs = Math.max(240, Math.min(900, Math.round(60000 / bpm)));
-    const sensitivityFactor = 1.3 - (persisted.librarySettings.hapticsSensitivityPct / 100) * 0.6;
-    const intervalMs = Math.max(220, Math.round(baseBeatMs * sensitivityFactor));
-    const pulseMs = Math.round(8 + (persisted.librarySettings.hapticsStrengthPct / 100) * 24);
-
-    const timer = window.setInterval(() => {
-      try {
-        navigator.vibrate(pulseMs);
-      } catch {
-        // Ignore haptic rejection before user gesture
-      }
-    }, intervalMs);
-
-    return () => window.clearInterval(timer);
-  }, [
-    isPlaying,
-    currentTrack,
-    persisted.librarySettings.musicHapticsEnabled,
-    persisted.librarySettings.hapticsSensitivityPct,
-    persisted.librarySettings.hapticsStrengthPct,
   ]);
 
   // Offline procedural ambient soundscape layer (Rain / Ocean / Stream / Vinyl / Cafe / Velvet Noise)
@@ -3273,7 +3261,6 @@ export default function App() {
           : undefined
       }
     >
-      <LiquidGlassFilter />
       {splashVisible && <SplashScreen onComplete={() => setSplashVisible(false)} />}
 
       {/* Warm Tube radial filament glow (zero-lag CSS gradient) */}
@@ -3346,7 +3333,7 @@ export default function App() {
           className={
             activeSection === 'playing'
               ? 'w-full min-w-0 flex-1 flex flex-col overflow-x-clip'
-              : 'mx-auto w-full min-w-0 max-w-7xl flex-1 overflow-x-clip px-4 md:px-8 pt-[calc(1.5rem+env(safe-area-inset-top,0px))] md:pt-6 pb-[calc(10rem+env(safe-area-inset-bottom,0px))] md:pb-32'
+              : 'mx-auto w-full min-w-0 max-w-7xl flex-1 overflow-x-clip px-4 md:px-8 pt-[calc(1.5rem+env(safe-area-inset-top,0px))] md:pt-6 pb-[calc(10rem+env(safe-area-inset-bottom,0px))]'
           }
         >
           {/* Admin Announcement Banner */}
@@ -3814,7 +3801,7 @@ export default function App() {
             role="dialog"
             aria-modal="true"
             aria-labelledby="loud-volume-title"
-            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 dark:bg-black/65 px-4 backdrop-blur-md"
+            className="vesper-glass-backdrop fixed inset-0 z-50 flex items-center justify-center px-4"
           >
             <div className="vesper-glass vesper-glass-modal w-full max-w-sm rounded-3xl p-6 space-y-4 text-slate-900 dark:text-zinc-100">
               <div className="flex items-center gap-3">
@@ -3872,7 +3859,7 @@ export default function App() {
               role="dialog"
               aria-modal="true"
               aria-labelledby="launch-update-title"
-              className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 dark:bg-black/65 px-4 backdrop-blur-md"
+              className="vesper-glass-backdrop fixed inset-0 z-50 flex items-center justify-center px-4"
             >
               <div className="vesper-glass vesper-glass-modal w-full max-w-md rounded-3xl p-6 space-y-4 shadow-2xl text-slate-900 dark:text-zinc-100">
                 <div className="flex items-start justify-between gap-3">

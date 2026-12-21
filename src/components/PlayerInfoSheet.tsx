@@ -17,6 +17,7 @@ import {
   Maximize2,
   Mic2,
   Minus,
+  Music2,
   Plus,
   Radio,
   RefreshCw,
@@ -61,6 +62,7 @@ import type {
   LibrarySettings,
   PlayerLayout,
   RepeatMode,
+  ReverbPreset,
   Track,
   TrackBookmark,
   VisualizerMode,
@@ -443,7 +445,7 @@ export function PlayerInfoSheet({
       data-testid="np-info-controls-modal"
       onClick={onClose}
       className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:px-4 sm:py-6 ${
-        isMaterial ? 'bg-slate-900/35 dark:bg-black/65' : 'bg-slate-900/35 dark:bg-black/65 backdrop-blur-md'
+        isMaterial ? 'bg-slate-900/35 dark:bg-black/65' : 'vesper-glass-backdrop'
       }`}
     >
       <div
@@ -708,6 +710,16 @@ export function PlayerInfoSheet({
                   <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-zinc-100">
                     <Gauge className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
                     <span>Playback Speed</span>
+                    {Math.abs(dsp.playbackSpeed - 1.0) > 0.01 && (
+                      <button
+                        type="button"
+                        onClick={() => onChangePlaybackSpeed(1.0)}
+                        className="ml-1 inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-700 dark:text-amber-300"
+                      >
+                        <RotateCcw className="h-2.5 w-2.5" aria-hidden="true" />
+                        Reset 1.0x
+                      </button>
+                    )}
                   </span>
                   <div className="flex flex-wrap items-center gap-1.5">
                     {SPEED_PRESETS.map((spd) => {
@@ -755,6 +767,228 @@ export function PlayerInfoSheet({
                   </span>
                 </div>
               </div>
+
+              {/* Slowed + Reverb, Pitch Shift & Room Acoustics */}
+              {onUpdateDsp && (
+                <div className="vesper-glass-subtle rounded-2xl p-3.5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-zinc-100">
+                      <Music2 className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
+                      <span>Slowed + Reverb &amp; Pitch</span>
+                    </span>
+                    <span className="font-mono text-[11px] font-semibold tabular-nums" style={{ color: accentColor }}>
+                      {(dsp.reverbPreset ?? 'off') === 'off'
+                        ? 'Normal'
+                        : `${dsp.reverbPreset === 'slowed-reverb' ? 'Slowed' : dsp.reverbPreset} · ${Math.round(dsp.reverbWetPct ?? 0)}%`}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <button
+                      type="button"
+                      data-testid="np-slowed-reverb-preset"
+                      onClick={() =>
+                        onUpdateDsp({
+                          pureMode: false,
+                          playbackSpeed: 0.85,
+                          pitchSemitones: -2,
+                          reverbPreset: 'slowed-reverb',
+                          reverbWetPct: 35,
+                        })
+                      }
+                      style={
+                        dsp.reverbPreset === 'slowed-reverb' && dsp.playbackSpeed <= 0.9
+                          ? isMaterial
+                            ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
+                            : { backgroundColor: accentColor, color: accentInkColor }
+                          : undefined
+                      }
+                      className={`min-h-[36px] rounded-xl px-2 text-xs font-semibold transition-colors ${
+                        dsp.reverbPreset === 'slowed-reverb' && dsp.playbackSpeed <= 0.9
+                          ? ''
+                          : 'border border-slate-200/80 dark:border-white/[0.08] bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] text-slate-800 dark:text-zinc-200'
+                      }`}
+                    >
+                      Slowed + Reverb
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateDsp({
+                          pureMode: false,
+                          playbackSpeed: 1.2,
+                          pitchSemitones: 3,
+                          reverbPreset: 'off',
+                          reverbWetPct: 0,
+                        })
+                      }
+                      style={
+                        dsp.playbackSpeed >= 1.15 && (dsp.pitchSemitones ?? 0) >= 2.5
+                          ? isMaterial
+                            ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
+                            : { backgroundColor: accentColor, color: accentInkColor }
+                          : undefined
+                      }
+                      className={`min-h-[36px] rounded-xl px-2 text-xs font-semibold transition-colors ${
+                        dsp.playbackSpeed >= 1.15 && (dsp.pitchSemitones ?? 0) >= 2.5
+                          ? ''
+                          : 'border border-slate-200/80 dark:border-white/[0.08] bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] text-slate-800 dark:text-zinc-200'
+                      }`}
+                    >
+                      Nightcore
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateDsp({
+                          playbackSpeed: 1.0,
+                          pitchSemitones: 0,
+                          reverbPreset: 'off',
+                          reverbWetPct: 0,
+                        })
+                      }
+                      className="min-h-[36px] rounded-xl border border-slate-200/80 dark:border-white/[0.08] bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] px-2 text-xs font-semibold text-slate-700 dark:text-zinc-200"
+                    >
+                      Normal 1.0x
+                    </button>
+                  </div>
+
+                  {/* Pitch Shift */}
+                  <div className="space-y-2 border-t border-slate-200/60 dark:border-white/[0.06] pt-2.5">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <label htmlFor="np-pitch-slider" className="font-semibold text-slate-700 dark:text-zinc-200">
+                        Pitch Shift
+                      </label>
+                      <span className="font-mono font-semibold tabular-nums" style={{ color: accentColor }}>
+                        {(dsp.pitchSemitones ?? 0) > 0
+                          ? `+${(dsp.pitchSemitones ?? 0).toFixed(1)}`
+                          : (dsp.pitchSemitones ?? 0).toFixed(1)}{' '}
+                        st
+                      </span>
+                    </div>
+                    <input
+                      id="np-pitch-slider"
+                      type="range"
+                      min={-12}
+                      max={12}
+                      step={0.5}
+                      value={dsp.pitchSemitones ?? 0}
+                      onChange={(e) => onUpdateDsp({ pureMode: false, pitchSemitones: Number(e.target.value) })}
+                      className="vesper-slider w-full"
+                    />
+                    <div className="flex items-center gap-1.5">
+                      {[-4, -2, 0, 2, 4].map((st) => {
+                        const active = Math.abs((dsp.pitchSemitones ?? 0) - st) < 0.05;
+                        return (
+                          <button
+                            key={st}
+                            type="button"
+                            onClick={() =>
+                              onUpdateDsp({ pureMode: st === 0 ? dsp.pureMode : false, pitchSemitones: st })
+                            }
+                            style={
+                              active
+                                ? isMaterial
+                                  ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
+                                  : { backgroundColor: accentColor, color: accentInkColor }
+                                : undefined
+                            }
+                            className={`min-h-[30px] flex-1 rounded-lg font-mono text-[11px] font-semibold ${
+                              active
+                                ? ''
+                                : 'bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] text-slate-600 dark:text-zinc-300 border border-slate-200/80 dark:border-white/[0.08]'
+                            }`}
+                          >
+                            {st > 0 ? `+${st}` : st}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Room Acoustic Chamber */}
+                  <div className="space-y-2 border-t border-slate-200/60 dark:border-white/[0.06] pt-2.5">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-semibold text-slate-700 dark:text-zinc-200">
+                        Room Acoustic Chamber
+                      </span>
+                      <span className="font-mono font-semibold tabular-nums" style={{ color: accentColor }}>
+                        {(dsp.reverbPreset ?? 'off') === 'off'
+                          ? 'Bypassed'
+                          : `${Math.round(dsp.reverbWetPct ?? 0)}% Wet`}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {(
+                        [
+                          { id: 'off', label: 'Off' },
+                          { id: 'studio', label: 'Studio' },
+                          { id: 'concert-hall', label: 'Hall' },
+                          { id: 'cathedral', label: 'Cathedral' },
+                          { id: 'slowed-reverb', label: 'Slowed' },
+                        ] as { id: ReverbPreset; label: string }[]
+                      ).map((room) => {
+                        const active = (dsp.reverbPreset ?? 'off') === room.id;
+                        return (
+                          <button
+                            key={room.id}
+                            type="button"
+                            onClick={() =>
+                              onUpdateDsp({
+                                pureMode: room.id === 'off' ? dsp.pureMode : false,
+                                reverbPreset: room.id,
+                                reverbWetPct:
+                                  room.id === 'off'
+                                    ? 0
+                                    : (dsp.reverbWetPct ?? 0) > 0
+                                    ? dsp.reverbWetPct
+                                    : room.id === 'slowed-reverb'
+                                    ? 35
+                                    : 24,
+                              })
+                            }
+                            style={
+                              active
+                                ? isMaterial
+                                  ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
+                                  : { backgroundColor: accentColor, color: accentInkColor }
+                                : undefined
+                            }
+                            className={`min-h-[32px] flex-1 rounded-lg px-2 text-[11px] font-semibold ${
+                              active
+                                ? ''
+                                : 'bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] text-slate-700 dark:text-zinc-300 border border-slate-200/80 dark:border-white/[0.08]'
+                            }`}
+                          >
+                            {room.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {(dsp.reverbPreset ?? 'off') !== 'off' && (
+                      <div className="flex items-center gap-3 pt-0.5">
+                        <label htmlFor="np-reverb-wet-slider" className="text-[11px] text-slate-500 dark:text-zinc-400 shrink-0">
+                          Wet Mix
+                        </label>
+                        <input
+                          id="np-reverb-wet-slider"
+                          type="range"
+                          min={0}
+                          max={60}
+                          step={2}
+                          value={dsp.reverbWetPct ?? 30}
+                          onChange={(e) => onUpdateDsp({ pureMode: false, reverbWetPct: Number(e.target.value) })}
+                          className="vesper-slider flex-1 min-w-0"
+                        />
+                        <span className="font-mono text-xs tabular-nums text-slate-700 dark:text-zinc-300 w-10 text-right">
+                          {Math.round(dsp.reverbWetPct ?? 0)}%
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
 
               {/* Sleep Timer */}
               <div className="vesper-glass-subtle rounded-2xl p-3.5 space-y-2.5">

@@ -1287,7 +1287,12 @@ class VesperPcmDspEngine(
   }
 
   private fun chooseTargetSampleRate(sourceRate: Int, cfg: DspConfig, device: AudioDeviceInfo?): Int {
-    if (cfg.driverPath == "Android AudioTrack" && !cfg.bitPerfectEnabled) {
+    val isUsbDev = device != null &&
+      (device.type == AudioDeviceInfo.TYPE_USB_DEVICE || device.type == AudioDeviceInfo.TYPE_USB_HEADSET)
+    // Shared OS routes (built-in phone speaker, 3.5mm jack, Bluetooth A2DP/BLE without external USB DAC):
+    // Always output at standard 44.1kHz or 48kHz OS mixer clock so OEM HALs (Vivo/MediaTek/Qualcomm)
+    // never mis-clock 88.2/96/192kHz streams into 2x-4x fast chipmunk playback.
+    if (!isUsbDev || (cfg.driverPath == "Android AudioTrack" && !cfg.bitPerfectEnabled)) {
       val maxAllowed = cfg.maxSampleRateHz.coerceAtLeast(44100)
       return when {
         sourceRate == 44100 || sourceRate == 48000 -> min(sourceRate, maxAllowed)
@@ -1303,7 +1308,7 @@ class VesperPcmDspEngine(
       min(48000, cfg.maxSampleRateHz.coerceAtLeast(44100))
     }
 
-    val devRates = if (device != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+    val devRates = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
       device.sampleRates.filter { it > 0 && it <= cfg.maxSampleRateHz.coerceAtLeast(44100) }.sorted()
     } else {
       emptyList()
@@ -1334,7 +1339,8 @@ class VesperPcmDspEngine(
     val isUsbDev = dev != null && (dev.type == AudioDeviceInfo.TYPE_USB_DEVICE || dev.type == AudioDeviceInfo.TYPE_USB_HEADSET)
     val targetRate = chooseTargetSampleRate(sourceSampleRate, cfg, dev)
 
-    val wantBitPerfectDriver = cfg.bitPerfectEnabled && cfg.driverPath != "Android AudioTrack"
+    // Reserve direct 24/32-bit OS mixer bypass strictly for external USB-C DAC hardware.
+    val wantBitPerfectDriver = isUsbDev && cfg.bitPerfectEnabled && cfg.driverPath != "Android AudioTrack"
     val nextSpeed = (if (cfg.speed.isFinite()) cfg.speed else 1.0f).coerceIn(0.5f, 2.0f)
     val nextPitch = if (!cfg.pureMode && abs(cfg.pitchSemitones) > 0.05f && cfg.pitchSemitones.isFinite()) {
       2.0.pow(cfg.pitchSemitones.toDouble() / 12.0).toFloat().coerceIn(0.5f, 2.0f)
@@ -1357,23 +1363,14 @@ class VesperPcmDspEngine(
       audioTrackBufferMs == cfg.usbBufferMs &&
       audioTrackBitPerfectRequested == wantBitPerfectDriver &&
       audioTrackDeviceId == targetDevId &&
-      audioTrackPureMode == cfg.pureMode
+      audioTrackPureMode == cfg.pureMode &&
+      abs(appliedPlaybackSpeed - nextSpeed) <= 0.005f &&
+      abs(appliedPlaybackPitch - nextPitch) <= 0.005f
     ) {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
         try {
           existing.setPreferredDevice(dev)
         } catch (_: Exception) {
-        }
-        if (abs(appliedPlaybackSpeed - nextSpeed) > 0.005f || abs(appliedPlaybackPitch - nextPitch) > 0.005f) {
-          try {
-            existing.playbackParams = PlaybackParams().apply {
-              speed = nextSpeed
-              pitch = nextPitch
-            }
-            appliedPlaybackSpeed = nextSpeed
-            appliedPlaybackPitch = nextPitch
-          } catch (_: Exception) {
-          }
         }
       }
       if (!paused && existing.playState != AudioTrack.PLAYSTATE_PLAYING) {
@@ -1385,10 +1382,10 @@ class VesperPcmDspEngine(
     releaseAudioTrack()
     val attrs = buildAudioAttributes(cfg)
     var chosenRate = targetRate
-    // Shared/non-exclusive AudioTrack must use universal integer PCM (16-bit by default)
-    // so OEM Android HALs & Bluetooth mixers never hit ENCODING_PCM_FLOAT clock-rate speedups.
+    // Shared/non-USB AudioTrack uses rock-solid 16-bit integer PCM at 44.1/48kHz;
+    // verified USB DAC paths request native 24/32-bit integer PCM.
     var chosenEncoding = when {
-      cfg.pureMode && wantBitPerfectDriver -> {
+      wantBitPerfectDriver && cfg.pureMode -> {
         when (min(sourceBitDepth, cfg.maxBitDepth)) {
           in 25..32 -> AudioFormat.ENCODING_PCM_32BIT
           in 17..24 -> AudioFormat.ENCODING_PCM_24BIT_PACKED

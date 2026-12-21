@@ -181,9 +181,6 @@ export const DEFAULT_LIBRARY_SETTINGS: LibrarySettings = {
   headphoneAutoPlay: 'off',
   confirmLoudVolume: true,
   loudVolumeThresholdPct: 80,
-  musicHapticsEnabled: false,
-  hapticsSensitivityPct: 50,
-  hapticsStrengthPct: 50,
   skipSilence: false,
   spatialAudio: true,
   turnQuietSongsUp: false,
@@ -353,15 +350,47 @@ export function loadPersistedState(): PersistedState {
           10,
           Math.min(100, Number(parsed.librarySettings?.shakeSensitivityPct) || DEFAULT_LIBRARY_SETTINGS.shakeSensitivityPct!)
         ),
-        theme: {
-          ...DEFAULT_LIBRARY_SETTINGS.theme,
-          ...parsed.librarySettings?.theme,
-          backgroundStyle:
-            parsed.librarySettings?.theme?.backgroundStyle === 'wallpaper'
-              ? 'wallpaper'
-              : parsed.librarySettings?.theme?.backgroundStyle === 'mesh-wave'
-              ? 'mesh-wave'
-              : 'ambient',
+        theme: (() => {
+          const mergedTheme = {
+            ...DEFAULT_LIBRARY_SETTINGS.theme,
+            ...parsed.librarySettings?.theme,
+          };
+          const isGlassStyle =
+            mergedTheme.appStyle === 'mornye' || mergedTheme.appStyle === 'midnight-matcha';
+          const rawMode = parsed.librarySettings?.theme?.mode;
+          const resolvedMode = isGlassStyle
+            ? rawMode === 'dark' || rawMode === 'amoled'
+              ? rawMode
+              : 'amoled'
+            : rawMode === 'light' || rawMode === 'dark' || rawMode === 'amoled' || rawMode === 'system'
+            ? rawMode
+            : 'amoled';
+          return {
+            ...mergedTheme,
+            mode: resolvedMode,
+            accentColor: mergedTheme.accentColor ?? DEFAULT_LIBRARY_SETTINGS.theme.accentColor,
+            dynamicFromArt:
+              typeof parsed.librarySettings?.theme?.dynamicFromArt === 'boolean'
+                ? parsed.librarySettings.theme.dynamicFromArt
+                : false,
+            glassClarityPct:
+              typeof parsed.librarySettings?.theme?.glassClarityPct === 'number'
+                ? parsed.librarySettings.theme.glassClarityPct
+                : DEFAULT_LIBRARY_SETTINGS.theme.glassClarityPct,
+            alwaysUseBlur:
+              typeof parsed.librarySettings?.theme?.alwaysUseBlur === 'boolean'
+                ? parsed.librarySettings.theme.alwaysUseBlur
+                : DEFAULT_LIBRARY_SETTINGS.theme.alwaysUseBlur,
+            glassOutlines:
+              typeof parsed.librarySettings?.theme?.glassOutlines === 'boolean'
+                ? parsed.librarySettings.theme.glassOutlines
+                : DEFAULT_LIBRARY_SETTINGS.theme.glassOutlines,
+            backgroundStyle:
+              parsed.librarySettings?.theme?.backgroundStyle === 'wallpaper'
+                ? 'wallpaper'
+                : parsed.librarySettings?.theme?.backgroundStyle === 'mesh-wave'
+                ? 'mesh-wave'
+                : 'ambient',
           meshBeatPulse: parsed.librarySettings?.theme?.meshBeatPulse ?? true,
           meshBrightnessPct: Math.max(
             20,
@@ -375,9 +404,10 @@ export function loadPersistedState(): PersistedState {
             parsed.librarySettings?.theme?.meshSyncOffsetMs
           ),
           meshVividColors: parsed.librarySettings?.theme?.meshVividColors ?? true,
-          flatLayout: Boolean(parsed.librarySettings?.theme?.flatLayout),
-          minimalUi: Boolean(parsed.librarySettings?.theme?.minimalUi),
-        },
+            flatLayout: Boolean(parsed.librarySettings?.theme?.flatLayout),
+            minimalUi: Boolean(parsed.librarySettings?.theme?.minimalUi),
+          };
+        })(),
       },
       repeatMode: parsed.repeatMode || 'folder',
       recentlyPlayedIds: Array.isArray(parsed.recentlyPlayedIds)
@@ -512,15 +542,27 @@ export function parseLocalBackup(
                 10,
                 Math.min(100, Number(payload.librarySettings.shakeSensitivityPct) || DEFAULT_LIBRARY_SETTINGS.shakeSensitivityPct!)
               ),
-              theme: {
-                ...DEFAULT_LIBRARY_SETTINGS.theme,
-                ...payload.librarySettings.theme,
-                backgroundStyle:
-                  payload.librarySettings.theme?.backgroundStyle === 'wallpaper'
-                    ? 'wallpaper'
-                    : payload.librarySettings.theme?.backgroundStyle === 'mesh-wave'
-                    ? 'mesh-wave'
-                    : 'ambient',
+              theme: (() => {
+                const rawRestoredTheme = {
+                  ...DEFAULT_LIBRARY_SETTINGS.theme,
+                  ...payload.librarySettings.theme,
+                };
+                const isGlassRestored =
+                  rawRestoredTheme.appStyle === 'mornye' ||
+                  rawRestoredTheme.appStyle === 'midnight-matcha';
+                return {
+                  ...rawRestoredTheme,
+                  mode:
+                    isGlassRestored &&
+                    (rawRestoredTheme.mode === 'light' || rawRestoredTheme.mode === 'system')
+                      ? 'amoled'
+                      : rawRestoredTheme.mode,
+                  backgroundStyle:
+                    payload.librarySettings.theme?.backgroundStyle === 'wallpaper'
+                      ? 'wallpaper'
+                      : payload.librarySettings.theme?.backgroundStyle === 'mesh-wave'
+                      ? 'mesh-wave'
+                      : 'ambient',
                 meshBeatPulse:
                   payload.librarySettings.theme?.meshBeatPulse ??
                   DEFAULT_LIBRARY_SETTINGS.theme.meshBeatPulse,
@@ -536,9 +578,10 @@ export function parseLocalBackup(
                   payload.librarySettings.theme?.meshSyncOffsetMs
                 ),
                 meshVividColors: payload.librarySettings.theme?.meshVividColors ?? true,
-                flatLayout: Boolean(payload.librarySettings.theme?.flatLayout),
-                minimalUi: Boolean(payload.librarySettings.theme?.minimalUi),
-              },
+                  flatLayout: Boolean(payload.librarySettings.theme?.flatLayout),
+                  minimalUi: Boolean(payload.librarySettings.theme?.minimalUi),
+                };
+              })(),
             };
           })()
         : currentState.librarySettings,

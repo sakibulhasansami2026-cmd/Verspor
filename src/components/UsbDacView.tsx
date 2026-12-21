@@ -238,7 +238,7 @@ export const UsbDacView = memo(function UsbDacView({
             <button
               type="button"
               onClick={onOpenAbxTest}
-              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-slate-200 dark:border-white/[0.12] bg-white/85 dark:bg-white/[0.06] px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-zinc-100 whitespace-nowrap hover:bg-white dark:hover:bg-white/[0.1]"
+              className="vesper-glass-subtle vesper-press inline-flex min-h-[42px] items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-zinc-100 whitespace-nowrap hover:brightness-105"
             >
               <FlaskConical className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
               <span>ABX Lossless Test</span>
@@ -248,7 +248,7 @@ export const UsbDacView = memo(function UsbDacView({
             <button
               type="button"
               onClick={() => void handleUnlockLabels()}
-              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-slate-200 dark:border-white/[0.12] bg-white/85 dark:bg-white/[0.06] px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-zinc-100 whitespace-nowrap hover:bg-white dark:hover:bg-white/[0.1]"
+              className="vesper-glass-subtle vesper-press inline-flex min-h-[42px] items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold text-slate-800 dark:text-zinc-100 whitespace-nowrap hover:brightness-105"
             >
               <Unlock className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
               <span>Unlock OS Output Labels</span>
@@ -279,13 +279,13 @@ export const UsbDacView = memo(function UsbDacView({
 
       {/* Live Output Engine Diagnostics Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-        <div className="rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.04] px-4 py-3">
+        <div className="vesper-glass-subtle rounded-2xl px-4 py-3">
           <div className="text-[11px] text-slate-500 dark:text-zinc-400">Active Audio Engine Path</div>
           <div className="mt-1 font-mono font-semibold text-slate-900 dark:text-zinc-100 truncate">
             {nativeUsbStatus?.mixerModeLabel || diag.signalPath}
           </div>
         </div>
-        <div className="rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.04] px-4 py-3">
+        <div className="vesper-glass-subtle rounded-2xl px-4 py-3">
           <div className="text-[11px] text-slate-500 dark:text-zinc-400">OS Output Clock / Bit Depth</div>
           <div className="mt-1 font-mono font-semibold text-slate-900 dark:text-zinc-100 tabular-nums">
             {nativeUsbStatus?.activeOutputRateHz
@@ -296,7 +296,7 @@ export const UsbDacView = memo(function UsbDacView({
             {diag.outputLatencyMs !== null ? ` · ${diag.outputLatencyMs}ms` : ''}
           </div>
         </div>
-        <div className="rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.04] px-4 py-3">
+        <div className="vesper-glass-subtle rounded-2xl px-4 py-3">
           <div className="text-[11px] text-slate-500 dark:text-zinc-400">UAC2 Hardware Volume</div>
           <div className="mt-1 font-mono font-semibold text-slate-900 dark:text-zinc-100">
             {nativeUsbStatus?.uacHardwareActive
@@ -308,7 +308,7 @@ export const UsbDacView = memo(function UsbDacView({
               : 'USB Audio Attached'}
           </div>
         </div>
-        <div className="rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.04] px-4 py-3">
+        <div className="vesper-glass-subtle rounded-2xl px-4 py-3">
           <div className="text-[11px] text-slate-500 dark:text-zinc-400">Glitch Guard &amp; Buffer</div>
           <div className="mt-1 font-mono font-semibold text-slate-900 dark:text-zinc-100 tabular-nums">
             {diag.bufferCapacityMs != null
@@ -358,7 +358,7 @@ export const UsbDacView = memo(function UsbDacView({
       )}
 
       {webUsbStatus && (
-        <div className="rounded-xl border border-slate-200 dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.04] px-4 py-3 text-xs text-slate-700 dark:text-zinc-300 leading-relaxed">
+        <div className="vesper-glass-subtle rounded-xl px-4 py-3 text-xs text-slate-700 dark:text-zinc-300 leading-relaxed">
           {webUsbStatus}
         </div>
       )}
@@ -378,7 +378,7 @@ export const UsbDacView = memo(function UsbDacView({
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Device Profiles List (5 cols) */}
-        <div className="min-w-0 lg:col-span-5 rounded-3xl border border-slate-200 dark:border-white/[0.08] bg-white/85 dark:bg-white/[0.04] p-5 backdrop-blur-md space-y-3">
+        <div className="vesper-glass min-w-0 lg:col-span-5 rounded-3xl p-5 space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="font-display text-base font-semibold text-slate-900 dark:text-zinc-100">
               Connected USB DAC
@@ -451,7 +451,7 @@ export const UsbDacView = memo(function UsbDacView({
         {/* Active DAC Controls (7 cols) */}
         <div className="min-w-0 lg:col-span-7 space-y-6">
           {/* 100-Step UAC2 Hardware Volume Control Card */}
-          <div className="rounded-3xl border border-slate-200 dark:border-white/[0.08] bg-white/85 dark:bg-white/[0.04] p-6 backdrop-blur-md space-y-5">
+          <div className="vesper-glass rounded-3xl p-6 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
                 <Volume2 className="h-5 w-5" style={{ color: accentColor }} aria-hidden="true" />
@@ -526,7 +526,7 @@ export const UsbDacView = memo(function UsbDacView({
           </div>
 
           {/* Hardware USB Routing & Clock Lock */}
-          <div className="rounded-3xl border border-slate-200 dark:border-white/[0.08] bg-white/85 dark:bg-white/[0.04] p-6 backdrop-blur-md space-y-5">
+          <div className="vesper-glass rounded-3xl p-6 space-y-5">
             <div className="flex items-center gap-2.5">
               <Cpu className="h-5 w-5" style={{ color: accentColor }} aria-hidden="true" />
               <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-zinc-100">
@@ -535,7 +535,7 @@ export const UsbDacView = memo(function UsbDacView({
             </div>
 
             <div className="grid gap-3 sm:grid-cols-2">
-              <div className="rounded-2xl border border-slate-200 dark:border-white/[0.06] bg-slate-50 dark:bg-black/25 p-4 space-y-2">
+              <div className="vesper-glass-subtle rounded-2xl p-4 space-y-2">
                 <label htmlFor="dac-driver-path-select" className="block text-xs text-slate-500 dark:text-zinc-400">
                   USB Driver Path
                 </label>
@@ -547,7 +547,7 @@ export const UsbDacView = memo(function UsbDacView({
                       driverPath: e.target.value as DacDeviceProfile['driverPath'],
                     })
                   }
-                  className="h-9 w-full rounded-xl border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-zinc-900 px-2.5 font-mono text-xs text-slate-900 dark:text-zinc-100"
+                  className="vesper-glass-input h-9 w-full rounded-xl px-2.5 font-mono text-xs text-slate-900 dark:text-zinc-100"
                 >
                   <option value="Path A (Android 14+ Bit-Perfect Mixer)">
                     Path A · Android 14+ Bit-Perfect Mixer
@@ -560,7 +560,7 @@ export const UsbDacView = memo(function UsbDacView({
                   </option>
                 </select>
               </div>
-              <div className="rounded-2xl border border-slate-200 dark:border-white/[0.06] bg-slate-50 dark:bg-black/25 p-4">
+              <div className="vesper-glass-subtle rounded-2xl p-4">
                 <div className="text-xs text-slate-500 dark:text-zinc-400">Clock Rate Status</div>
                 <div className="mt-1 font-mono text-xs tabular-nums font-medium" style={{ color: accentColor }}>
                   Source {formatSampleRate(trackSampleRate)} → DAC {formatSampleRate(outputSampleRate)}
@@ -587,7 +587,7 @@ export const UsbDacView = memo(function UsbDacView({
                     usbBufferMs: Number(e.target.value) as 10 | 20 | 40 | 80,
                   })
                 }
-                className="h-10 w-full rounded-xl border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-zinc-900 px-3 font-mono text-xs text-slate-900 dark:text-zinc-100"
+                className="vesper-glass-input h-10 w-full rounded-xl px-3 font-mono text-xs text-slate-900 dark:text-zinc-100"
               >
                 <option value={10}>10 ms (Ultra Low)</option>
                 <option value={20}>20 ms (Balanced)</option>
@@ -760,7 +760,7 @@ export const UsbDacView = memo(function UsbDacView({
                 <button
                   type="button"
                   onClick={() => onSaveProfileForDac(activeDac)}
-                  className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-white/[0.05] px-4 text-xs font-semibold text-slate-800 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.09]"
+                  className="vesper-glass-subtle vesper-press inline-flex min-h-[42px] items-center gap-2 rounded-xl px-4 text-xs font-semibold text-slate-800 dark:text-zinc-100 hover:brightness-105"
                 >
                   <BookmarkPlus className="h-4 w-4 shrink-0" style={{ color: accentColor }} aria-hidden="true" />
                   <span>Save Current DSP &amp; Volume for {activeDac.name}</span>
@@ -776,10 +776,10 @@ export const UsbDacView = memo(function UsbDacView({
                     return (
                       <div
                         key={prof.deviceKey}
-                        className={`rounded-xl border px-3 py-2.5 text-xs space-y-2 ${
+                        className={`rounded-xl px-3 py-2.5 text-xs space-y-2 ${
                           isCurrent
-                            ? 'border-blue-500/40 bg-blue-500/10'
-                            : 'border-slate-200/80 dark:border-white/[0.08] bg-slate-50/70 dark:bg-black/25'
+                            ? 'border border-blue-500/40 bg-blue-500/10'
+                            : 'vesper-glass-subtle'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">

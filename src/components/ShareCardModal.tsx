@@ -487,9 +487,9 @@ export function ShareCardModal({
       role="dialog"
       aria-modal="true"
       aria-label={`Create poster card for ${track.title}`}
-      className="fixed inset-0 z-[70] flex items-center justify-center p-2 sm:p-5 bg-slate-900/35 dark:bg-black/75 backdrop-blur-md"
+      className="vesper-glass-backdrop fixed inset-0 z-[70] flex items-center justify-center p-2 sm:p-5"
     >
-      <div className="flex w-full max-w-4xl max-h-[94vh] flex-col overflow-hidden rounded-3xl border border-slate-200 dark:border-white/[0.12] bg-white dark:bg-zinc-950 text-slate-900 dark:text-zinc-100 shadow-2xl">
+      <div className="vesper-glass vesper-glass-modal flex w-full max-w-4xl max-h-[94vh] flex-col overflow-hidden rounded-3xl border text-slate-900 dark:text-zinc-100">
         {/* Top Bar */}
         <div className="flex items-center justify-between gap-3 border-b border-slate-200 dark:border-white/[0.08] px-4 py-3.5">
           <div className="flex items-center gap-2 min-w-0">
@@ -500,7 +500,7 @@ export function ShareCardModal({
             type="button"
             onClick={onClose}
             aria-label="Close share card builder"
-            className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 dark:border-white/[0.1] bg-slate-100 dark:bg-white/[0.06]"
+            className="vesper-glass-subtle vesper-press flex h-10 w-10 items-center justify-center rounded-xl"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -509,7 +509,7 @@ export function ShareCardModal({
         {/* Content Split */}
         <div className="flex-1 overflow-y-auto p-4 grid grid-cols-1 lg:grid-cols-12 gap-5">
           {/* Left Canvas Preview */}
-          <div className="lg:col-span-6 flex flex-col items-center justify-center rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-slate-100 dark:bg-black/40 p-3">
+          <div className="vesper-glass-subtle lg:col-span-6 flex flex-col items-center justify-center rounded-2xl p-3">
             <canvas
               ref={canvasRef}
               className="w-full max-w-[340px] rounded-2xl shadow-xl border border-white/10"

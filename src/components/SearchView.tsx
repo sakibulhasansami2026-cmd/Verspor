@@ -61,7 +61,7 @@ export const SearchView = memo(function SearchView({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Type song, artist, album, folder, or 24bit..."
-            className="h-12 w-full rounded-2xl border border-slate-200 dark:border-white/[0.1] bg-white/80 dark:bg-white/[0.05] pl-12 pr-4 text-sm text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-amber-400/40"
+            className="vesper-glass-input h-12 w-full rounded-full pl-12 pr-4 text-sm text-slate-900 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-white/25"
           />
         </div>
 
@@ -72,14 +72,14 @@ export const SearchView = memo(function SearchView({
                 key={q}
                 type="button"
                 onClick={() => setQuery(q)}
-                className="min-h-[34px] rounded-lg border border-slate-200 dark:border-white/[0.08] bg-white/70 dark:bg-white/[0.04] px-3 text-xs font-medium text-slate-700 dark:text-zinc-300 hover:bg-white dark:hover:bg-white/[0.08]"
+                className="vesper-liquid-pill min-h-[34px] rounded-full px-3.5 text-xs font-medium text-slate-700 dark:text-zinc-100 hover:brightness-105"
               >
                 {q}
               </button>
             ))}
           </div>
 
-          <div className="flex items-center gap-1 rounded-xl border border-slate-200 dark:border-white/[0.08] bg-white/70 dark:bg-white/[0.04] p-1">
+          <div className="vesper-ios-segmented flex items-center gap-1 rounded-full p-1 ring-1 ring-white/[0.08]">
             {(
               [
                 { id: 'all', label: 'All' },
@@ -92,10 +92,11 @@ export const SearchView = memo(function SearchView({
                 key={f.id}
                 type="button"
                 onClick={() => setCodecFilter(f.id)}
-                className={`min-h-[32px] rounded-lg px-2.5 text-xs font-medium transition-colors ${
+                style={codecFilter === f.id ? { color: accentColor } : undefined}
+                className={`min-h-[32px] rounded-full px-3 text-xs font-medium transition-all ${
                   codecFilter === f.id
-                    ? 'bg-slate-900 text-white dark:bg-zinc-100 dark:text-zinc-950'
-                    : 'text-slate-600 dark:text-zinc-400'
+                    ? 'vesper-ios-segmented-active font-semibold bg-slate-900 text-white dark:bg-white/15 dark:text-white'
+                    : 'text-slate-600 dark:text-zinc-300 hover:text-white'
                 }`}
               >
                 {f.label}
@@ -105,7 +106,7 @@ export const SearchView = memo(function SearchView({
         </div>
       </div>
 
-      <div className="overflow-hidden rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-white/85 dark:bg-[#11131b]/90 divide-y divide-slate-200/70 dark:divide-white/[0.06]">
+      <div className="vesper-ios-group overflow-hidden rounded-[26px] divide-y divide-slate-200/70 dark:divide-white/[0.07]">
         {results.length === 0 ? (
           <div className="p-10 text-center text-sm text-slate-500 dark:text-zinc-400">
             No matching tracks found.

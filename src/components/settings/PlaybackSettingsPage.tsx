@@ -365,60 +365,6 @@ export function PlaybackSettingsPage({
               )}
             </div>
 
-            {/* Music haptics */}
-            <div className="px-4 py-3.5 space-y-3.5">
-              <div className="flex items-center justify-between gap-4">
-                <div className="min-w-0">
-                  <div className="text-[16px] font-medium text-slate-900 dark:text-white">
-                    Music haptics
-                  </div>
-                  <div className="mt-0.5 text-[13px] leading-snug text-slate-500 dark:text-[#8e8e93]">
-                    Vibrate along with the beat of downloaded and local songs
-                  </div>
-                </div>
-                <IosSwitch
-                  checked={settings.musicHapticsEnabled}
-                  label="Music haptics"
-                  onToggle={() =>
-                    onUpdateSettings({ musicHapticsEnabled: !settings.musicHapticsEnabled })
-                  }
-                />
-              </div>
-
-              {settings.musicHapticsEnabled && (
-                <div className="space-y-3.5 pt-0.5">
-                  <div className="space-y-1">
-                    <div className="text-[14px] font-medium text-slate-800 dark:text-[#e5e5ea] tabular-nums">
-                      Sensitivity: {settings.hapticsSensitivityPct}%
-                    </div>
-                    <IosDottedSlider
-                      ariaLabel="Beat haptic sensitivity"
-                      min={10}
-                      max={100}
-                      step={5}
-                      value={settings.hapticsSensitivityPct}
-                      dots={17}
-                      onChange={(v) => onUpdateSettings({ hapticsSensitivityPct: v })}
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <div className="text-[14px] font-medium text-slate-800 dark:text-[#e5e5ea] tabular-nums">
-                      Strength: {settings.hapticsStrengthPct}%
-                    </div>
-                    <IosDottedSlider
-                      ariaLabel="Haptics strength"
-                      min={10}
-                      max={100}
-                      step={5}
-                      value={settings.hapticsStrengthPct}
-                      dots={17}
-                      onChange={(v) => onUpdateSettings({ hapticsStrengthPct: v })}
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
-
             {/* Gapless playback */}
             <div className="px-4 py-3.5 space-y-2">
               <div className="flex items-center justify-between gap-4">
@@ -1615,7 +1561,7 @@ export function PlaybackSettingsPage({
       </div>
       {hiResConfirmOpen && (
         <div
-          className="fixed inset-0 z-[90] flex items-center justify-center bg-black/65 px-6 backdrop-blur-sm"
+          className="vesper-glass-backdrop fixed inset-0 z-[90] flex items-center justify-center px-6"
           role="alertdialog"
           aria-modal="true"
           aria-labelledby="hires-safety-title"
@@ -1624,13 +1570,7 @@ export function PlaybackSettingsPage({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-[330px] rounded-[32px] p-6 text-left shadow-[0_24px_70px_rgba(0,0,0,0.75)] ring-1 ring-white/[0.14]"
-            style={{
-              background:
-                'linear-gradient(165deg, rgba(44, 44, 48, 0.90) 0%, rgba(28, 28, 30, 0.94) 100%)',
-              backdropFilter: 'blur(32px) saturate(180%)',
-              WebkitBackdropFilter: 'blur(32px) saturate(180%)',
-            }}
+            className="vesper-glass-dark w-full max-w-[330px] rounded-[32px] border p-6 text-left"
           >
             <h2
               id="hires-safety-title"

@@ -14,6 +14,7 @@ import {
   Palette,
   Play,
   Plus,
+  Search,
   Settings,
   SkipBack,
   SkipForward,
@@ -22,7 +23,6 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { computeGlassSurfaceTokens } from '../../core/libraryEngine';
 import { ACCENT_PRESETS, MATERIAL_PALETTES, PLAYER_LAYOUT_OPTIONS } from '../../core/seedLibrary';
 import { getAppStyleDescriptor, OTHER_APP_STYLES } from '../../core/themeStyles';
 import type {
@@ -205,9 +205,12 @@ export function AppearanceSettingsPage({
     return settings.showRecommended;
   };
 
-  const clarityFraction = theme.glassClarityPct / 100;
   const previewMode: 'light' | 'dark' | 'amoled' =
-    theme.mode === 'light'
+    supportsGlass
+      ? theme.mode === 'dark'
+        ? 'dark'
+        : 'amoled'
+      : theme.mode === 'light'
       ? 'light'
       : theme.mode === 'amoled'
       ? 'amoled'
@@ -216,18 +219,12 @@ export function AppearanceSettingsPage({
       : typeof document !== 'undefined' && document.documentElement.classList.contains('dark')
       ? 'dark'
       : 'light';
-  const glassPreviewTokens = computeGlassSurfaceTokens({
-    clarityPct: theme.glassClarityPct,
-    mode: previewMode,
-    alwaysUseBlur: theme.alwaysUseBlur,
-    glassOutlines: theme.glassOutlines,
-  });
   const themeBadgeLabel =
-    theme.mode === 'amoled'
+    previewMode === 'amoled'
       ? 'AMOLED'
-      : theme.mode === 'light'
+      : previewMode === 'light'
       ? 'Light'
-      : theme.mode === 'dark'
+      : previewMode === 'dark'
       ? 'Dark'
       : 'System';
 
@@ -519,30 +516,30 @@ export function AppearanceSettingsPage({
                 </div>
 
                 <div
-                  className={`grid grid-cols-3 p-1 border ${
+                  className={`relative grid grid-cols-3 p-1 ${
                     theme.appStyle === 'obsidian-studio' || theme.appStyle === 'walkman-retro'
-                      ? 'rounded-lg'
+                      ? 'rounded-lg border'
                       : theme.appStyle === 'nordic-paper' || theme.appStyle === 'warm-tube'
-                      ? 'rounded-xl'
-                      : 'rounded-full backdrop-blur-md'
+                      ? 'rounded-xl border'
+                      : 'vesper-glass vesper-glass-floating rounded-full'
                   }`}
-                  style={{
-                    backgroundColor: supportsGlass
-                      ? `rgba(255, 255, 255, ${(0.03 + (1 - clarityFraction) * 0.09).toFixed(3)})`
-                      : 'var(--theme-surface-alt)',
-                    borderColor: supportsGlass
-                      ? theme.glassOutlines
-                        ? 'rgba(255, 255, 255, 0.18)'
-                        : 'transparent'
-                      : 'var(--theme-border)',
-                  }}
+                  style={
+                    supportsGlass
+                      ? undefined
+                      : {
+                          backgroundColor: 'var(--theme-surface-alt)',
+                          borderColor: 'var(--theme-border)',
+                        }
+                  }
                 >
                   <div className="flex flex-col items-center justify-center py-2 text-[10px] text-slate-500 dark:text-zinc-400">
                     <Home className="h-4 w-4 mb-0.5" aria-hidden="true" />
                     <span>Home</span>
                   </div>
                   <div
-                    className={`flex flex-col items-center justify-center py-2 text-[10px] font-semibold bg-slate-900/10 dark:bg-white/[0.12] ${
+                    className={`flex flex-col items-center justify-center py-2 text-[10px] font-semibold ${
+                      supportsGlass ? 'vesper-nav-active-lens' : 'bg-slate-900/10 dark:bg-white/[0.12]'
+                    } ${
                       theme.appStyle === 'obsidian-studio' || theme.appStyle === 'walkman-retro'
                         ? 'rounded-md'
                         : theme.appStyle === 'nordic-paper' || theme.appStyle === 'warm-tube'
@@ -623,6 +620,39 @@ export function AppearanceSettingsPage({
                     }
                   />
                 </div>
+              </div>
+            ) : supportsGlass ? (
+              <div className="vesper-glass rounded-3xl p-2 space-y-2">
+                <div className="grid grid-cols-2 gap-1">
+                  {(
+                    [
+                      { id: 'dark', label: 'Dark' },
+                      { id: 'amoled', label: 'AMOLED' },
+                    ] as { id: ThemeMode; label: string }[]
+                  ).map((m) => {
+                    const active =
+                      m.id === 'amoled'
+                        ? theme.mode !== 'dark'
+                        : theme.mode === 'dark';
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => onUpdateTheme({ mode: m.id })}
+                        className={`min-h-[44px] rounded-full text-xs font-semibold transition-colors ${
+                          active
+                            ? 'bg-white/[0.16] text-white'
+                            : 'text-zinc-300 hover:bg-white/[0.06]'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="px-2.5 pb-1 text-[11px] text-zinc-400">
+                  Glass theme is locked to dark mode for optical contrast and legibility.
+                </p>
               </div>
             ) : (
               <div className="vesper-glass rounded-3xl p-2">
@@ -782,6 +812,157 @@ export function AppearanceSettingsPage({
             <div className="space-y-1.5">
               <IosSectionTitle>Glass Surface</IosSectionTitle>
               <IosGroup>
+                {/* Live Interactive Liquid Glass Preview */}
+                <div className="p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                    <span className="text-[13px] font-medium text-white/80 whitespace-nowrap">
+                      Live Glass Preview
+                    </span>
+                    <span
+                      className="font-mono text-[10.5px] font-semibold tabular-nums whitespace-nowrap"
+                      style={{ color: `var(--lg-accent, ${accentColor})` }}
+                    >
+                      {theme.glassClarityPct}% · {theme.alwaysUseBlur ? 'Liquid ON' : 'Tinted'} · {theme.glassOutlines ? 'Rim ON' : 'Rim OFF'}
+                    </span>
+                  </div>
+
+                  <div
+                    aria-label="Live Liquid Glass Mini Player and Bottom Navigation preview"
+                    className="relative overflow-hidden rounded-[22px] bg-[#0a0a0c] p-3 space-y-2 border border-white/[0.08]"
+                    style={{
+                      backgroundImage: `
+                        radial-gradient(ellipse 52% 95% at 16% 52%, rgba(220, 68, 42, 0.72), transparent 72%),
+                        radial-gradient(ellipse 46% 90% at 48% 58%, rgba(235, 142, 36, 0.64), transparent 72%),
+                        radial-gradient(ellipse 50% 92% at 84% 46%, rgba(168, 52, 48, 0.58), transparent 74%),
+                        linear-gradient(125deg, #1b241d 0%, #2a1812 50%, #1c1a24 100%)
+                      `,
+                    }}
+                  >
+                    {/* Preview Mini Player Popup */}
+                    <div className="vesper-glass vesper-glass-floating vesper-glass-dock vesper-miniplayer-dock relative overflow-hidden rounded-full pl-2 pr-2 py-1.5 flex items-center justify-between gap-2">
+                      <div aria-hidden="true" className="vesper-miniplayer-scrim pointer-events-none absolute inset-0 z-0" />
+                      <div className="relative z-10 flex items-center gap-2 min-w-0">
+                        <div
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] shadow ring-1 ring-white/20"
+                          style={{
+                            background: `linear-gradient(135deg, var(--lg-accent, ${accentColor}) 0%, #111827 100%)`,
+                          }}
+                        >
+                          <Music className="h-3.5 w-3.5 text-white" aria-hidden="true" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="truncate text-[12px] font-semibold text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.55)]">
+                            Midnight Reverie (24-bit)
+                          </div>
+                          <div className="truncate text-[10px] text-white/85 drop-shadow-[0_1px_2px_rgba(0,0,0,0.50)]">
+                            Verspor Studio · FLAC 96kHz
+                          </div>
+                        </div>
+                      </div>
+                      <div className="relative z-10 flex items-center gap-1 shrink-0">
+                        <span className="flex h-7 w-7 items-center justify-center rounded-full text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.50)]">
+                          <Play className="h-3.5 w-3.5 fill-current ml-0.5" aria-hidden="true" />
+                        </span>
+                        <span className="flex h-7 w-7 items-center justify-center rounded-full text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.50)]">
+                          <svg viewBox="0 0 28 18" fill="currentColor" className="h-[11px] w-[16px]" aria-hidden="true">
+                            <path d="M1.5 2.2c0-1 1.1-1.6 1.9-1l10 6.8c.7.5.7 1.5 0 2l-10 6.8c-.8.6-1.9 0-1.9-1V2.2z" />
+                            <path d="M13.5 2.2c0-1 1.1-1.6 1.9-1l10 6.8c.7.5.7 1.5 0 2l-10 6.8c-.8.6-1.9 0-1.9-1V2.2z" />
+                          </svg>
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Preview 4-tab Bottom Navigation Bar */}
+                    <div className="vesper-glass vesper-glass-floating vesper-glass-dock relative grid h-[54px] grid-cols-4 items-center rounded-full p-[4px]">
+                      <div aria-hidden="true" className="pointer-events-none absolute inset-[4px] z-0">
+                        <div className="h-full w-1/4">
+                          <div className="vesper-nav-sliding-thumb h-full w-full rounded-full" />
+                        </div>
+                      </div>
+                      {(
+                        [
+                          { id: 'home', label: 'Home', icon: Home, active: true },
+                          { id: 'library', label: 'Library', icon: Library, active: false },
+                          { id: 'search', label: 'Search', icon: Search, active: false },
+                          { id: 'settings', label: 'Settings', icon: Settings, active: false },
+                        ] as const
+                      ).map((tab) => {
+                        const TabIcon = tab.icon;
+                        return (
+                          <div
+                            key={tab.id}
+                            style={
+                              tab.active
+                                ? { color: `var(--lg-accent, ${accentColor})` }
+                                : undefined
+                            }
+                            className={`relative z-10 flex h-full flex-col items-center justify-center gap-0.5 rounded-full text-[9.5px] drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)] ${
+                              tab.active
+                                ? 'font-semibold'
+                                : 'font-medium text-white/95'
+                            }`}
+                          >
+                            <TabIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span className="leading-none">{tab.label}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Glass Accent Swatches */}
+                <div className="p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-[15px] font-medium text-white">Glass Accent Color</div>
+                    <span className="font-mono text-[11px] uppercase text-white/55">
+                      {theme.accentColor}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    {ACCENT_PRESETS.slice(0, 7).map((preset) => {
+                      const selected =
+                        !theme.dynamicFromArt &&
+                        theme.accentColor.toLowerCase() === preset.hex.toLowerCase();
+                      return (
+                        <button
+                          key={preset.hex}
+                          type="button"
+                          title={preset.name}
+                          aria-label={`Select ${preset.name} glass accent`}
+                          onClick={() =>
+                            onUpdateTheme({ accentColor: preset.hex, dynamicFromArt: false })
+                          }
+                          className={`flex h-9 w-9 items-center justify-center rounded-full border-2 transition-transform hover:scale-105 ${
+                            selected ? 'border-white scale-105' : 'border-transparent'
+                          }`}
+                          style={{ backgroundColor: preset.hex }}
+                        >
+                          {selected && (
+                            <Check className="h-3.5 w-3.5 text-white drop-shadow" aria-hidden="true" />
+                          )}
+                        </button>
+                      );
+                    })}
+                    <label
+                      title="Custom hex glass accent"
+                      className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-white/[0.16] bg-white/[0.08] px-3 text-xs font-medium text-white/90"
+                    >
+                      <input
+                        type="color"
+                        aria-label="Custom glass accent color picker"
+                        value={theme.accentColor}
+                        onChange={(e) =>
+                          onUpdateTheme({ accentColor: e.target.value, dynamicFromArt: false })
+                        }
+                        className="h-4 w-4 cursor-pointer border-0 bg-transparent p-0"
+                      />
+                      <span>Custom</span>
+                    </label>
+                  </div>
+                </div>
+
+                {/* Glass Clarity Slider */}
                 <div className="p-4 space-y-4">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
@@ -794,61 +975,10 @@ export function AppearanceSettingsPage({
                     </div>
                     <span
                       className="shrink-0 font-mono text-[13px] font-semibold tabular-nums"
-                      style={{ color: accentColor }}
+                      style={{ color: `var(--lg-accent, ${accentColor})` }}
                     >
                       {theme.glassClarityPct}%
                     </span>
-                  </div>
-
-                  {/* Live Optical Refraction Capsule Preview (mirrors reference video) */}
-                  <div
-                    className="relative overflow-hidden rounded-2xl p-3"
-                    style={{
-                      background:
-                        'linear-gradient(115deg, #2563eb 0%, #0ea5e9 34%, #f59e0b 78%, #d97706 100%)',
-                    }}
-                  >
-                    <div
-                      aria-hidden="true"
-                      className="pointer-events-none absolute -right-5 -top-6 h-20 w-20 rounded-full bg-white/40"
-                    />
-                    <div
-                      aria-hidden="true"
-                      className="pointer-events-none absolute left-14 -bottom-4 h-14 w-28 rounded-full bg-amber-200/45"
-                    />
-                    <div
-                      className={`relative flex items-center justify-between rounded-full px-4 py-3 ${
-                        theme.alwaysUseBlur ? 'vesper-glass-floating' : ''
-                      } ${previewMode === 'light' ? 'text-slate-900' : 'text-white'}`}
-                      style={
-                        !theme.alwaysUseBlur
-                          ? {
-                              background: `linear-gradient(145deg, ${glassPreviewTokens.topRgba} 0%, ${glassPreviewTokens.midRgba} 52%, ${glassPreviewTokens.bottomRgba} 100%)`,
-                              border: theme.glassOutlines
-                                ? `1px solid rgba(255, 255, 255, ${glassPreviewTokens.outlineAlpha})`
-                                : '1px solid transparent',
-                              backdropFilter: 'none',
-                              WebkitBackdropFilter: 'none',
-                            }
-                          : undefined
-                      }
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <Music className="h-4 w-4 shrink-0" aria-hidden="true" />
-                        <span className="text-sm font-semibold truncate drop-shadow-sm">
-                          Verspor
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-2.5 shrink-0">
-                        <span
-                          className="rounded-full px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums text-white"
-                          style={{ backgroundColor: accentColor }}
-                        >
-                          {theme.glassClarityPct}%
-                        </span>
-                        <Play className="h-4 w-4 fill-current drop-shadow-sm" aria-hidden="true" />
-                      </div>
-                    </div>
                   </div>
 
                   <div className="space-y-1">

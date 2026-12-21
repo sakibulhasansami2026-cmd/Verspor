@@ -82,8 +82,9 @@ function InfoRow({
       <span className="shrink-0 text-white/90">{label}</span>
       <span
         className={`text-right break-words min-w-0 ${
-          highlight ? 'font-medium text-[#0a84ff]' : 'text-white/55'
+          highlight ? 'font-medium' : 'text-white/55'
         }`}
+        style={highlight ? { color: 'var(--lg-accent, #0a84ff)' } : undefined}
       >
         {value}
       </span>
@@ -357,7 +358,7 @@ export function AudioInfoSheet({
 
   return (
     <div
-      className="fixed inset-0 z-[80] flex items-end justify-center bg-black/55 backdrop-blur-sm"
+      className="vesper-glass-backdrop fixed inset-0 z-[80] flex items-end justify-center"
       role="dialog"
       aria-modal="true"
       aria-label="Audio info"
@@ -365,13 +366,7 @@ export function AudioInfoSheet({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="relative flex max-h-[88dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-[32px] border-t border-white/15 shadow-2xl"
-        style={{
-          background:
-            'linear-gradient(180deg, rgba(36, 32, 30, 0.78) 0%, rgba(20, 20, 22, 0.88) 100%)',
-          backdropFilter: 'blur(38px) saturate(190%)',
-          WebkitBackdropFilter: 'blur(38px) saturate(190%)',
-        }}
+        className="vesper-glass-dark relative flex max-h-[88dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-[32px] border-t"
       >
         {/* Subtle blurred album art bleed behind the translucent glass sheet */}
         {track.artUrl && (
@@ -399,7 +394,7 @@ export function AudioInfoSheet({
               type="button"
               onClick={onClose}
               aria-label="Close audio info"
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/10 text-white/80 hover:bg-white/20"
+              className="vesper-liquid-btn flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white/90"
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -407,7 +402,7 @@ export function AudioInfoSheet({
         </div>
 
         {/* Scrollable Grouped Liquid Glass Cards */}
-        <div className="relative z-10 flex-1 overflow-y-auto px-4 pb-6 space-y-5">
+        <div className="relative z-10 flex-1 overflow-y-auto px-4 pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))] space-y-5">
           {/* Source file */}
           <div className="space-y-1.5">
             <div className="px-2 text-[13px] font-medium text-white/55">Source file</div>
@@ -499,7 +494,12 @@ export function AudioInfoSheet({
 
               {analysis && (
                 <div className="rounded-2xl bg-black/30 p-3 space-y-1 text-[13px]">
-                  <div className="font-semibold text-[#0a84ff]">{analysis.verdictLabel}</div>
+                  <div
+                    className="font-semibold"
+                    style={{ color: 'var(--lg-accent, #0a84ff)' }}
+                  >
+                    {analysis.verdictLabel}
+                  </div>
                   <div className="text-white/75">{analysis.explanation}</div>
                   <div className="pt-0.5 font-mono text-[12px] text-white/55 tabular-nums">
                     Cutoff {analysis.measuredCutoffKhz} kHz · Nyquist {analysis.nyquistKhz} kHz · DR
@@ -512,7 +512,8 @@ export function AudioInfoSheet({
                 type="button"
                 disabled={checking}
                 onClick={() => void handleCheckAuthenticity()}
-                className="flex w-full min-h-[46px] items-center justify-center gap-2 rounded-full bg-white/[0.10] text-[15px] font-semibold text-[#0a84ff] transition-colors hover:bg-white/[0.16] disabled:opacity-60"
+                style={{ color: 'var(--lg-accent, #0a84ff)' }}
+                className="flex w-full min-h-[46px] items-center justify-center gap-2 rounded-full bg-white/[0.10] text-[15px] font-semibold transition-colors hover:bg-white/[0.16] disabled:opacity-60"
               >
                 <Search className="h-4 w-4" aria-hidden="true" />
                 <span>{checking ? 'Checking…' : analysis ? 'Check again' : 'Check'}</span>
@@ -522,7 +523,8 @@ export function AudioInfoSheet({
             <button
               type="button"
               onClick={() => void handleCopyReport()}
-              className="flex w-full min-h-[48px] items-center justify-center gap-2 rounded-full bg-white/[0.08] text-[15px] font-semibold text-[#0a84ff] transition-colors hover:bg-white/[0.14]"
+              style={{ color: 'var(--lg-accent, #0a84ff)' }}
+              className="flex w-full min-h-[48px] items-center justify-center gap-2 rounded-full bg-white/[0.08] text-[15px] font-semibold transition-colors hover:bg-white/[0.14]"
             >
               {copied ? (
                 <>

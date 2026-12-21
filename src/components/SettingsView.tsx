@@ -44,6 +44,7 @@ import { DeveloperCreditModal } from './DeveloperCreditModal';
 import { ListeningStatsView } from './ListeningStatsView';
 import { AppearanceSettingsPage } from './settings/AppearanceSettingsPage';
 import { DeveloperOptionsPage } from './settings/DeveloperOptionsPage';
+import { IosPageHeader } from './settings/IosSettingsPrimitives';
 import { PlaybackSettingsPage } from './settings/PlaybackSettingsPage';
 import {
   UpdatesSettingsPage,
@@ -222,7 +223,7 @@ export const SettingsView = memo(function SettingsView({
         title: 'Playback & Audio',
         subtitle: 'Bit-perfect mode, Phone EQ switch, mix, lyrics, gestures & scrobbling',
         keywords:
-          'playback gapless automix crossfade replaygain bit-perfect spatial phone eq dolby soundalive lyrics lockscreen haptics shake audio focus duck pause scrobble lastfm listenbrainz ambient soundscape',
+          'playback gapless automix crossfade replaygain bit-perfect spatial phone eq dolby soundalive lyrics lockscreen shake audio focus duck pause scrobble lastfm listenbrainz ambient soundscape',
         icon: Disc3,
         onClick: () => setSubPage('playback'),
       },
@@ -473,20 +474,24 @@ export const SettingsView = memo(function SettingsView({
   if (subPage === 'storage') {
     return (
       <section className="mx-auto max-w-3xl space-y-6 min-w-0">
-        <div className="space-y-2">
-          <button
-            type="button"
-            onClick={() => setSubPage('hub')}
-            className="inline-flex min-h-[44px] items-center gap-1 rounded-full pr-3 text-sm font-medium hover:opacity-80"
-            style={{ color: accentColor }}
-          >
-            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-            <span>Settings</span>
-          </button>
-          <h1 className="font-display text-3xl font-bold tracking-tight text-slate-900 dark:text-zinc-50">
-            Local Library &amp; Folders
-          </h1>
-        </div>
+        {isMaterial ? (
+          <div className="space-y-2">
+            <button
+              type="button"
+              onClick={() => setSubPage('hub')}
+              className="inline-flex min-h-[44px] items-center gap-1 rounded-full pr-3 text-sm font-medium hover:opacity-80"
+              style={{ color: accentColor }}
+            >
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              <span>Settings</span>
+            </button>
+            <h1 className="font-display text-3xl font-bold tracking-tight text-slate-900 dark:text-zinc-50">
+              Local Library &amp; Folders
+            </h1>
+          </div>
+        ) : (
+          <IosPageHeader title="Local Library & Folders" onBack={() => setSubPage('hub')} />
+        )}
 
         <div className="space-y-2.5">
           <div className="px-1.5 text-xs font-semibold text-slate-500 dark:text-zinc-400">
@@ -510,7 +515,7 @@ export const SettingsView = memo(function SettingsView({
                 <button
                   type="button"
                   onClick={onPickAudioFiles}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-slate-200 dark:border-white/[0.12] bg-white/70 dark:bg-white/[0.06] px-4 text-xs font-semibold text-slate-800 dark:text-zinc-100"
+                  className="vesper-glass-subtle vesper-press inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-4 text-xs font-semibold text-slate-800 dark:text-zinc-100 hover:brightness-105"
                 >
                   <FileAudio className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Add Files</span>
@@ -528,7 +533,7 @@ export const SettingsView = memo(function SettingsView({
             </div>
 
             {scanStatusNotice && (
-              <div className="rounded-2xl border border-slate-200 dark:border-white/[0.1] bg-slate-50/80 dark:bg-black/30 px-3.5 py-2.5 text-xs text-slate-700 dark:text-zinc-300">
+              <div className="vesper-glass-subtle rounded-2xl px-3.5 py-2.5 text-xs text-slate-700 dark:text-zinc-300">
                 {scanStatusNotice}
               </div>
             )}
@@ -770,11 +775,11 @@ export const SettingsView = memo(function SettingsView({
                     value={newFolderInput}
                     onChange={(e) => setNewFolderInput(e.target.value)}
                     placeholder="/Internal Storage/Notifications"
-                    className="h-11 min-w-0 flex-1 rounded-full border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-black/35 px-4 font-mono text-xs text-slate-900 dark:text-zinc-100"
+                    className="vesper-glass-input h-11 min-w-0 flex-1 rounded-full px-4 font-mono text-xs text-slate-900 dark:text-zinc-100"
                   />
                   <button
                     type="submit"
-                    className="min-h-[44px] rounded-full border border-slate-200 dark:border-white/[0.1] bg-slate-100 dark:bg-white/[0.08] px-4 text-xs font-medium text-slate-900 dark:text-zinc-100"
+                    className="vesper-glass-subtle vesper-press min-h-[44px] rounded-full px-4 text-xs font-medium text-slate-900 dark:text-zinc-100"
                   >
                     Hide Folder
                   </button>
@@ -790,20 +795,24 @@ export const SettingsView = memo(function SettingsView({
   if (subPage === 'backup') {
     return (
       <section className="mx-auto max-w-3xl space-y-6 min-w-0">
-        <div className="space-y-2">
-          <button
-            type="button"
-            onClick={() => setSubPage('hub')}
-            className="inline-flex min-h-[44px] items-center gap-1 rounded-full pr-3 text-sm font-medium hover:opacity-80"
-            style={{ color: accentColor }}
-          >
-            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-            <span>Settings</span>
-          </button>
-          <h1 className="font-display text-3xl font-bold tracking-tight text-slate-900 dark:text-zinc-50">
-            Phone Backup, Restore &amp; Logs
-          </h1>
-        </div>
+        {isMaterial ? (
+          <div className="space-y-2">
+            <button
+              type="button"
+              onClick={() => setSubPage('hub')}
+              className="inline-flex min-h-[44px] items-center gap-1 rounded-full pr-3 text-sm font-medium hover:opacity-80"
+              style={{ color: accentColor }}
+            >
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              <span>Settings</span>
+            </button>
+            <h1 className="font-display text-3xl font-bold tracking-tight text-slate-900 dark:text-zinc-50">
+              Phone Backup, Restore &amp; Logs
+            </h1>
+          </div>
+        ) : (
+          <IosPageHeader title="Phone Backup & Restore" onBack={() => setSubPage('hub')} />
+        )}
 
         {/* 100% Phone-Local One-Tap Backup & Restore */}
         <div className="space-y-2.5">
@@ -950,7 +959,7 @@ export const SettingsView = memo(function SettingsView({
           className={`h-11 w-full rounded-full pl-11 pr-11 text-[15px] text-slate-900 dark:text-white placeholder:text-slate-500 dark:placeholder:text-[#8e8e93] focus:outline-2 ${
             isMaterial
               ? 'border border-[var(--mat-border)]'
-              : 'bg-black/[0.06] dark:bg-[#1c1c1e] ring-1 ring-black/[0.04] dark:ring-white/[0.06]'
+              : 'vesper-glass-input'
           }`}
           style={isMaterial ? { backgroundColor: 'var(--mat-card)' } : undefined}
         />
@@ -967,7 +976,11 @@ export const SettingsView = memo(function SettingsView({
       </div>
 
       {visibleRows.length === 0 ? (
-        <div className="rounded-[24px] bg-white dark:bg-[#1c1c1e] p-8 text-center text-sm text-slate-500 dark:text-[#8e8e93]">
+        <div
+          className={`rounded-[26px] p-8 text-center text-sm text-slate-500 dark:text-[#8e8e93] ${
+            isMaterial ? 'bg-[var(--mat-card)] border border-[var(--mat-border)]' : 'vesper-ios-group'
+          }`}
+        >
           No settings match "{settingsQuery}".
         </div>
       ) : (
@@ -981,10 +994,10 @@ export const SettingsView = memo(function SettingsView({
                   {grp.label}
                 </h2>
                 <div
-                  className={`overflow-hidden rounded-[24px] divide-y ${
+                  className={`overflow-hidden rounded-[26px] divide-y ${
                     isMaterial
                       ? 'bg-[var(--mat-card)] border border-[var(--mat-border)] divide-[var(--mat-border)]'
-                      : 'bg-white dark:bg-[#1c1c1e] divide-black/[0.06] dark:divide-white/[0.065]'
+                      : 'vesper-ios-group divide-black/[0.06] dark:divide-white/[0.07]'
                   }`}
                 >
                   {groupRows.map((row) => {
@@ -995,17 +1008,19 @@ export const SettingsView = memo(function SettingsView({
                         type="button"
                         data-testid={`settings-row-${row.id}`}
                         onClick={row.onClick}
-                        className="flex w-full min-h-[62px] items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.03]"
+                        className="relative z-[2] flex w-full min-h-[62px] items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.04] active:bg-white/[0.07]"
                       >
                         <div className="flex items-center gap-3.5 min-w-0">
                           <div
                             className={`flex h-9 w-9 shrink-0 items-center justify-center ${
-                              isMaterial ? 'rounded-full border border-[var(--mat-border)]' : 'rounded-xl'
+                              isMaterial
+                                ? 'rounded-full border border-[var(--mat-border)]'
+                                : 'rounded-xl ring-1 ring-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.24)]'
                             }`}
                             style={
                               isMaterial
                                 ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
-                                : { backgroundColor: `${accentColor}1f`, color: accentColor }
+                                : { backgroundColor: `${accentColor}26`, color: accentColor }
                             }
                           >
                             <Icon className="h-[19px] w-[19px]" aria-hidden="true" />

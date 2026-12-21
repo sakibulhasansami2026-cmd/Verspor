@@ -223,12 +223,12 @@ export function EarBalanceTestModal({
 
   return (
     <div
-      className="fixed inset-0 z-[90] flex items-center justify-center bg-black/65 p-4 backdrop-blur-md"
+      className="vesper-glass-backdrop fixed inset-0 z-[90] flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
       aria-label="20-Second Ear Balance and Treble Test"
     >
-      <div className="vesper-glass-modal relative w-full max-w-md rounded-3xl p-5 sm:p-6 space-y-5 text-slate-900 dark:text-zinc-100">
+      <div className="vesper-glass vesper-glass-modal relative w-full max-w-md rounded-3xl border p-5 sm:p-6 space-y-5 text-slate-900 dark:text-zinc-100">
         {/* Header */}
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">

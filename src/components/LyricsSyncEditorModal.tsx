@@ -238,9 +238,9 @@ export function LyricsSyncEditorModal({
       role="dialog"
       aria-modal="true"
       aria-label={`LRC Sync Maker for ${track.title}`}
-      className="fixed inset-0 z-[70] flex items-center justify-center p-2 sm:p-5 bg-slate-900/35 dark:bg-black/70 backdrop-blur-md"
+      className="vesper-glass-backdrop fixed inset-0 z-[70] flex items-center justify-center p-2 sm:p-5"
     >
-      <div className="flex w-full max-w-2xl max-h-[92vh] flex-col overflow-hidden rounded-3xl border border-slate-200 dark:border-white/[0.12] bg-white dark:bg-zinc-950 text-slate-900 dark:text-zinc-100 shadow-2xl">
+      <div className="vesper-glass vesper-glass-modal flex w-full max-w-2xl max-h-[92vh] flex-col overflow-hidden rounded-3xl border text-slate-900 dark:text-zinc-100">
         {/* Header */}
         <div className="flex items-center justify-between gap-3 border-b border-slate-200 dark:border-white/[0.08] px-4 py-3.5">
           <div className="min-w-0">
@@ -253,7 +253,7 @@ export function LyricsSyncEditorModal({
             <button
               type="button"
               onClick={() => lrcInputRef.current?.click()}
-              className="flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 dark:border-white/[0.1] bg-slate-100 dark:bg-white/[0.06] px-3 text-xs font-medium hover:bg-slate-200 dark:hover:bg-white/[0.1]"
+              className="vesper-glass-subtle vesper-press flex min-h-[40px] items-center gap-1.5 rounded-xl px-3 text-xs font-medium hover:brightness-105"
             >
               <FileText className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
               <span className="hidden sm:inline">Import .LRC</span>

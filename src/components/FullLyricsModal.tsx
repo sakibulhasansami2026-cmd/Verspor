@@ -177,7 +177,7 @@ export function FullLyricsModal({
       }}
     >
       {/* Top Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-4 border-b border-white/15 bg-black/20 backdrop-blur-2xl">
+      <div className="vesper-glass-dark flex flex-wrap items-center justify-between gap-3 px-4 sm:px-6 pt-[calc(1rem+env(safe-area-inset-top,0px))] pb-4 border-b">
         <div className="min-w-0 flex-1">
           <div className="truncate font-display text-lg font-semibold">{track.title}</div>
           <div className="truncate text-xs text-white/75">
@@ -188,7 +188,7 @@ export function FullLyricsModal({
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           {/* Lyrics timing offset +/- 0.5s */}
           {lines.length > 0 && (
-            <div className="flex items-center gap-1 rounded-xl bg-black/25 px-2 py-1 border border-white/15">
+            <div className="vesper-liquid-pill flex items-center gap-1 rounded-xl px-2 py-1">
               <button
                 type="button"
                 onClick={() => onAdjustOffsetMs(track.id, -500)}
@@ -215,7 +215,7 @@ export function FullLyricsModal({
             type="button"
             disabled={isFetchingOnline}
             onClick={() => onFetchOnlineLyrics(track, true)}
-            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-black/25 px-3 text-xs font-medium border border-white/15 hover:bg-white/15 disabled:opacity-50"
+            className="vesper-liquid-pill inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3 text-xs font-medium hover:brightness-110 disabled:opacity-50"
           >
             {isFetchingOnline ? (
               <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -225,7 +225,7 @@ export function FullLyricsModal({
             <span>{isFetchingOnline ? 'Searching...' : 'Fetch Online'}</span>
           </button>
 
-          <label className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-xl bg-black/25 px-3 text-xs font-medium border border-white/15 hover:bg-white/15">
+          <label className="vesper-liquid-pill inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-xl px-3 text-xs font-medium hover:brightness-110">
             <Upload className="h-3.5 w-3.5" aria-hidden="true" />
             <span className="hidden sm:inline">Import .lrc</span>
             <input
@@ -262,7 +262,7 @@ export function FullLyricsModal({
               type="button"
               onClick={onOpenSyncLyrics}
               title="Open Interactive LRC Sync Maker"
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-black/25 px-3 text-xs font-medium border border-white/15 hover:bg-white/15"
+              className="vesper-liquid-pill inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3 text-xs font-medium hover:brightness-110"
             >
               <Mic2 className="h-3.5 w-3.5" aria-hidden="true" />
               <span className="hidden sm:inline">Sync Maker</span>
@@ -274,7 +274,7 @@ export function FullLyricsModal({
               type="button"
               onClick={onOpenShareCard}
               title="Create Lyric Poster Card"
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-black/25 px-3 text-xs font-medium border border-white/15 hover:bg-white/15"
+              className="vesper-liquid-pill inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3 text-xs font-medium hover:brightness-110"
             >
               <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
               <span className="hidden sm:inline">Share Card</span>
@@ -286,7 +286,7 @@ export function FullLyricsModal({
               type="button"
               onClick={handleSaveLrc}
               title="Download .lrc file for offline playback"
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-black/25 px-3 text-xs font-medium border border-white/15 hover:bg-white/15"
+              className="vesper-liquid-pill inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3 text-xs font-medium hover:brightness-110"
             >
               <Download className="h-3.5 w-3.5" aria-hidden="true" />
               <span className="hidden sm:inline">Save .lrc</span>
@@ -298,7 +298,7 @@ export function FullLyricsModal({
               type="button"
               onClick={handleShareLrc}
               title="Share .lrc lyrics file"
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-black/25 px-3 text-xs font-medium border border-white/15 hover:bg-white/15"
+              className="vesper-liquid-pill inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3 text-xs font-medium hover:brightness-110"
             >
               <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
               <span className="hidden sm:inline">Share .lrc</span>
@@ -309,7 +309,7 @@ export function FullLyricsModal({
             type="button"
             onClick={onClose}
             aria-label="Close full-screen lyrics"
-            className="flex h-10 w-10 items-center justify-center rounded-xl bg-black/30 hover:bg-white/20"
+            className="vesper-liquid-btn flex h-10 w-10 items-center justify-center rounded-xl text-white/90"
           >
             <X className="h-5 w-5" aria-hidden="true" />
           </button>
@@ -399,7 +399,7 @@ export function FullLyricsModal({
       </div>
 
       {/* Bottom Mini Transport */}
-      <div className="flex items-center justify-between gap-4 px-6 py-4 border-t border-white/15 bg-black/35 backdrop-blur-md">
+      <div className="vesper-glass-dark flex items-center justify-between gap-4 px-6 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] border-t">
         <span className="font-mono text-xs tabular-nums text-white/80">
           {formatDuration(currentTimeSec)} / {formatDuration(track.durationSec)}
         </span>

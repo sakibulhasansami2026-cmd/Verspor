@@ -26,7 +26,11 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import { getSystemAudioEffectsInfo, openSystemAudioEffectsPanel } from '../core/androidBridge';
+import {
+  getSystemAudioEffectsInfo,
+  hasNativePlaybackEngine,
+  openSystemAudioEffectsPanel,
+} from '../core/androidBridge';
 import type { ArtworkPalette } from '../core/artworkColors';
 import {
   canTapCoverForLyrics,
@@ -93,25 +97,6 @@ function AppleFastForwardGlyph({ className = 'h-9 w-11' }: { className?: string 
     <svg viewBox="0 0 42 26" fill="currentColor" className={className} aria-hidden="true">
       <path d="M2.8 3.6c0-1.3 1.4-2.1 2.5-1.4l15.3 9.4c1 .6 1 2.2 0 2.8L5.3 23.8c-1.1.7-2.5-.1-2.5-1.4V3.6z" />
       <path d="M21.8 3.6c0-1.3 1.4-2.1 2.5-1.4l15.3 9.4c1 .6 1 2.2 0 2.8L24.3 23.8c-1.1.7-2.5-.1-2.5-1.4V3.6z" />
-    </svg>
-  );
-}
-
-function AirPlayWaveGlyph({ className = 'h-6 w-6' }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.9"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-      aria-hidden="true"
-    >
-      <path d="M6.4 16.6a8 8 0 1 1 11.2 0" />
-      <path d="M9.1 13.9a4.2 4.2 0 1 1 5.8 0" />
-      <path d="M12 12.2l3.8 6.8H8.2L12 12.2z" fill="currentColor" stroke="none" />
     </svg>
   );
 }
@@ -1224,7 +1209,9 @@ export const NowPlayingView = memo(function NowPlayingView({
             const opened = openSystemAudioEffectsPanel();
             if (!opened) {
               setSystemEqNotice(
-                'Phone System EQ panel launches on Android devices; opened Verspor EQ settings instead.'
+                hasNativePlaybackEngine()
+                  ? 'Could not launch phone equalizer; opened Verspor Equalizer instead.'
+                  : 'Phone EQ (Vivo DeepField / Dolby) launches on Android device — opening App EQ in preview.'
               );
               onOpenEqualizerPanel();
             }
@@ -1276,7 +1263,7 @@ export const NowPlayingView = memo(function NowPlayingView({
         </button>
       </div>
       {systemEqNotice && (
-        <div className="pointer-events-none absolute top-full left-1/2 mt-2 -translate-x-1/2 whitespace-nowrap rounded-full border border-slate-200/80 dark:border-white/[0.12] bg-white/90 dark:bg-zinc-900/90 px-3.5 py-1.5 text-[11px] font-medium text-slate-800 dark:text-zinc-100 shadow-lg backdrop-blur-md">
+        <div className="vesper-glass vesper-glass-floating pointer-events-none absolute top-full left-1/2 mt-2 -translate-x-1/2 whitespace-nowrap rounded-full px-3.5 py-1.5 text-[11px] font-medium text-slate-900 dark:text-zinc-100">
           {systemEqNotice}
         </div>
       )}
@@ -1433,7 +1420,7 @@ export const NowPlayingView = memo(function NowPlayingView({
                 className={
                   isMaterial
                     ? 'rounded-3xl p-4 border border-[var(--mat-border)] space-y-4'
-                    : 'rounded-3xl bg-black/35 border border-white/15 backdrop-blur-xl p-4 sm:p-5 space-y-4'
+                    : 'vesper-glass-dark rounded-3xl border p-4 sm:p-5 space-y-4'
                 }
                 style={isMaterial ? { backgroundColor: 'var(--mat-card)' } : undefined}
               >
@@ -1885,41 +1872,62 @@ export const NowPlayingView = memo(function NowPlayingView({
               }}
             />
 
-            {/* Minimal Top Header: Back handle + EQ / Lock buttons */}
+            {/* Minimal Top Header: Back + App EQ on left, Phone System EQ + Lock Phone on right */}
             <div className="relative z-20 mx-auto flex w-full max-w-md items-center justify-between pt-1 pb-2 px-1">
-              <button
-                type="button"
-                onClick={onOpenEqualizerPanel}
-                aria-label="Open Equalizer and Phone EQ"
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-white/90 transition-colors hover:bg-white/20 active:scale-95"
-              >
-                <Sliders className="h-4 w-4" aria-hidden="true" />
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onBack}
+                  aria-label="Back"
+                  data-testid="player-back-button"
+                  className="vesper-liquid-btn flex h-9 w-9 items-center justify-center rounded-full text-white/95"
+                  title="Back"
+                >
+                  <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
 
-              <button
-                type="button"
-                onClick={onBack}
-                aria-label="Back"
-                data-testid="player-back-button"
-                className="group flex h-8 w-24 items-center justify-center rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
-              >
-                <span className="h-[5px] w-10 rounded-full bg-white/35 transition-colors group-hover:bg-white/60" />
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const opened = openSystemAudioEffectsPanel();
+                    if (!opened) {
+                      setSystemEqNotice(
+                        hasNativePlaybackEngine()
+                          ? 'Could not launch phone equalizer; opened Verspor Equalizer instead.'
+                          : 'Phone EQ (Vivo DeepField / Dolby) launches on Android device — opening App EQ in preview.'
+                      );
+                      onOpenEqualizerPanel();
+                    }
+                  }}
+                  aria-label="Open Phone System Equalizer"
+                  data-testid="np-system-eq-button"
+                  className="vesper-liquid-btn flex h-9 w-9 items-center justify-center rounded-full text-white/95"
+                  title={getSystemAudioEffectsInfo()?.panelTitle ?? 'Phone System EQ / Vivo DeepField'}
+                >
+                  <Sliders className="h-4 w-4" aria-hidden="true" />
+                </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  const opened = openSystemAudioEffectsPanel();
-                  if (!opened) {
-                    onOpenEqualizerPanel();
-                  }
-                }}
-                aria-label="Phone System EQ"
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-white/90 transition-colors hover:bg-white/20 active:scale-95"
-                title="Phone System EQ & Admin Lock"
-              >
-                <Lock className="h-4 w-4" aria-hidden="true" />
-              </button>
+                {onOpenPocketGuard && (
+                  <button
+                    type="button"
+                    onClick={onOpenPocketGuard}
+                    aria-label="Lock Phone Screen (Pocket Guard)"
+                    data-testid="np-lock-button"
+                    className="vesper-liquid-btn flex h-9 w-9 items-center justify-center rounded-full text-white/95"
+                    title="Lock Phone Screen"
+                  >
+                    <Lock className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+
+              {systemEqNotice && (
+                <div className="vesper-glass-dark pointer-events-none absolute top-full left-1/2 mt-1.5 -translate-x-1/2 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-[11px] font-medium text-white">
+                  {systemEqNotice}
+                </div>
+              )}
             </div>
 
             {/* Centered Artwork Stage */}
@@ -1959,10 +1967,12 @@ export const NowPlayingView = memo(function NowPlayingView({
                     onClick={() => onRateTrack(track.id, isStarred ? 0 : 5)}
                     aria-label={isStarred ? 'Remove favorite' : 'Favorite track'}
                     aria-pressed={isStarred}
-                    className="flex h-10 w-10 items-center justify-center rounded-full text-white/85 transition-colors hover:bg-white/10 active:scale-95"
+                    className={`flex h-10 w-10 items-center justify-center rounded-full text-white/90 transition-transform active:scale-95 ${
+                      isGlassTheme ? 'vesper-liquid-btn' : 'hover:bg-white/10'
+                    }`}
                   >
                     <Star
-                      className={`h-6 w-6 ${isStarred ? 'fill-white text-white' : 'text-white/80'}`}
+                      className={`h-5 w-5 ${isStarred ? 'fill-white text-white' : 'text-white/85'}`}
                       aria-hidden="true"
                     />
                   </button>
@@ -1974,9 +1984,11 @@ export const NowPlayingView = memo(function NowPlayingView({
                     }}
                     aria-label="More options"
                     data-testid="np-more-options-btn"
-                    className="flex h-10 w-10 items-center justify-center rounded-full text-white/90 transition-colors hover:bg-white/10 active:scale-95"
+                    className={`flex h-10 w-10 items-center justify-center rounded-full text-white/90 transition-transform active:scale-95 ${
+                      isGlassTheme ? 'vesper-liquid-btn' : 'hover:bg-white/10'
+                    }`}
                   >
-                    <MoreHorizontal className="h-6 w-6" aria-hidden="true" />
+                    <MoreHorizontal className="h-5 w-5" aria-hidden="true" />
                   </button>
                 </div>
               </div>
@@ -2025,7 +2037,7 @@ export const NowPlayingView = memo(function NowPlayingView({
                     data-testid="np-quality-badge"
                     onClick={() => setAudioInfoOpen(true)}
                     aria-label={`Audio info: ${qualityInfo.label}`}
-                    className="inline-flex items-center gap-1.5 rounded-[7px] bg-white/[0.13] px-2.5 py-[3px] text-[12px] font-medium text-white/85 backdrop-blur-md transition-colors hover:bg-white/[0.22] active:scale-95"
+                    className="vesper-liquid-pill inline-flex items-center gap-1.5 rounded-full px-3 py-[3px] text-[12px] font-medium text-white/90 hover:brightness-110"
                   >
                     {qualityInfo.isLossless && (
                       <LosslessWaveGlyph className="h-[11px] w-[17px] text-white/90" />
@@ -2108,23 +2120,13 @@ export const NowPlayingView = memo(function NowPlayingView({
                   onClick={onOpenFullLyrics}
                   aria-label="Lyrics"
                   data-testid="np-lyrics-btn"
-                  className="flex h-11 w-14 items-center justify-center rounded-full text-white/70 transition-colors hover:bg-white/10 hover:text-white active:scale-95"
-                >
-                  <MessageSquareQuote className="h-[22px] w-[22px]" aria-hidden="true" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={onOpenDacPanel}
-                  aria-label="Audio output and DAC"
-                  data-testid="np-output-btn"
-                  className={`flex h-11 w-14 items-center justify-center rounded-full transition-colors hover:bg-white/10 active:scale-95 ${
-                    usbDacConnected || isBitPerfectActive
-                      ? 'text-white'
-                      : 'text-white/70 hover:text-white'
+                  className={`flex h-11 w-14 items-center justify-center rounded-full transition-colors active:scale-95 ${
+                    isGlassTheme
+                      ? 'vesper-liquid-btn text-white/90'
+                      : 'text-white/70 hover:bg-white/10 hover:text-white'
                   }`}
                 >
-                  <AirPlayWaveGlyph className="h-[24px] w-[24px]" />
+                  <MessageSquareQuote className="h-[21px] w-[21px]" aria-hidden="true" />
                 </button>
 
                 <button
@@ -2135,9 +2137,13 @@ export const NowPlayingView = memo(function NowPlayingView({
                   }}
                   aria-label="Queue"
                   data-testid="np-queue-btn"
-                  className="flex h-11 w-14 items-center justify-center rounded-full text-white/70 transition-colors hover:bg-white/10 hover:text-white active:scale-95"
+                  className={`flex h-11 w-14 items-center justify-center rounded-full transition-colors active:scale-95 ${
+                    isGlassTheme
+                      ? 'vesper-liquid-btn text-white/90'
+                      : 'text-white/70 hover:bg-white/10 hover:text-white'
+                  }`}
                 >
-                  <ListMusic className="h-[22px] w-[22px]" aria-hidden="true" />
+                  <ListMusic className="h-[21px] w-[21px]" aria-hidden="true" />
                 </button>
               </div>
             </div>

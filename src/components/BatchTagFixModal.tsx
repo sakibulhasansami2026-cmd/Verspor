@@ -62,7 +62,7 @@ export function BatchTagFixModal({
       aria-modal="true"
       aria-labelledby="batch-tag-fix-title"
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 dark:bg-black/65 px-4 py-6 backdrop-blur-md"
+      className="vesper-glass-backdrop fixed inset-0 z-50 flex items-center justify-center px-4 py-6"
     >
       <div
         onClick={(e) => e.stopPropagation()}

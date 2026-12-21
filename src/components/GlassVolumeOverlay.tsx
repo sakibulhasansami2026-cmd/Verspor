@@ -15,7 +15,7 @@ export function GlassVolumeOverlay({ visible, dac, accentColor, uacActive = true
     <div
       role="status"
       aria-live="polite"
-      className="pointer-events-none fixed left-1/2 md:left-auto md:right-8 top-20 z-50 w-76 -translate-x-1/2 md:translate-x-0 rounded-2xl border border-slate-200 dark:border-white/[0.16] bg-white/95 dark:bg-[#12141e]/94 p-4 backdrop-blur-md shadow-2xl shadow-black/25 dark:shadow-black/60"
+      className="vesper-glass vesper-glass-floating pointer-events-none fixed left-1/2 md:left-auto md:right-8 top-20 z-50 w-76 -translate-x-1/2 md:translate-x-0 rounded-3xl p-4"
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-xs font-medium text-slate-800 dark:text-zinc-200">

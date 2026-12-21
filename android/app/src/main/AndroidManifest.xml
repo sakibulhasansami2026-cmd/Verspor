@@ -23,6 +23,30 @@
     android:name="android.hardware.usb.host"
     android:required="false" />
 
+  <!-- Android 11+ (API 30+) Package Visibility for Phone System EQ / Vivo DeepField -->
+  <queries>
+    <intent>
+      <action android:name="android.media.action.DISPLAY_AUDIO_EFFECT_CONTROL_PANEL" />
+    </intent>
+    <intent>
+      <action android:name="android.settings.SOUND_SETTINGS" />
+    </intent>
+    <package android:name="com.vivo.audiofx" />
+    <package android:name="com.iqoo.audiofx" />
+    <package android:name="com.bbk.audiofx" />
+    <package android:name="com.vivo.sound" />
+    <package android:name="com.vivo.equalizer" />
+    <package android:name="com.android.musicfx" />
+    <package android:name="com.google.android.musicfx" />
+    <package android:name="com.miui.misound" />
+    <package android:name="com.sec.android.app.soundalive" />
+    <package android:name="com.dolby.daxappUI" />
+    <package android:name="com.oplus.atlas" />
+    <package android:name="com.oplus.audioeffect" />
+    <package android:name="com.oneplus.sound.tuner" />
+    <package android:name="com.dts.dtsxultra" />
+  </queries>
+
   <application
     android:allowBackup="false"
     android:icon="@mipmap/ic_launcher"
