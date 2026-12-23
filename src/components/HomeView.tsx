@@ -15,8 +15,9 @@ import {
   Usb,
 } from 'lucide-react';
 import { buildSmartDailyMixes, formatDuration, formatSampleRate, isHiResTrack } from '../core/libraryEngine';
+import { MOOD_MIX_MODES } from '../core/moodMixEngine';
 import { isOtherAppStyle } from '../core/themeStyles';
-import type { HomeSectionId, LibrarySettings, LibraryTab, PlayHistoryEntry, Track } from '../core/types';
+import type { HomeSectionId, LibrarySettings, LibraryTab, MoodMixMode, PlayHistoryEntry, Track } from '../core/types';
 import { AlbumCover } from './AlbumCover';
 
 interface HomeViewProps {
@@ -48,6 +49,8 @@ interface HomeViewProps {
   onOpenStats?: () => void;
   usbDacConnected?: boolean;
   playHistoryEntries?: PlayHistoryEntry[];
+  onStartMoodMix?: (mode: MoodMixMode, seedTrack?: Track | null) => void;
+  activeMoodMixMode?: MoodMixMode | null;
 }
 
 export const HomeView = memo(function HomeView({
@@ -79,6 +82,8 @@ export const HomeView = memo(function HomeView({
   onOpenStats,
   usbDacConnected = false,
   playHistoryEntries = [],
+  onStartMoodMix,
+  activeMoodMixMode = null,
 }: HomeViewProps) {
   const appStyle = settings.theme.appStyle;
   const isMaterial = appStyle === 'material';
@@ -160,8 +165,14 @@ export const HomeView = memo(function HomeView({
   const homeTitle = settings.language === 'bn' ? 'হোম' : 'Home';
   const materialGreeting = settings.language === 'bn' ? 'সুরের জগতে স্বাগতম' : 'Time to unwind';
 
+  const isGlassLayout = !isMaterial && !isCustomOther;
+
   const scanPromptStrip = (!storagePermissionGranted || localTrackCount === 0) && (
-    <div className="vesper-glass-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 rounded-2xl px-4 py-3">
+    <div
+      className={`${
+        isGlassLayout ? 'vesper-glass-inset' : 'vesper-glass-subtle'
+      } flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 rounded-[22px] px-4 py-3`}
+    >
       <div className="min-w-0">
         <div className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
           {savedFolderLabel ? `Connected: ${savedFolderLabel}` : 'Scan Device Music'}
@@ -175,7 +186,11 @@ export const HomeView = memo(function HomeView({
           type="button"
           disabled={isScanning}
           onClick={onPickAudioFiles}
-          className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 dark:border-white/[0.12] px-3.5 text-xs font-semibold text-slate-800 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.08] disabled:opacity-60"
+          className={`inline-flex min-h-[38px] shrink-0 items-center gap-1.5 px-3.5 text-xs font-semibold text-slate-800 dark:text-zinc-100 disabled:opacity-60 ${
+            isGlassLayout
+              ? 'vesper-liquid-btn rounded-full'
+              : 'rounded-xl border border-slate-200 dark:border-white/[0.12] hover:bg-slate-100 dark:hover:bg-white/[0.08]'
+          }`}
         >
           <span>Select Files</span>
         </button>
@@ -183,8 +198,14 @@ export const HomeView = memo(function HomeView({
           type="button"
           disabled={isScanning}
           onClick={onGrantAndAutoScan}
-          style={{ backgroundColor: accentColor, color: accentInkColor }}
-          className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold hover:opacity-90 disabled:opacity-60"
+          style={
+            isGlassLayout
+              ? { ['--vesper-btn-tint' as string]: accentColor, color: accentInkColor }
+              : { backgroundColor: accentColor, color: accentInkColor }
+          }
+          className={`inline-flex min-h-[38px] shrink-0 items-center gap-1.5 px-4 text-xs font-semibold hover:opacity-90 disabled:opacity-60 ${
+            isGlassLayout ? 'vesper-liquid-btn-accent rounded-full' : 'rounded-xl'
+          }`}
         >
           {isScanning ? (
             <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -576,7 +597,7 @@ export const HomeView = memo(function HomeView({
         {/* Smart Daily Mixes styled for active Others layout */}
         {!isMinimalUi && smartDailyMixes.length > 0 && (
           <div className="space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="inline-flex items-center gap-1.5 font-display text-lg font-semibold text-slate-900 dark:text-zinc-100">
                 <Sparkles className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
                 <span>
@@ -591,6 +612,33 @@ export const HomeView = memo(function HomeView({
                     : 'Matcha Mixes'}
                 </span>
               </div>
+              {onStartMoodMix && tracks.length >= 2 && (
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                  {MOOD_MIX_MODES.map((m) => {
+                    const selected = activeMoodMixMode === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => onStartMoodMix(m.id, currentTrack)}
+                        aria-pressed={selected}
+                        style={
+                          selected
+                            ? { backgroundColor: accentColor, color: accentInkColor }
+                            : undefined
+                        }
+                        className={`inline-flex min-h-[34px] shrink-0 items-center ${btnRadius} px-3 text-xs font-semibold transition-colors ${
+                          selected
+                            ? ''
+                            : 'vesper-glass text-slate-700 dark:text-zinc-200 hover:opacity-90'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
               {smartDailyMixes.map((mix) => {
@@ -1021,9 +1069,36 @@ export const HomeView = memo(function HomeView({
         {/* Smart Daily Mixes (Material You) */}
         {!isMinimalUi && smartDailyMixes.length > 0 && (
           <div className="space-y-2.5">
-            <div className="flex items-center gap-1.5 text-base font-semibold text-slate-900 dark:text-zinc-100">
-              <Sparkles className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
-              <span>Smart Daily Mixes</span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-base font-semibold text-slate-900 dark:text-zinc-100">
+                <Sparkles className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
+                <span>Smart Daily Mixes</span>
+              </div>
+              {onStartMoodMix && tracks.length >= 2 && (
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                  {MOOD_MIX_MODES.map((m) => {
+                    const selected = activeMoodMixMode === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => onStartMoodMix(m.id, currentTrack)}
+                        aria-pressed={selected}
+                        style={
+                          selected
+                            ? { backgroundColor: accentColor, color: accentInkColor }
+                            : { backgroundColor: 'var(--mat-card)' }
+                        }
+                        className={`inline-flex min-h-[34px] shrink-0 items-center rounded-full border border-[var(--mat-border)] px-3 text-xs font-semibold transition-colors ${
+                          selected ? '' : 'text-slate-700 dark:text-zinc-200 hover:bg-[var(--mat-card-alt)]'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
               {smartDailyMixes.map((mix) => {
@@ -1393,7 +1468,7 @@ export const HomeView = memo(function HomeView({
               ))}
             </div>
           ) : (
-            <div className="vesper-glass overflow-hidden rounded-2xl divide-y divide-slate-200/70 dark:divide-white/[0.06]">
+            <div className="vesper-ios-group overflow-hidden rounded-[26px] divide-y divide-slate-200/70 dark:divide-white/[0.07]">
               {recentPlayedItems.slice(0, 6).map((t) => (
                 <button
                   key={t.id}
@@ -1500,7 +1575,7 @@ export const HomeView = memo(function HomeView({
 
       {/* First-Launch Storage Permission & Auto-Scan Strip */}
       {(!storagePermissionGranted || localTrackCount === 0) && (
-        <div className="vesper-glass flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 rounded-[24px] px-4 py-3.5">
+        <div className="vesper-ios-group flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 rounded-[26px] px-4 py-3.5">
           <div className="min-w-0 space-y-1">
             <div className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
               {savedFolderLabel ? `Connected: ${savedFolderLabel}` : 'Load Device Music & Storage Permission'}
@@ -1523,8 +1598,8 @@ export const HomeView = memo(function HomeView({
               type="button"
               disabled={isScanning}
               onClick={onGrantAndAutoScan}
-              style={{ backgroundColor: accentColor, color: accentInkColor }}
-              className="inline-flex min-h-[38px] shrink-0 items-center gap-2 rounded-full px-4 text-xs font-semibold hover:opacity-90 disabled:opacity-60"
+              style={{ ['--vesper-btn-tint' as string]: accentColor, color: accentInkColor }}
+              className="vesper-liquid-btn-accent inline-flex min-h-[38px] shrink-0 items-center gap-2 rounded-full px-4 text-xs font-semibold hover:opacity-95 disabled:opacity-60"
             >
               {isScanning ? (
                 <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -1539,15 +1614,15 @@ export const HomeView = memo(function HomeView({
 
       {/* Empty-State Quick Studio Card when no local tracks loaded yet */}
       {tracks.length === 0 && (
-        <div className="vesper-glass rounded-3xl p-6 sm:p-8 text-center space-y-4">
-          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-900/5 dark:bg-white/[0.08]">
+        <div className="vesper-ios-group rounded-[26px] p-6 sm:p-8 text-center space-y-4">
+          <div className="vesper-glass-inset mx-auto flex h-14 w-14 items-center justify-center rounded-2xl">
             <AudioLines className="h-7 w-7" style={{ color: accentColor }} aria-hidden="true" />
           </div>
           <div className="mx-auto max-w-md space-y-1.5">
             <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-zinc-100">
               Your Music Library Is Empty
             </h2>
-            <p className="text-xs leading-relaxed text-slate-500 dark:text-zinc-400">
+            <p className="vesper-minimal-hide text-xs leading-relaxed text-slate-500 dark:text-zinc-400">
               Grant storage access or select local FLAC, WAV, ALAC, or MP3 files above to build your offline collection.
             </p>
           </div>
@@ -1556,7 +1631,7 @@ export const HomeView = memo(function HomeView({
               <button
                 type="button"
                 onClick={onOpenEqualizer}
-                className="vesper-glass-subtle inline-flex min-h-[40px] items-center gap-2 rounded-full px-4 text-xs font-semibold text-slate-800 dark:text-zinc-100 hover:bg-white dark:hover:bg-white/[0.12]"
+                className="vesper-liquid-btn inline-flex min-h-[40px] items-center gap-2 rounded-full px-4 text-xs font-semibold text-slate-800 dark:text-zinc-100"
               >
                 <AudioLines className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
                 <span>Open 10-Band EQ</span>
@@ -1566,7 +1641,7 @@ export const HomeView = memo(function HomeView({
               <button
                 type="button"
                 onClick={onOpenDac}
-                className="vesper-glass-subtle inline-flex min-h-[40px] items-center gap-2 rounded-full px-4 text-xs font-semibold text-slate-800 dark:text-zinc-100 hover:bg-white dark:hover:bg-white/[0.12]"
+                className="vesper-liquid-btn inline-flex min-h-[40px] items-center gap-2 rounded-full px-4 text-xs font-semibold text-slate-800 dark:text-zinc-100"
               >
                 <Usb className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
                 <span>USB DAC Studio</span>
@@ -1579,9 +1654,38 @@ export const HomeView = memo(function HomeView({
       {/* Smart Daily Mixes (Mornye) */}
       {!isMinimalUi && smartDailyMixes.length > 0 && (
         <div className="space-y-3.5">
-          <div className="inline-flex items-center gap-1.5 font-display text-lg sm:text-xl font-semibold text-slate-900 dark:text-zinc-100">
-            <Sparkles className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
-            <span>Smart Daily Mixes</span>
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="inline-flex items-center gap-1.5 font-display text-lg sm:text-xl font-semibold text-slate-900 dark:text-zinc-100">
+              <Sparkles className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
+              <span>Smart Daily Mixes</span>
+            </div>
+            {onStartMoodMix && tracks.length >= 2 && (
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                {MOOD_MIX_MODES.map((m) => {
+                  const selected = activeMoodMixMode === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => onStartMoodMix(m.id, currentTrack)}
+                      aria-pressed={selected}
+                      style={
+                        selected
+                          ? { ['--vesper-btn-tint' as string]: accentColor, color: accentInkColor }
+                          : undefined
+                      }
+                      className={`inline-flex min-h-[34px] shrink-0 items-center rounded-full px-3 text-xs font-semibold transition-transform active:scale-95 ${
+                        selected
+                          ? 'vesper-liquid-btn-accent'
+                          : 'vesper-liquid-btn text-slate-700 dark:text-zinc-200'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
             {smartDailyMixes.map((mix) => {

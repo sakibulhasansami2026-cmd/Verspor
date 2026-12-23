@@ -33,6 +33,7 @@ export interface PlaybackEngineCallbacks {
   onEnded?: () => void;
   onTimeUpdate?: (timeSec: number, durationSec: number | null) => void;
   onAudioError?: (message: string) => void;
+  onAutoCrossfadeAdvance?: (incomingTrack: Track) => void;
 }
 
 export interface AudioOutputDiagnostics {
@@ -136,8 +137,10 @@ class VesperAudioEngine {
   private pureMediaEl: HTMLAudioElement | null = null;
   private dspMediaEl: HTMLAudioElement | null = null;
   private dspMediaSource: MediaElementAudioSourceNode | null = null;
+  private dspDeckGainPrimary: GainNode | null = null;
   private dspStandbyEl: HTMLAudioElement | null = null;
   private dspStandbySource: MediaElementAudioSourceNode | null = null;
+  private dspDeckGainStandby: GainNode | null = null;
   private activeMode: 'pure' | 'dsp' | 'native' = 'pure';
 
   private activeSinkId: string | null = null;
@@ -172,6 +175,12 @@ class VesperAudioEngine {
   private standbyTrackId: string | null = null;
   private standbySrc: string | null = null;
   private gaplessPlaybackEnabled = true;
+  private crossfadeSecConfigured = 0;
+  private crossfadeNextTrack: Track | null = null;
+  private crossfadeActive = false;
+  private crossfadeInFlightTrackId: string | null = null;
+  private crossfadeTimerId: number | null = null;
+  private crossfadeOverrideSec: number | null = null;
   private skipSilenceEnabled = false;
   private smoothPlayPauseFadeEnabled = true;
   private pauseFadeTimer: number | null = null;
@@ -248,10 +257,176 @@ class VesperAudioEngine {
     this.lastClockMs = performance.now();
   }
 
-  public prebufferNextTrack(nextTrack: Track | null): void {
+  public configureSmartCrossfade(options: {
+    crossfadeSec: number;
+    nextTrack: Track | null;
+  }): void {
+    const safeSec =
+      this.activeMode === 'dsp' && Number.isFinite(options.crossfadeSec)
+        ? Math.max(0, Math.min(12, options.crossfadeSec))
+        : 0;
+    this.crossfadeSecConfigured = safeSec;
+    this.crossfadeOverrideSec = Number.isFinite(options.crossfadeSec)
+      ? Math.max(0, Math.min(12, options.crossfadeSec))
+      : 0;
+    this.crossfadeNextTrack = options.nextTrack;
+    if (safeSec <= 0 || !options.nextTrack) {
+      this.cancelInFlightCrossfade();
+      return;
+    }
+    this.prebufferNextTrack(options.nextTrack, true);
+  }
+
+  private cancelInFlightCrossfade(): void {
+    if (this.crossfadeTimerId !== null && typeof window !== 'undefined') {
+      window.clearTimeout(this.crossfadeTimerId);
+      this.crossfadeTimerId = null;
+    }
+    if (this.crossfadeActive && this.dspStandbyEl) {
+      try {
+        this.dspStandbyEl.pause();
+        this.dspStandbyEl.currentTime = 0;
+      } catch {
+        // Ignore standby cleanup error
+      }
+    }
+    this.crossfadeActive = false;
+    this.crossfadeInFlightTrackId = null;
+    if (this.ctx) {
+      const now = this.ctx.currentTime;
+      if (this.dspDeckGainPrimary) {
+        this.dspDeckGainPrimary.gain.cancelScheduledValues(now);
+        this.dspDeckGainPrimary.gain.setTargetAtTime(1.0, now, 0.02);
+      }
+      if (this.dspDeckGainStandby) {
+        this.dspDeckGainStandby.gain.cancelScheduledValues(now);
+        this.dspDeckGainStandby.gain.setTargetAtTime(1.0, now, 0.02);
+      }
+    }
+  }
+
+  private beginDspEqualPowerCrossfade(incomingTrack: Track, durationSec: number): void {
+    if (
+      this.crossfadeActive ||
+      this.activeMode !== 'dsp' ||
+      !this.isPlaying ||
+      !this.ctx ||
+      !this.dspStandbyEl ||
+      !this.dspDeckGainPrimary ||
+      !this.dspDeckGainStandby
+    ) {
+      return;
+    }
+    const fadeDur = Math.max(0.4, Math.min(10, durationSec));
+    this.crossfadeActive = true;
+    this.crossfadeInFlightTrackId = incomingTrack.id;
+
+    const now = this.ctx.currentTime;
+    const steps = 16;
+    const fadeOutCurve = new Float32Array(steps);
+    const fadeInCurve = new Float32Array(steps);
+    for (let i = 0; i < steps; i++) {
+      const t = i / (steps - 1);
+      fadeOutCurve[i] = Math.cos(t * Math.PI * 0.5);
+      fadeInCurve[i] = Math.sin(t * Math.PI * 0.5);
+    }
+
+    try {
+      this.dspDeckGainPrimary.gain.cancelScheduledValues(now);
+      this.dspDeckGainStandby.gain.cancelScheduledValues(now);
+      this.dspDeckGainPrimary.gain.setValueCurveAtTime(fadeOutCurve, now, fadeDur);
+      this.dspDeckGainStandby.gain.setValueCurveAtTime(fadeInCurve, now, fadeDur);
+    } catch {
+      this.dspDeckGainPrimary.gain.setValueAtTime(1.0, now);
+      this.dspDeckGainPrimary.gain.linearRampToValueAtTime(0.0, now + fadeDur);
+      this.dspDeckGainStandby.gain.setValueAtTime(0.0, now);
+      this.dspDeckGainStandby.gain.linearRampToValueAtTime(1.0, now + fadeDur);
+    }
+
+    try {
+      this.dspStandbyEl.currentTime = 0;
+    } catch {
+      // Ignore pre-seek
+    }
+    this.dspStandbyEl.loop = false;
+    this.dspStandbyEl.volume = 1.0;
+    const effPitch = this.lastAppliedDspSettings
+      ? resolveEffectiveDsp(incomingTrack, this.lastAppliedDspSettings, this.lastActiveDac!).effectivePitchSemitones
+      : 0;
+    this.applyElementSpeedAndPitch(this.dspStandbyEl, this.playbackSpeed, effPitch, false);
+    void this.dspStandbyEl.play().catch(() => {});
+
+    if (typeof window !== 'undefined') {
+      this.crossfadeTimerId = window.setTimeout(() => {
+        this.completeDspCrossfade(incomingTrack);
+      }, Math.round(fadeDur * 1000));
+    }
+  }
+
+  private completeDspCrossfade(incomingTrack: Track): void {
+    this.crossfadeTimerId = null;
+    if (
+      !this.crossfadeActive ||
+      this.crossfadeInFlightTrackId !== incomingTrack.id ||
+      this.activeMode !== 'dsp' ||
+      !this.dspStandbyEl
+    ) {
+      return;
+    }
+
+    const outgoingEl = this.dspMediaEl;
+    const incomingEl = this.dspStandbyEl;
+    const outgoingSrc = this.dspMediaSource;
+    const incomingSrc = this.dspStandbySource;
+    const outgoingGain = this.dspDeckGainPrimary;
+    const incomingGain = this.dspDeckGainStandby;
+
+    if (outgoingEl) {
+      try {
+        outgoingEl.pause();
+        outgoingEl.currentTime = 0;
+      } catch {
+        // Ignore cleanup error
+      }
+    }
+
+    this.dspMediaEl = incomingEl;
+    this.dspMediaSource = incomingSrc;
+    this.dspDeckGainPrimary = incomingGain;
+    this.dspStandbyEl = outgoingEl;
+    this.dspStandbySource = outgoingSrc;
+    this.dspDeckGainStandby = outgoingGain;
+
+    this.standbyTrackId = null;
+    this.standbySrc = null;
+    this.crossfadeActive = false;
+    this.crossfadeInFlightTrackId = null;
+    this.crossfadeNextTrack = null;
+
+    if (this.ctx) {
+      const now = this.ctx.currentTime;
+      if (this.dspDeckGainPrimary) {
+        this.dspDeckGainPrimary.gain.cancelScheduledValues(now);
+        this.dspDeckGainPrimary.gain.setTargetAtTime(1.0, now, 0.015);
+      }
+      if (this.dspDeckGainStandby) {
+        this.dspDeckGainStandby.gain.cancelScheduledValues(now);
+        this.dspDeckGainStandby.gain.setTargetAtTime(1.0, now, 0.015);
+      }
+    }
+
+    this.currentTrack = incomingTrack;
+    this.demoVirtualTimeSec = Number.isFinite(incomingEl.currentTime) ? incomingEl.currentTime : 0;
+    this.lastClockMs = performance.now();
+    this.callbacks.onAutoCrossfadeAdvance?.(incomingTrack);
+  }
+
+  public prebufferNextTrack(nextTrack: Track | null, forcePreload = false): void {
+    const allowPrebuffer =
+      this.gaplessPlaybackEnabled || forcePreload || this.crossfadeSecConfigured > 0;
     if (
       typeof window === 'undefined' ||
-      !this.gaplessPlaybackEnabled ||
+      !allowPrebuffer ||
       !nextTrack ||
       this.activeMode === 'native'
     ) {
@@ -271,10 +446,11 @@ class VesperAudioEngine {
         el.setAttribute('playsinline', 'true');
         this.attachElementListeners(el, 'dsp');
         this.dspStandbyEl = el;
-        if (ctx && this.inputNode && !this.dspStandbySource) {
+        const targetNode = this.dspDeckGainStandby ?? this.inputNode;
+        if (ctx && targetNode && !this.dspStandbySource) {
           try {
             this.dspStandbySource = ctx.createMediaElementSource(el);
-            this.dspStandbySource.connect(this.inputNode);
+            this.dspStandbySource.connect(targetNode);
           } catch {
             // Ignore if already attached
           }
@@ -335,10 +511,11 @@ class VesperAudioEngine {
       el.setAttribute('playsinline', 'true');
       this.attachElementListeners(el, 'dsp');
       this.dspMediaEl = el;
-      if (ctx && this.inputNode && !this.dspMediaSource) {
+      const targetNode = this.dspDeckGainPrimary ?? this.inputNode;
+      if (ctx && targetNode && !this.dspMediaSource) {
         try {
           this.dspMediaSource = ctx.createMediaElementSource(el);
-          this.dspMediaSource.connect(this.inputNode);
+          this.dspMediaSource.connect(targetNode);
         } catch {
           // Ignore if already attached
         }
@@ -382,6 +559,26 @@ class VesperAudioEngine {
       if (kind === 'pure' && el !== this.pureMediaEl) return;
       if (this.isDemoLoop) return;
       const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : null;
+      if (
+        kind === 'dsp' &&
+        !this.crossfadeActive &&
+        this.crossfadeSecConfigured > 0 &&
+        this.isPlaying &&
+        this.crossfadeNextTrack &&
+        this.dspStandbyEl &&
+        this.standbyTrackId === this.crossfadeNextTrack.id &&
+        this.dspStandbyEl.readyState >= 2 &&
+        dur !== null &&
+        dur > 10
+      ) {
+        const remaining = dur - el.currentTime;
+        if (remaining > 0.35 && remaining <= this.crossfadeSecConfigured + 0.15) {
+          this.beginDspEqualPowerCrossfade(
+            this.crossfadeNextTrack,
+            Math.min(this.crossfadeSecConfigured, remaining - 0.1)
+          );
+        }
+      }
       if (kind === 'pure' && this.isPlaying) {
         this.syncPureTapPositionIfNeeded(el.currentTime);
       }
@@ -393,6 +590,13 @@ class VesperAudioEngine {
       if (kind === 'dsp' && el !== this.dspMediaEl) return;
       if (kind === 'pure' && el !== this.pureMediaEl) return;
       if (this.isDemoLoop) return;
+      if (this.crossfadeActive && this.crossfadeInFlightTrackId) {
+        const target = this.crossfadeNextTrack;
+        if (target && target.id === this.crossfadeInFlightTrackId) {
+          this.completeDspCrossfade(target);
+          return;
+        }
+      }
       this.callbacks.onEnded?.();
     });
 
@@ -430,15 +634,21 @@ class VesperAudioEngine {
     try {
       this.ctx = new AudioCtx({ latencyHint: 'playback' });
       this.inputNode = this.ctx.createGain();
+      this.dspDeckGainPrimary = this.ctx.createGain();
+      this.dspDeckGainPrimary.gain.value = 1.0;
+      this.dspDeckGainPrimary.connect(this.inputNode);
+      this.dspDeckGainStandby = this.ctx.createGain();
+      this.dspDeckGainStandby.gain.value = 1.0;
+      this.dspDeckGainStandby.connect(this.inputNode);
       this.preampNode = this.ctx.createGain();
 
-      // 10-band Graphic EQ (smooth Q=0.71 for outer shelves, Q=1.41 for octave peaks)
+      // 10-band Graphic EQ (smooth Q=0.71 for outer shelves, surgical Q=2.15 for octave peaks)
       this.geqFilters = EQ_FREQUENCIES.map((freq, idx) => {
         const f = this.ctx!.createBiquadFilter();
         const isShelf = idx === 0 || idx === EQ_FREQUENCIES.length - 1;
         f.type = idx === 0 ? 'lowshelf' : idx === EQ_FREQUENCIES.length - 1 ? 'highshelf' : 'peaking';
         f.frequency.value = freq;
-        f.Q.value = isShelf ? 0.71 : 1.41;
+        f.Q.value = isShelf ? 0.71 : 2.15;
         f.gain.value = 0;
         return f;
       });
@@ -596,11 +806,11 @@ class VesperAudioEngine {
       this.nightMakeupGain.gain.value = 1.0;
 
       this.limiterNode = this.ctx.createDynamicsCompressor();
-      this.limiterNode.threshold.value = -0.3;
-      this.limiterNode.knee.value = 6;
-      this.limiterNode.ratio.value = 4;
-      this.limiterNode.attack.value = 0.005;
-      this.limiterNode.release.value = 0.12;
+      this.limiterNode.threshold.value = -1.8;
+      this.limiterNode.knee.value = 3;
+      this.limiterNode.ratio.value = 20;
+      this.limiterNode.attack.value = 0.0015;
+      this.limiterNode.release.value = 0.085;
 
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = 1.0;
@@ -1036,9 +1246,13 @@ class VesperAudioEngine {
     const effective = resolveEffectiveDsp(track, dsp, dac);
 
     if (hasNativePlaybackEngine() && (this.activeMode === 'native' || !this.currentTrack)) {
+      const effectiveDspForNative =
+        this.crossfadeOverrideSec !== null && !dsp.pureMode
+          ? { ...dsp, crossfadeSec: this.crossfadeOverrideSec }
+          : dsp;
       const nativePayload = buildNativeDspPayload({
         track: track ?? this.currentTrack,
-        dsp,
+        dsp: effectiveDspForNative,
         dac,
         useHardwareVolume: this.usesHardwareVolume(dac),
         gaplessPlayback: this.gaplessPlaybackEnabled,
@@ -1139,6 +1353,8 @@ class VesperAudioEngine {
     }
 
     if (desiredMode === 'pure') {
+      this.crossfadeSecConfigured = 0;
+      this.cancelInFlightCrossfade();
       if (this.isPlaying && this.currentTrack) {
         const resolvedPure = this.resolveAudioSrc(this.currentTrack);
         if (resolvedPure) {
@@ -1319,11 +1535,16 @@ class VesperAudioEngine {
         this.nightMakeupGain.gain.setTargetAtTime(1.0, now, 0.03);
       }
     }
-    this.limiterNode.ratio.setTargetAtTime(
-      effective.isBitPerfectPath || !effective.limiterEnabled ? 1 : 4,
-      now,
-      0.04
-    );
+    if (effective.isBitPerfectPath || !effective.limiterEnabled) {
+      this.limiterNode.threshold.setTargetAtTime(0, now, 0.04);
+      this.limiterNode.ratio.setTargetAtTime(1, now, 0.04);
+    } else {
+      this.limiterNode.threshold.setTargetAtTime(-1.8, now, 0.03);
+      this.limiterNode.knee.setTargetAtTime(3, now, 0.03);
+      this.limiterNode.ratio.setTargetAtTime(20, now, 0.03);
+      this.limiterNode.attack.setTargetAtTime(0.0015, now, 0.03);
+      this.limiterNode.release.setTargetAtTime(0.085, now, 0.03);
+    }
 
     if (effective.monoMode) {
       this.crossfeedFilterL.frequency.setTargetAtTime(20000, now, 0.03);
@@ -1376,6 +1597,7 @@ class VesperAudioEngine {
       otherAppAudioMode?: OtherAppAudioMode;
     }
   ): void {
+    this.cancelInFlightCrossfade();
     this.stopBothElements();
     this.sleepFadeFactor = 1.0;
     this.focusDuckFactor = 1.0;
@@ -1412,9 +1634,13 @@ class VesperAudioEngine {
         queueList.findIndex((t) => t.id === track.id)
       );
       const queueSignature = `${queueList.length}|${queueList.map((t) => t.id).join(',')}`;
+      const effectiveDspForNative =
+        this.crossfadeOverrideSec !== null && !dsp.pureMode
+          ? { ...dsp, crossfadeSec: this.crossfadeOverrideSec }
+          : dsp;
       const nativeDspPayload = buildNativeDspPayload({
         track,
-        dsp,
+        dsp: effectiveDspForNative,
         dac,
         useHardwareVolume: this.usesHardwareVolume(dac),
         gaplessPlayback: this.gaplessPlaybackEnabled,
@@ -1611,6 +1837,7 @@ class VesperAudioEngine {
     }
 
     if (!playing) {
+      this.cancelInFlightCrossfade();
       if (
         this.activeMode === 'dsp' &&
         this.smoothPlayPauseFadeEnabled &&
@@ -1728,6 +1955,7 @@ class VesperAudioEngine {
   }
 
   public seekLocalMedia(seconds: number): void {
+    this.cancelInFlightCrossfade();
     const knownDur = this.getMediaDurationSec() ?? this.currentTrack?.durationSec ?? null;
     const clamped = clampSeekSec(seconds, knownDur);
     this.demoVirtualTimeSec = clamped;

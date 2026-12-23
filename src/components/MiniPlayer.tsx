@@ -16,6 +16,9 @@ interface MiniPlayerProps {
   accentInkColor: string;
   usbDacConnected?: boolean;
   minimalUi?: boolean;
+  dockCollapsed?: boolean;
+  liveLyricLine?: string | null;
+  showLiveLyric?: boolean;
   onOpenNowPlaying: () => void;
   onTogglePlay: () => void;
   onNext: () => void;
@@ -33,12 +36,16 @@ export const MiniPlayer = memo(function MiniPlayer({
   accentInkColor,
   usbDacConnected = false,
   minimalUi = false,
+  dockCollapsed = false,
+  liveLyricLine = null,
+  showLiveLyric = true,
   onOpenNowPlaying,
   onTogglePlay,
   onNext,
   onOpenDac,
 }: MiniPlayerProps) {
   if (!track) return null;
+  const showingLiveLyric = Boolean(isPlaying && showLiveLyric && liveLyricLine);
 
   const progressPct = track.durationSec > 0 ? Math.min(100, (currentTimeSec / track.durationSec) * 100) : 0;
   const isMaterial = appStyle === 'material';
@@ -49,6 +56,8 @@ export const MiniPlayer = memo(function MiniPlayer({
   const isWalkman = appStyle === 'walkman-retro';
 
   const isGlass = !isMaterial && !isWarmTube && !isObsidian && !isNordic && !isWalkman;
+
+  const glassShiftClass = dockCollapsed ? 'translate-y-[6px]' : 'translate-y-0';
 
   const containerClass = isMaterial
     ? 'fixed bottom-[calc(74px+env(safe-area-inset-bottom,0px))] left-2.5 right-2.5 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 overflow-hidden rounded-[22px] border border-[var(--mat-border-strong)] bg-[var(--mat-card)] shadow-lg'
@@ -61,8 +70,8 @@ export const MiniPlayer = memo(function MiniPlayer({
     : isWalkman
     ? 'fixed bottom-[calc(66px+env(safe-area-inset-bottom,0px))] left-0 right-0 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 overflow-hidden border-t-2 md:border-2 md:rounded-lg border-[var(--theme-border)] bg-[var(--theme-surface)] shadow-lg'
     : isMatcha
-    ? 'vesper-glass vesper-glass-floating vesper-glass-dock vesper-miniplayer-dock fixed bottom-[calc(80px+env(safe-area-inset-bottom,0px))] left-3.5 right-3.5 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-[440px] md:-translate-x-1/2 overflow-hidden rounded-full transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]'
-    : 'vesper-glass vesper-glass-floating vesper-glass-dock vesper-miniplayer-dock fixed bottom-[calc(80px+env(safe-area-inset-bottom,0px))] left-3.5 right-3.5 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-[440px] md:-translate-x-1/2 overflow-hidden rounded-full transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]';
+    ? `vesper-glass vesper-glass-floating vesper-glass-dock vesper-miniplayer-dock fixed bottom-[calc(70px+env(safe-area-inset-bottom,0px))] left-4 right-4 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-[440px] md:-translate-x-1/2 ${glassShiftClass} overflow-hidden rounded-full transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] will-change-transform`
+    : `vesper-glass vesper-glass-floating vesper-glass-dock vesper-miniplayer-dock fixed bottom-[calc(70px+env(safe-area-inset-bottom,0px))] left-4 right-4 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-[440px] md:-translate-x-1/2 ${glassShiftClass} overflow-hidden rounded-full transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] will-change-transform`;
 
   const artShapeClass =
     isObsidian || isWalkman
@@ -92,8 +101,8 @@ export const MiniPlayer = memo(function MiniPlayer({
         <div aria-hidden="true" className="vesper-miniplayer-scrim pointer-events-none absolute inset-0 z-0" />
       )}
       <div
-        className={`relative z-10 flex items-center justify-between gap-2.5 md:gap-3.5 ${
-          isGlass ? 'pl-2.5 pr-2 md:pl-3 md:pr-2.5 py-[7px]' : 'px-3 md:px-4 py-2'
+        className={`relative z-10 flex items-center justify-between gap-2 md:gap-3 ${
+          isGlass ? 'pl-2 pr-1.5 md:pl-2.5 md:pr-2 py-[5px]' : 'px-3 md:px-4 py-2'
         }`}
       >
         <button
@@ -106,8 +115,8 @@ export const MiniPlayer = memo(function MiniPlayer({
             title={track.album}
             dominantColor={track.dominantColor}
             size="sm"
-            className={`${isGlass ? 'h-9 w-9' : 'h-11 w-11'} shrink-0 shadow-sm shadow-black/35 ring-1 ring-white/20 ${
-              isGlass ? 'rounded-[9px]' : artShapeClass
+            className={`${isGlass ? 'h-8 w-8' : 'h-11 w-11'} shrink-0 shadow-sm shadow-black/35 ring-1 ring-white/20 ${
+              isGlass ? 'rounded-[8px]' : artShapeClass
             }`}
           />
           <div className="min-w-0 flex-1">
@@ -127,11 +136,19 @@ export const MiniPlayer = memo(function MiniPlayer({
                   : 'text-[11px] md:text-xs text-slate-500 dark:text-zinc-400'
               }`}
             >
-              {track.artist}
-              {!minimalUi && (
-                <span className="hidden md:inline font-mono">
-                  {' '}· {formatOutputRoute(track, dac, dsp)}
+              {showingLiveLyric ? (
+                <span className={isGlass ? 'text-white/95 font-medium' : 'font-medium text-slate-700 dark:text-zinc-200'}>
+                  ♪ {liveLyricLine}
                 </span>
+              ) : (
+                <>
+                  {track.artist}
+                  {!minimalUi && (
+                    <span className="hidden md:inline font-mono">
+                      {' '}· {formatOutputRoute(track, dac, dsp)}
+                    </span>
+                  )}
+                </>
               )}
             </div>
           </div>

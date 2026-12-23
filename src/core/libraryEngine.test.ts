@@ -11,6 +11,7 @@ import {
   clampDacVolumeDb,
   clampSeekSec,
   computeAutoPreampDb,
+  computeCascadedEqPeakDb,
   computeCumulativeHeadroomDb,
   computeDacGainStageDb,
   computeGlassSurfaceTokens,
@@ -268,15 +269,75 @@ test('MSEB filters and Auto Pre-amp calculate expected 10 MageSound biquad bands
   assert.equal(filters[5].gainDb, 2.85);
   assert.equal(filters[9].freqHz, 13000);
   assert.equal(filters[9].gainDb, 4.4);
-  assert.equal(computeAutoPreampDb(baseDsp), -2);
+  const baseAuto = computeAutoPreampDb(baseDsp);
+  const basePeak = computeCascadedEqPeakDb(baseDsp);
+  assert.ok(baseAuto <= 0 && basePeak + baseAuto <= 1.2, `expected safe base headroom, peak=${basePeak}, auto=${baseAuto}`);
 
-  const stackedBassHeadroom = computeCumulativeHeadroomDb({
+  const stackedBassDsp = {
     ...baseDsp,
     bassBoostDb: 8,
     bandGains: [6, 5, 2, 0, 0, 0, 0, 0, 0, 0],
     mseb: { ...baseDsp.mseb, enabled: true, bass: 6, bassTexture: 4, warmth: 4 },
+  };
+  const stackedBassHeadroom = computeCumulativeHeadroomDb(stackedBassDsp);
+  const stackedPeak = computeCascadedEqPeakDb(stackedBassDsp);
+  assert.ok(
+    stackedBassHeadroom < -8 && stackedBassHeadroom >= -22,
+    `expected accurate stacked headroom between -22 and -8, got ${stackedBassHeadroom}`
+  );
+  assert.ok(
+    stackedPeak + stackedBassHeadroom <= 2.2,
+    `expected residual peak <= 2.2 dB for transparent limiter, got ${stackedPeak + stackedBassHeadroom}`
+  );
+
+  // Full +12 dB all-band EQ + bass boost must never leave massive digital overload
+  const maxedDsp = {
+    ...baseDsp,
+    bandGains: [12, 12, 12, 12, 12, 12, 12, 12, 12, 12],
+    bassBoostDb: 6,
+  };
+  const maxedPeak = computeCascadedEqPeakDb(maxedDsp);
+  const maxedHeadroom = computeCumulativeHeadroomDb(maxedDsp);
+  assert.ok(
+    maxedPeak + maxedHeadroom <= 2.0,
+    `expected maxed EQ residual peak <= 2.0 dB, got peak=${maxedPeak} headroom=${maxedHeadroom}`
+  );
+});
+
+test('liquidGlassStrengthPct defaults to 50 and preserves 0..100 values across backup restore', () => {
+  assert.equal(DEFAULT_LIBRARY_SETTINGS.theme.liquidGlassStrengthPct, 50);
+  const baseState = loadPersistedState();
+  const backupZero = JSON.stringify({
+    format: 'verspor-local-backup',
+    version: 1,
+    payload: {
+      librarySettings: {
+        ...DEFAULT_LIBRARY_SETTINGS,
+        theme: { ...DEFAULT_LIBRARY_SETTINGS.theme, liquidGlassStrengthPct: 0 },
+      },
+    },
   });
-  assert.ok(stackedBassHeadroom <= -4 && stackedBassHeadroom >= -7.5);
+  const resZero = parseLocalBackup(backupZero, baseState);
+  assert.equal(resZero.ok, true);
+  if (resZero.ok) {
+    assert.equal(resZero.state.librarySettings.theme.liquidGlassStrengthPct, 0);
+  }
+
+  const backupOver = JSON.stringify({
+    format: 'verspor-local-backup',
+    version: 1,
+    payload: {
+      librarySettings: {
+        ...DEFAULT_LIBRARY_SETTINGS,
+        theme: { ...DEFAULT_LIBRARY_SETTINGS.theme, liquidGlassStrengthPct: 140 },
+      },
+    },
+  });
+  const resOver = parseLocalBackup(backupOver, baseState);
+  assert.equal(resOver.ok, true);
+  if (resOver.ok) {
+    assert.equal(resOver.state.librarySettings.theme.liquidGlassStrengthPct, 100);
+  }
 });
 
 test('formatTrackSpec and formatOutputRoute include USB Exclusive and DSD mode', () => {
@@ -468,11 +529,19 @@ test('computeGlassSurfaceTokens scales transparency monotonically from frosted 0
 
   assert.ok(frostedAmoled.surfaceAlpha > balancedAmoled.surfaceAlpha);
   assert.ok(balancedAmoled.surfaceAlpha > clearAmoled.surfaceAlpha);
-  assert.equal(clearAmoled.surfaceAlpha, 0.14);
-  assert.ok(clearAmoled.blurPx >= 24 && clearAmoled.subtleBlurPx >= 18 && clearAmoled.outlineAlpha >= 0.22);
+  assert.equal(balancedAmoled.surfaceAlpha, 0.14);
+  assert.equal(balancedAmoled.blurPx, 24);
+  assert.equal(clearAmoled.surfaceAlpha, 0.03);
+  assert.ok(clearAmoled.blurPx <= 8 && clearAmoled.subtleBlurPx >= 4 && clearAmoled.outlineAlpha >= 0.22);
 
   const clearLight = computeGlassSurfaceTokens({
     clarityPct: 100,
+    mode: 'light',
+    alwaysUseBlur: true,
+    glassOutlines: true,
+  });
+  const balancedLight = computeGlassSurfaceTokens({
+    clarityPct: 50,
     mode: 'light',
     alwaysUseBlur: true,
     glassOutlines: true,
@@ -483,8 +552,10 @@ test('computeGlassSurfaceTokens scales transparency monotonically from frosted 0
     alwaysUseBlur: true,
     glassOutlines: false,
   });
-  assert.ok(frostedLight.surfaceAlpha > clearLight.surfaceAlpha);
-  assert.equal(clearLight.surfaceAlpha, 0.28);
+  assert.ok(frostedLight.surfaceAlpha > balancedLight.surfaceAlpha);
+  assert.ok(balancedLight.surfaceAlpha > clearLight.surfaceAlpha);
+  assert.equal(balancedLight.surfaceAlpha, 0.28);
+  assert.equal(clearLight.surfaceAlpha, 0.06);
   assert.equal(frostedLight.outlineAlpha, 0);
 
   const noBlurTinted = computeGlassSurfaceTokens({

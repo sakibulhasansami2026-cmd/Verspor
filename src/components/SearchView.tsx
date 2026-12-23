@@ -40,7 +40,7 @@ export const SearchView = memo(function SearchView({
         <h1 className="font-display text-2xl md:text-3xl font-semibold tracking-tight text-slate-900 dark:text-zinc-50">
           Instant Search
         </h1>
-        <p className="mt-1 text-sm text-slate-500 dark:text-zinc-400">
+        <p className="vesper-minimal-hide mt-1 text-sm text-slate-500 dark:text-zinc-400">
           Search across titles, artists, albums, Vorbis comments, codecs, and folder paths.
         </p>
       </div>
@@ -92,11 +92,10 @@ export const SearchView = memo(function SearchView({
                 key={f.id}
                 type="button"
                 onClick={() => setCodecFilter(f.id)}
-                style={codecFilter === f.id ? { color: accentColor } : undefined}
                 className={`min-h-[32px] rounded-full px-3 text-xs font-medium transition-all ${
                   codecFilter === f.id
-                    ? 'vesper-ios-segmented-active font-semibold bg-slate-900 text-white dark:bg-white/15 dark:text-white'
-                    : 'text-slate-600 dark:text-zinc-300 hover:text-white'
+                    ? 'vesper-ios-segmented-active font-semibold text-slate-900 dark:text-white'
+                    : 'text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 {f.label}
@@ -156,7 +155,7 @@ export const SearchView = memo(function SearchView({
                     type="button"
                     onClick={() => onAddToQueueNext(track)}
                     aria-label={`Play next: ${track.title}`}
-                    className="flex h-10 w-10 items-center justify-center rounded-lg text-slate-500 dark:text-zinc-400 hover:bg-slate-100 dark:hover:bg-white/[0.08]"
+                    className="vesper-liquid-btn flex h-10 w-10 items-center justify-center rounded-full text-slate-700 dark:text-zinc-200 hover:brightness-110"
                   >
                     <ListPlus className="h-4 w-4" aria-hidden="true" />
                   </button>

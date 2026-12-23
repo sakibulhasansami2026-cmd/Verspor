@@ -118,6 +118,7 @@ export const DEFAULT_DSP_SETTINGS: DspSettings = {
   nightListeningEnabled: false,
   pcmDitherMode: 'off',
   smoothPlayPauseFade: true,
+  smartCrossfadeEnabled: false,
 };
 
 export const DEFAULT_LIBRARY_SETTINGS: LibrarySettings = {
@@ -139,6 +140,7 @@ export const DEFAULT_LIBRARY_SETTINGS: LibrarySettings = {
     dynamicFromArt: false,
     glassIntensityPct: 72,
     glassClarityPct: 48,
+    liquidGlassStrengthPct: 50,
     glassOutlines: true,
     alwaysUseBlur: true,
     useSystemFont: false,
@@ -225,6 +227,8 @@ export const DEFAULT_LIBRARY_SETTINGS: LibrarySettings = {
   fullscreenAnimatedArtwork: false,
   hideStatusBarAnimatedArt: false,
   newPlaybackEngine: true,
+  liveLyricMiniBarEnabled: true,
+  lockScreenLyricNotification: true,
 };
 
 const DEFAULT_INTERNAL_DAC_ID = 'internal-ldac';
@@ -264,6 +268,7 @@ export function sanitizeDspSettings(
     nightListeningEnabled: Boolean(src.nightListeningEnabled ?? base.nightListeningEnabled),
     pcmDitherMode: src.pcmDitherMode === 'tpdf' ? 'tpdf' : 'off',
     smoothPlayPauseFade: src.smoothPlayPauseFade ?? base.smoothPlayPauseFade ?? true,
+    smartCrossfadeEnabled: Boolean(src.smartCrossfadeEnabled ?? base.smartCrossfadeEnabled),
   };
 }
 
@@ -346,6 +351,8 @@ export function loadPersistedState(): PersistedState {
         volumeLongPressSkip: parsed.librarySettings?.volumeLongPressSkip ?? false,
         otherAppAudioMode: resolveOtherAppAudioMode(parsed.librarySettings),
         ignoreAudioFocus: resolveOtherAppAudioMode(parsed.librarySettings) === 'ignore',
+        liveLyricMiniBarEnabled: parsed.librarySettings?.liveLyricMiniBarEnabled ?? true,
+        lockScreenLyricNotification: parsed.librarySettings?.lockScreenLyricNotification ?? true,
         shakeSensitivityPct: Math.max(
           10,
           Math.min(100, Number(parsed.librarySettings?.shakeSensitivityPct) || DEFAULT_LIBRARY_SETTINGS.shakeSensitivityPct!)
@@ -404,6 +411,10 @@ export function loadPersistedState(): PersistedState {
             parsed.librarySettings?.theme?.meshSyncOffsetMs
           ),
           meshVividColors: parsed.librarySettings?.theme?.meshVividColors ?? true,
+            liquidGlassStrengthPct: (() => {
+              const raw = Number(parsed.librarySettings?.theme?.liquidGlassStrengthPct);
+              return Number.isFinite(raw) ? Math.max(0, Math.min(100, Math.round(raw))) : 50;
+            })(),
             flatLayout: Boolean(parsed.librarySettings?.theme?.flatLayout),
             minimalUi: Boolean(parsed.librarySettings?.theme?.minimalUi),
           };
@@ -523,6 +534,8 @@ export function parseLocalBackup(
               ...payload.librarySettings,
               otherAppAudioMode: resolvedFocusMode,
               ignoreAudioFocus: resolvedFocusMode === 'ignore',
+              liveLyricMiniBarEnabled: payload.librarySettings.liveLyricMiniBarEnabled ?? true,
+              lockScreenLyricNotification: payload.librarySettings.lockScreenLyricNotification ?? true,
               ambientSoundVolumePct: Math.max(
                 0,
                 Math.min(
@@ -578,6 +591,10 @@ export function parseLocalBackup(
                   payload.librarySettings.theme?.meshSyncOffsetMs
                 ),
                 meshVividColors: payload.librarySettings.theme?.meshVividColors ?? true,
+                  liquidGlassStrengthPct: (() => {
+                    const raw = Number(payload.librarySettings.theme?.liquidGlassStrengthPct);
+                    return Number.isFinite(raw) ? Math.max(0, Math.min(100, Math.round(raw))) : 50;
+                  })(),
                   flatLayout: Boolean(payload.librarySettings.theme?.flatLayout),
                   minimalUi: Boolean(payload.librarySettings.theme?.minimalUi),
                 };

@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
   id("com.android.application")
   id("org.jetbrains.kotlin.android")
@@ -17,9 +19,9 @@ android {
 
   signingConfigs {
     val keystorePropsFile = rootProject.file("keystore.properties")
-    val keystoreProps = java.util.Properties().apply {
+    val keystoreProps = Properties().apply {
       if (keystorePropsFile.exists()) {
-        keystorePropsFile.inputStream().use { load(it) }
+        keystorePropsFile.inputStream().use { stream -> load(stream) }
       }
     }
     val storePath = keystoreProps.getProperty("storeFile") ?: System.getenv("VESPER_KEYSTORE_PATH")
@@ -53,12 +55,12 @@ android {
   }
 
   compileOptions {
-    sourceCompatibility = JavaVersion.VERSION_17
-    targetCompatibility = JavaVersion.VERSION_17
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
   }
 
   kotlinOptions {
-    jvmTarget = "17"
+    jvmTarget = "21"
   }
 
   androidResources {

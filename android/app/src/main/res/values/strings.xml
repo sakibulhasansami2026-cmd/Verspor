@@ -20,5 +20,9 @@
   <string name="widget_play_pause_desc">Play or pause</string>
   <string name="widget_next_desc">Next track</string>
   <string name="pocket_guard_admin_label">Verspor Screen Lock Admin</string>
-  <string name="pocket_guard_admin_desc">Allows Pocket Touch Guard to lock your screen immediately using Android Device Admin (only force-lock is requested; Android requires PIN/password after admin lock).</string>
+  <string name="pocket_guard_admin_desc">Legacy fallback screen lock for Android 8. Note: Android disables fingerprint/face unlock after Device Admin lock.</string>
+  <string name="pocket_guard_accessibility_label">Verspor Screen Lock (Fingerprint Safe)</string>
+  <string name="pocket_guard_accessibility_desc">Lets Pocket Touch Guard lock your screen like the power button so Fingerprint &amp; Face unlock keep working. Verspor never reads screen content.</string>
+  <string name="qs_eq_tile_label">Verspor EQ</string>
+  <string name="qs_playback_tile_label">Verspor</string>
 </resources>

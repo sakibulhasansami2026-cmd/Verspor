@@ -447,7 +447,7 @@ button.vesper-glass:hover {
   background-color: #f2f2f7 !important;
 }
 [data-active-section="settings"][data-app-style="mornye"] [data-vesper-backdrop="true"] {
-  opacity: 0.62 !important;
+  opacity: 0.90 !important;
 }
 
 /* Material You Classic Tonal Cards + Flat Hairline Surfaces */
@@ -796,57 +796,9 @@ button.vesper-glass:hover {
   -webkit-backdrop-filter: none !important;
 }
 
-/* Flat Borderless Layout: unwrap boxed section cards across all themes for an open,
-   modern flat music-app look while preserving floating navigation bars, popovers & modals. */
-[data-flat-layout="true"] .vesper-glass:not(.vesper-glass-floating):not(.vesper-glass-modal):not(.vesper-glass-topbar):not(.absolute):not(.fixed):not(.shadow-2xl):not(input):not(textarea):not(select),
-.dark[data-flat-layout="true"] .vesper-glass:not(.vesper-glass-floating):not(.vesper-glass-modal):not(.vesper-glass-topbar):not(.absolute):not(.fixed):not(.shadow-2xl):not(input):not(textarea):not(select) {
-  background: transparent !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-  border-color: transparent !important;
-  border-left-width: 0 !important;
-  border-right-width: 0 !important;
-  border-top-width: 0 !important;
-  border-bottom-width: 1px !important;
-  border-bottom-color: rgba(15, 23, 42, 0.08) !important;
-  border-radius: 0 !important;
-  box-shadow: none !important;
-  padding-left: 0.25rem !important;
-  padding-right: 0.25rem !important;
-}
-
-.dark[data-flat-layout="true"] .vesper-glass:not(.vesper-glass-floating):not(.vesper-glass-modal):not(.vesper-glass-topbar):not(.absolute):not(.fixed):not(.shadow-2xl):not(input):not(textarea):not(select) {
-  border-bottom-color: rgba(255, 255, 255, 0.08) !important;
-}
-
-[data-flat-layout="true"] .vesper-glass-subtle:not(.vesper-glass-floating):not(.vesper-glass-modal):not(.absolute):not(.fixed),
-.dark[data-flat-layout="true"] .vesper-glass-subtle:not(.vesper-glass-floating):not(.vesper-glass-modal):not(.absolute):not(.fixed) {
-  background: rgba(15, 23, 42, 0.04) !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-  border-color: transparent !important;
-  box-shadow: none !important;
-}
-
-.dark[data-flat-layout="true"] .vesper-glass-subtle:not(.vesper-glass-floating):not(.vesper-glass-modal):not(.absolute):not(.fixed) {
-  background: rgba(255, 255, 255, 0.05) !important;
-}
-
-[data-flat-layout="true"] button.vesper-glass:not(.vesper-glass-floating),
-.dark[data-flat-layout="true"] button.vesper-glass:not(.vesper-glass-floating) {
-  border-bottom-width: 0 !important;
-  border-radius: 0.875rem !important;
-  padding-left: 0.5rem !important;
-  padding-right: 0.5rem !important;
-}
-
-/* Optional Minimal UI Mode: calm, low-visual-noise framing without altering rich default UI */
-[data-minimal-ui="true"] .vesper-glass:not(.vesper-glass-modal) {
-  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.22) !important;
-}
-
-[data-minimal-ui="true"] .vesper-glass-subtle:not(.vesper-glass-modal) {
-  box-shadow: none !important;
+/* Base Flat/Minimal utility placeholders (authoritative cascade overrides live below section [8]) */
+[data-minimal-ui="true"] .vesper-minimal-hide {
+  display: none !important;
 }
 
 /* Apple iOS 26 Optical Liquid Glass Controls: pure translucent lens + 1px Fresnel specular rim */
@@ -1064,12 +1016,29 @@ button.vesper-glass:hover {
   -webkit-backdrop-filter: none !important;
 }
 
-/* Dark iOS 26 Liquid Glass Scoped Engine ([data-glass-theme="true"] only — never alters non-glass themes) */
+/* ==========================================================================
+   iOS 26 / 27 DARK LIQUID GLASS ENGINE ([data-glass-theme="true"] ONLY)
+   Sectioned cleanly:
+   1. Optical Surface & Rim Tokens
+   2. Cards & Grouped Settings Surfaces
+   3. Segmented Controls & Subtle Chips
+   4. Floating Bottom Dock (4-Tab Nav Bar + Recessed / Draggable Lens Thumb)
+   5. Floating Mini Player
+   6. Modals, Sheets, Sticky Headers, Inputs & Icon Buttons
+   7. Controls State Overrides (Blur OFF, Outlines OFF)
+   8. Capacitor / Android System WebView Parity
+   ========================================================================== */
+
+/* [1] Optical Surface & Rim Tokens — silky water-glass tuned by --lg-refract-strength (0..2, 1.0 = 50% default) */
 [data-glass-theme="true"] {
-  --lg-dark-base: rgba(24, 24, 27, clamp(0.46, calc(var(--lg-tint, 0.62) * 0.88), 0.80));
-  --lg-dark-bar-base: rgba(20, 20, 24, clamp(0.54, calc(var(--lg-tint, 0.62) * 0.92), 0.86));
-  --lg-dark-modal-base: rgba(22, 22, 26, max(var(--lg-tint, 0.68), 0.74));
-  --lg-rim-alpha: clamp(0, calc(var(--lg-outline, 0.24) * 1.15), 0.42);
+  --lg-s: clamp(0, var(--lg-refract-strength, 1), 2);
+  --lg-s-vis: clamp(0, calc(var(--lg-s) * 0.5), 1);
+  --lg-dark-base: rgba(48, 52, 62, clamp(0.03, calc(var(--lg-tint, 0.24) * 0.56), 0.52));
+  --lg-dark-bar-base: rgba(46, 50, 60, clamp(0.04, calc(var(--lg-tint, 0.24) * 0.60), 0.54));
+  --lg-dark-modal-base: rgba(28, 30, 38, clamp(0.28, calc(var(--lg-tint, 0.24) * 0.90), 0.82));
+  --lg-dark-inset-base: rgba(20, 22, 30, clamp(0.03, calc(var(--lg-tint, 0.24) * 0.52), 0.48));
+  --lg-dark-control-base: rgba(56, 60, 72, clamp(0.04, calc(var(--lg-tint, 0.24) * 0.60), 0.54));
+  --lg-rim-alpha: clamp(0, calc(var(--lg-outline, 0.30) * (1.05 + 0.36 * var(--lg-s))), 0.62);
 }
 
 [data-glass-theme="true"] .vesper-glass:not(.vesper-glass-floating):not(.vesper-glass-modal):not(.absolute):not(.fixed):not(.sticky),
@@ -1077,41 +1046,50 @@ button.vesper-glass:hover {
   position: relative;
 }
 
-/* Cards & grouped settings: pure neutral smoked obsidian glass + single directional specular rim (no double border) */
+/* [2] Cards & Grouped Settings Surfaces — luminous water-glass meniscus & Fresnel edge bounce */
 [data-glass-theme="true"] .vesper-glass:not(.vesper-glass-floating):not(.vesper-glass-modal),
 [data-glass-theme="true"] .vesper-ios-group {
   isolation: isolate;
   background:
     linear-gradient(
-      165deg,
-      rgba(255, 255, 255, 0.085) 0%,
-      rgba(255, 255, 255, 0.015) 38%,
-      rgba(255, 255, 255, 0.03) 100%
+      180deg,
+      rgba(255, 255, 255, calc(0.10 + 0.065 * var(--lg-s))) 0%,
+      rgba(220, 240, 255, calc(0.025 + 0.02 * var(--lg-s))) 18%,
+      rgba(16, 18, 24, 0.05) 62%,
+      rgba(205, 232, 255, calc(0.04 + 0.045 * var(--lg-s))) 100%
+    ),
+    radial-gradient(
+      120% 75% at 50% -12%,
+      rgba(255, 255, 255, calc(0.07 + 0.06 * var(--lg-s))) 0%,
+      transparent 58%
     ),
     var(--lg-dark-base);
-  -webkit-backdrop-filter: blur(calc(var(--lg-blur, 22px) * 1.05)) saturate(180%) brightness(1.04);
-  backdrop-filter: blur(calc(var(--lg-blur, 22px) * 1.05)) saturate(180%) brightness(1.04);
+  -webkit-backdrop-filter: blur(calc(var(--lg-blur, 22px) * 0.86)) saturate(calc(190% + 26% * var(--lg-s))) brightness(calc(1.06 + 0.05 * var(--lg-s)));
+  backdrop-filter: blur(calc(var(--lg-blur, 22px) * 0.86)) saturate(calc(190% + 26% * var(--lg-s))) brightness(calc(1.06 + 0.05 * var(--lg-s)));
   border-color: transparent !important;
   box-shadow:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.14),
-    inset 0 -0.5px 0 0 rgba(255, 255, 255, 0.04),
-    0 16px 36px -18px rgba(0, 0, 0, 0.65);
+    inset 0 1.3px 1px 0 rgba(255, 255, 255, calc(0.18 + 0.105 * var(--lg-s))),
+    inset 0 -1.3px 1.2px 0 rgba(215, 238, 255, calc(0.08 + 0.075 * var(--lg-s))),
+    inset 1.1px 0 1.8px 0 rgba(220, 240, 255, calc(0.035 + 0.045 * var(--lg-s))),
+    inset -1.1px 0 1.8px 0 rgba(235, 225, 255, calc(0.035 + 0.045 * var(--lg-s))),
+    0 18px 42px -14px rgba(0, 0, 0, 0.58),
+    0 4px 12px -4px rgba(0, 0, 0, 0.28);
 }
 
-[data-glass-theme="true"]:not([data-flat-layout="true"]) .vesper-glass:not(.vesper-glass-floating):not(.vesper-glass-modal)::before,
-[data-glass-theme="true"] .vesper-ios-group::before {
+[data-glass-theme="true"]:not([data-flat-layout="true"]):not([data-minimal-ui="true"]) .vesper-glass:not(.vesper-glass-floating):not(.vesper-glass-modal)::before,
+[data-glass-theme="true"]:not([data-flat-layout="true"]):not([data-minimal-ui="true"]) .vesper-ios-group::before {
   content: "";
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  padding: 1px;
+  padding: 1.1px;
   background: linear-gradient(
     158deg,
-    rgba(255, 255, 255, calc(var(--lg-rim-alpha) * 1.05)) 0%,
-    rgba(255, 255, 255, calc(var(--lg-rim-alpha) * 0.28)) 26%,
-    rgba(255, 255, 255, calc(var(--lg-rim-alpha) * 0.08)) 54%,
-    rgba(255, 255, 255, calc(var(--lg-rim-alpha) * 0.22)) 82%,
-    rgba(255, 255, 255, calc(var(--lg-rim-alpha) * 0.56)) 100%
+    rgba(255, 255, 255, calc(var(--lg-rim-alpha) * 0.88)) 0%,
+    rgba(210, 238, 255, calc(var(--lg-rim-alpha) * 0.36)) 20%,
+    rgba(255, 255, 255, calc(var(--lg-rim-alpha) * 0.07)) 50%,
+    rgba(232, 218, 255, calc(var(--lg-rim-alpha) * 0.26)) 80%,
+    rgba(255, 255, 255, calc(var(--lg-rim-alpha) * 0.58)) 100%
   );
   -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
   -webkit-mask-composite: xor;
@@ -1120,15 +1098,15 @@ button.vesper-glass:hover {
   z-index: 1;
 }
 
-/* iOS 26 neutral recessed segmented trough & elevated crystal capsule */
+/* [3] Segmented Controls, Subtle Chips & Inset Surfaces */
 [data-glass-theme="true"] .vesper-ios-segmented {
-  background: rgba(18, 18, 22, 0.68) !important;
-  -webkit-backdrop-filter: blur(calc(var(--lg-blur, 22px) * 0.8)) saturate(165%);
-  backdrop-filter: blur(calc(var(--lg-blur, 22px) * 0.8)) saturate(165%);
+  background: rgba(16, 16, 22, clamp(0.28, calc(var(--lg-tint, 0.49) * 0.68), 0.66)) !important;
+  -webkit-backdrop-filter: blur(calc(var(--lg-blur, 22px) * 0.78)) saturate(185%);
+  backdrop-filter: blur(calc(var(--lg-blur, 22px) * 0.78)) saturate(185%);
   box-shadow:
-    inset 0 1px 2px rgba(0, 0, 0, 0.42),
-    inset 0 -0.5px 0 rgba(255, 255, 255, 0.08);
-  --tw-ring-color: rgba(255, 255, 255, 0.07) !important;
+    inset 0 1px 2px rgba(0, 0, 0, 0.36),
+    inset 0 -0.75px 0 rgba(255, 255, 255, 0.10);
+  --tw-ring-color: rgba(255, 255, 255, 0.08) !important;
 }
 
 [data-glass-theme="true"] .vesper-ios-segmented-active {
@@ -1136,33 +1114,63 @@ button.vesper-glass:hover {
   background:
     linear-gradient(
       180deg,
-      rgba(255, 255, 255, 0.22) 0%,
-      rgba(255, 255, 255, 0.10) 100%
+      rgba(255, 255, 255, 0.24) 0%,
+      rgba(255, 255, 255, 0.08) 100%
     ),
     rgba(255, 255, 255, 0.08) !important;
   color: #ffffff !important;
   box-shadow:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.30),
-    0 3px 10px -2px rgba(0, 0, 0, 0.42) !important;
+    inset 0 1px 0.5px 0 rgba(255, 255, 255, 0.32),
+    inset 0 -0.5px 0 0 rgba(255, 255, 255, 0.10),
+    0 4px 12px -2px rgba(0, 0, 0, 0.42) !important;
 }
 
 [data-glass-theme="true"] .vesper-glass-subtle {
   background:
     linear-gradient(
-      165deg,
-      rgba(255, 255, 255, 0.10) 0%,
-      rgba(255, 255, 255, 0.025) 100%
+      176deg,
+      rgba(255, 255, 255, 0.12) 0%,
+      rgba(255, 255, 255, 0.025) 45%,
+      rgba(255, 255, 255, 0.045) 100%
     ),
-    rgba(32, 32, 36, max(calc(var(--lg-tint, 0.62) - 0.10), 0.44));
-  -webkit-backdrop-filter: blur(calc(var(--lg-blur, 22px) * 0.9)) saturate(175%);
-  backdrop-filter: blur(calc(var(--lg-blur, 22px) * 0.9)) saturate(175%);
-  border-color: rgba(255, 255, 255, calc(var(--lg-rim-alpha) * 0.45));
+    var(--lg-dark-control-base);
+  -webkit-backdrop-filter: blur(calc(var(--lg-blur, 22px) * 0.78)) saturate(190%) brightness(1.06);
+  backdrop-filter: blur(calc(var(--lg-blur, 22px) * 0.78)) saturate(190%) brightness(1.06);
+  border-color: rgba(255, 255, 255, calc(var(--lg-rim-alpha) * 0.42));
   box-shadow:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.18),
-    0 6px 18px -10px rgba(0, 0, 0, 0.48);
+    inset 0 1px 0.5px 0 rgba(255, 255, 255, 0.20),
+    inset 0 -0.75px 0 0 rgba(255, 255, 255, 0.07),
+    0 8px 20px -10px rgba(0, 0, 0, 0.48);
 }
 
-/* Remove double border on all floating glass capsules */
+.vesper-glass-inset {
+  background: rgba(15, 23, 42, 0.035);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+}
+
+.dark .vesper-glass-inset {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+[data-glass-theme="true"] .vesper-glass-inset {
+  background:
+    linear-gradient(
+      178deg,
+      rgba(255, 255, 255, 0.07) 0%,
+      rgba(12, 12, 18, 0.08) 46%,
+      rgba(255, 255, 255, 0.03) 100%
+    ),
+    var(--lg-dark-inset-base);
+  -webkit-backdrop-filter: blur(calc(var(--lg-blur, 22px) * 0.68)) saturate(180%) brightness(1.05);
+  backdrop-filter: blur(calc(var(--lg-blur, 22px) * 0.68)) saturate(180%) brightness(1.05);
+  border: 1px solid rgba(255, 255, 255, calc(var(--lg-rim-alpha) * 0.34));
+  box-shadow:
+    inset 0 1px 1.5px rgba(0, 0, 0, 0.26),
+    inset 0 -0.75px 0.5px rgba(255, 255, 255, 0.11);
+}
+
+/* [4] Floating Capsules & Interactive Bottom Nav Bar (iOS 26/27 Liquid Glass) */
 [data-glass-theme="true"] .vesper-glass-floating {
   transform: translate3d(0, 0, 0);
   -webkit-transform: translate3d(0, 0, 0);
@@ -1171,61 +1179,48 @@ button.vesper-glass:hover {
   background:
     linear-gradient(
       180deg,
-      rgba(255, 255, 255, 0.11) 0%,
+      rgba(255, 255, 255, 0.10) 0%,
       rgba(255, 255, 255, 0.02) 45%,
       rgba(255, 255, 255, 0.04) 100%
     ),
     var(--lg-dark-bar-base) !important;
-  -webkit-backdrop-filter: blur(calc(var(--lg-blur, 22px) * 1.18)) saturate(195%) brightness(1.06);
-  backdrop-filter: blur(calc(var(--lg-blur, 22px) * 1.18)) saturate(195%) brightness(1.06);
+  -webkit-backdrop-filter: blur(calc(var(--lg-blur, 22px) * 1.12)) saturate(200%) brightness(1.07);
+  backdrop-filter: blur(calc(var(--lg-blur, 22px) * 1.12)) saturate(200%) brightness(1.07);
   border-width: 0px !important;
   border-color: transparent !important;
   box-shadow:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.24),
-    inset 0 -0.5px 0 0 rgba(255, 255, 255, 0.08),
-    0 20px 44px -14px rgba(0, 0, 0, 0.78),
-    0 4px 14px -4px rgba(0, 0, 0, 0.44);
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.16),
+    inset 0 -0.5px 0 0 rgba(255, 255, 255, 0.06),
+    0 20px 44px -14px rgba(0, 0, 0, 0.74),
+    0 4px 14px -4px rgba(0, 0, 0, 0.40);
 }
 
 [data-glass-theme="true"] .vesper-glass-floating::before {
   background: linear-gradient(
-    162deg,
-    rgba(255, 255, 255, calc(var(--lg-rim-alpha) * 1.32)) 0%,
-    rgba(255, 255, 255, calc(var(--lg-rim-alpha) * 0.34)) 24%,
-    rgba(255, 255, 255, calc(var(--lg-rim-alpha) * 0.10)) 54%,
-    rgba(255, 255, 255, calc(var(--lg-rim-alpha) * 0.26)) 82%,
-    rgba(255, 255, 255, calc(var(--lg-rim-alpha) * 0.68)) 100%
+    164deg,
+    rgba(255, 255, 255, calc(var(--lg-rim-alpha) * 0.72)) 0%,
+    rgba(255, 255, 255, calc(var(--lg-rim-alpha) * 0.20)) 24%,
+    rgba(255, 255, 255, calc(var(--lg-rim-alpha) * 0.06)) 54%,
+    rgba(255, 255, 255, calc(var(--lg-rim-alpha) * 0.15)) 82%,
+    rgba(255, 255, 255, calc(var(--lg-rim-alpha) * 0.40)) 100%
   );
 }
 
 [data-glass-theme="true"] .vesper-nav-active-lens {
-  background:
-    linear-gradient(
-      180deg,
-      rgba(255, 255, 255, 0.22) 0%,
-      rgba(255, 255, 255, 0.10) 60%,
-      rgba(255, 255, 255, 0.13) 100%
-    ),
-    rgba(var(--lg-accent-rgb, 59, 130, 246), 0.08);
+  background: rgba(12, 12, 16, 0.56);
   box-shadow:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.30),
-    0 3px 12px -4px rgba(0, 0, 0, 0.42);
+    inset 0 1px 1px 0 rgba(0, 0, 0, 0.30),
+    0 1px 3px 0 rgba(0, 0, 0, 0.22);
 }
 
 [data-glass-theme="true"] .vesper-nav-active-lens::before {
-  background: linear-gradient(
-    170deg,
-    rgba(255, 255, 255, 0.34) 0%,
-    rgba(255, 255, 255, 0.08) 52%,
-    rgba(255, 255, 255, 0.18) 100%
-  );
+  opacity: 0;
 }
 
-/* Floating Bottom Dock (Mini Player + 4-tab Bottom Nav Bar):
-   Matches reference clear frosted Liquid Glass — vivid blurred content shines right through
-   the outer capsule, paired with a darker recessed concave active tab pill and crisp specular edge. */
+/* Primary Dock Capsule: luminous silver-smoke frosted glass so blurred colors shine cleanly
+   and pure OLED black backgrounds still reveal soft bevel depth without harsh white lines */
 [data-glass-theme="true"] .vesper-glass-dock {
-  --lg-dock-alpha: clamp(0.24, calc(var(--lg-tint, 0.62) * 0.48), 0.56);
+  --lg-dock-alpha: clamp(0.32, calc(var(--lg-tint, 0.62) * 0.56), 0.60);
   transform: translate3d(0, 0, 0);
   -webkit-transform: translate3d(0, 0, 0);
   backface-visibility: hidden;
@@ -1233,67 +1228,64 @@ button.vesper-glass:hover {
   background:
     linear-gradient(
       180deg,
-      rgba(255, 255, 255, 0.16) 0%,
-      rgba(255, 255, 255, 0.04) 24%,
-      rgba(16, 16, 20, 0.14) 58%,
-      rgba(255, 255, 255, 0.09) 100%
+      rgba(255, 255, 255, 0.12) 0%,
+      rgba(255, 255, 255, 0.035) 26%,
+      rgba(16, 16, 20, 0.08) 62%,
+      rgba(255, 255, 255, 0.055) 100%
     ),
-    rgba(24, 24, 28, var(--lg-dock-alpha)) !important;
-  -webkit-backdrop-filter: blur(calc(var(--lg-blur, 22px) * 0.72)) saturate(195%) brightness(1.06) !important;
-  backdrop-filter: blur(calc(var(--lg-blur, 22px) * 0.72)) saturate(195%) brightness(1.06) !important;
+    rgba(54, 54, 62, var(--lg-dock-alpha)) !important;
+  -webkit-backdrop-filter: blur(calc(var(--lg-blur, 22px) * 0.72)) saturate(205%) brightness(1.09) !important;
+  backdrop-filter: blur(calc(var(--lg-blur, 22px) * 0.72)) saturate(205%) brightness(1.09) !important;
   border-width: 0px !important;
   border-color: transparent !important;
   box-shadow:
-    inset 0 1px 0.75px 0 rgba(255, 255, 255, 0.36),
-    inset 0 -1px 0.75px 0 rgba(255, 255, 255, 0.16),
-    0 14px 36px -10px rgba(0, 0, 0, 0.66),
-    0 4px 12px -4px rgba(0, 0, 0, 0.36) !important;
+    inset 0 1px 0.75px 0 rgba(255, 255, 255, 0.17),
+    inset 0 -1px 0.75px 0 rgba(255, 255, 255, 0.07),
+    0 14px 36px -10px rgba(0, 0, 0, 0.64),
+    0 4px 12px -4px rgba(0, 0, 0, 0.34) !important;
 }
 
 [data-glass-theme="true"] .vesper-glass-dock::before {
   padding: 1px;
   background: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, calc(var(--lg-rim-alpha) * 1.48)) 0%,
-    rgba(255, 255, 255, calc(var(--lg-rim-alpha) * 0.42)) 20%,
-    rgba(255, 255, 255, calc(var(--lg-rim-alpha) * 0.14)) 50%,
-    rgba(255, 255, 255, calc(var(--lg-rim-alpha) * 0.34)) 82%,
-    rgba(255, 255, 255, calc(var(--lg-rim-alpha) * 0.88)) 100%
+    168deg,
+    rgba(255, 255, 255, calc(var(--lg-rim-alpha) * 0.64)) 0%,
+    rgba(255, 255, 255, calc(var(--lg-rim-alpha) * 0.18)) 24%,
+    rgba(255, 255, 255, calc(var(--lg-rim-alpha) * 0.06)) 52%,
+    rgba(255, 255, 255, calc(var(--lg-rim-alpha) * 0.15)) 82%,
+    rgba(255, 255, 255, calc(var(--lg-rim-alpha) * 0.38)) 100%
   );
 }
 
 [data-glass-theme="true"] .vesper-glass-dock .vesper-nav-active-lens {
-  background: rgba(12, 12, 16, 0.56);
+  background: rgba(10, 10, 14, 0.58);
   box-shadow:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.12),
-    inset 0 -1px 2px 0 rgba(0, 0, 0, 0.25);
+    inset 0 1px 1px 0 rgba(0, 0, 0, 0.34),
+    0 1px 3px 0 rgba(0, 0, 0, 0.22);
 }
 
 [data-glass-theme="true"] .vesper-glass-dock .vesper-nav-active-lens::before {
-  background: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.18) 0%,
-    rgba(255, 255, 255, 0.04) 55%,
-    rgba(255, 255, 255, 0.10) 100%
-  );
+  opacity: 0;
 }
 
-/* Interactive draggable / rAF spring-sliding recessed dark glass pill inside the clearer outer capsule */
+/* Interactive draggable / rAF spring-sliding active pill:
+   At rest: recessed dark smoky pill (zero white wireframe outline ring).
+   While dragging: blooms into luminous iOS 26/27 Liquid Glass optical droplet! */
 [data-glass-theme="true"] .vesper-nav-sliding-thumb {
   position: relative;
   isolation: isolate;
   background:
     linear-gradient(
       180deg,
-      rgba(22, 22, 26, 0.58) 0%,
-      rgba(12, 12, 16, 0.54) 100%
+      rgba(10, 10, 14, 0.54) 0%,
+      rgba(6, 6, 9, 0.66) 100%
     );
   border-width: 0px !important;
   border-color: transparent !important;
   box-shadow:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.12),
-    inset 0 -1px 2px 0 rgba(0, 0, 0, 0.30),
-    0 2px 8px -2px rgba(0, 0, 0, 0.32);
+    inset 0 1px 2px 0 rgba(0, 0, 0, 0.38),
+    inset 0 -0.5px 0 0 rgba(255, 255, 255, 0.06),
+    0 1px 3px 0 rgba(0, 0, 0, 0.24);
   transition:
     background 180ms ease,
     box-shadow 180ms ease;
@@ -1303,13 +1295,19 @@ button.vesper-glass:hover {
   background:
     linear-gradient(
       180deg,
-      rgba(255, 255, 255, 0.18) 0%,
-      rgba(18, 18, 24, 0.44) 100%
-    );
+      rgba(255, 255, 255, 0.14) 0%,
+      rgba(255, 255, 255, 0.02) 46%,
+      rgba(255, 255, 255, 0.08) 100%
+    ),
+    rgba(255, 255, 255, 0.025);
+  -webkit-backdrop-filter: saturate(145%) brightness(1.16) contrast(1.06);
+  backdrop-filter: saturate(145%) brightness(1.16) contrast(1.06);
   box-shadow:
-    inset 0 1px 0.75px 0 rgba(255, 255, 255, 0.38),
-    inset 0 -1px 0.5px 0 rgba(255, 255, 255, 0.14),
-    0 8px 20px -4px rgba(0, 0, 0, 0.46);
+    inset 0 1px 1px 0 rgba(255, 255, 255, 0.34),
+    inset 0 -1px 0.75px 0 rgba(255, 255, 255, 0.14),
+    inset 0.75px 0 0.75px 0 rgba(255, 255, 255, 0.09),
+    inset -0.75px 0 0.75px 0 rgba(255, 255, 255, 0.09),
+    0 10px 26px -4px rgba(0, 0, 0, 0.46);
 }
 
 [data-glass-theme="true"] .vesper-nav-sliding-thumb::before {
@@ -1318,33 +1316,144 @@ button.vesper-glass:hover {
   inset: 0;
   border-radius: inherit;
   padding: 1px;
+  opacity: 0;
   background: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, calc(var(--lg-rim-alpha) * 0.48)) 0%,
-    rgba(255, 255, 255, calc(var(--lg-rim-alpha) * 0.10)) 46%,
-    rgba(255, 255, 255, calc(var(--lg-rim-alpha) * 0.24)) 100%
+    165deg,
+    rgba(255, 255, 255, 0.40) 0%,
+    rgba(255, 255, 255, 0.10) 48%,
+    rgba(255, 255, 255, 0.24) 100%
   );
   -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
   -webkit-mask-composite: xor;
   mask-composite: exclude;
   pointer-events: none;
+  transition: opacity 160ms ease;
 }
 
-/* Lighter translucent frosted Mini Player so vivid cover colors shine right through */
+[data-glass-theme="true"] .vesper-nav-sliding-thumb[data-dragging="true"]::before {
+  opacity: 1;
+}
+
+/* [4b] Real Optical Liquid Glass Refraction (Chromium / Android System WebView)
+   Silky curved water-glass meniscus with sufficient optical blur so scrolled text
+   melts smoothly into luminous light instead of bleeding sharply behind labels. */
+[data-glass-theme="true"][data-liquid-refract="true"]:not([data-glass-full="false"]):not([data-minimal-ui="true"]) .vesper-glass-dock {
+  --lg-dock-refract-alpha: clamp(0.03, calc(var(--lg-tint, 0.24) * 0.90), 0.52);
+  background:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, calc(0.11 + 0.06 * var(--lg-s))) 0%,
+      rgba(218, 240, 255, calc(0.025 + 0.02 * var(--lg-s))) 24%,
+      rgba(16, 18, 24, clamp(0.01, calc(var(--lg-tint, 0.24) * 0.35), 0.12)) 64%,
+      rgba(210, 234, 255, calc(0.06 + 0.04 * var(--lg-s))) 100%
+    ),
+    rgba(30, 34, 42, var(--lg-dock-refract-alpha)) !important;
+  backdrop-filter: url(#vesper-liquid-refract-dock) blur(var(--lg-refract-blur, 5px)) saturate(calc(190% + 26% * var(--lg-s))) brightness(calc(1.06 + 0.05 * var(--lg-s))) !important;
+  box-shadow:
+    inset 0 1.5px 1px 0 rgba(255, 255, 255, calc(0.26 + 0.14 * var(--lg-s))),
+    inset 0 -1.5px 1.2px 0 rgba(215, 238, 255, calc(0.12 + 0.10 * var(--lg-s))),
+    inset 1.2px 0 2px 0 rgba(215, 240, 255, calc(0.06 + 0.06 * var(--lg-s))),
+    inset -1.2px 0 2px 0 rgba(235, 222, 255, calc(0.06 + 0.06 * var(--lg-s))),
+    0 16px 40px -10px rgba(0, 0, 0, 0.66),
+    0 4px 14px -4px rgba(0, 0, 0, 0.34) !important;
+}
+
+[data-glass-theme="true"][data-liquid-refract="true"]:not([data-glass-full="false"]):not([data-minimal-ui="true"]) .vesper-glass-circle {
+  backdrop-filter: url(#vesper-liquid-refract-circle) blur(var(--lg-refract-blur, 5px)) saturate(calc(195% + 26% * var(--lg-s))) brightness(calc(1.07 + 0.05 * var(--lg-s))) !important;
+}
+
+/* Lock 60/120fps during scroll collapse/expand morph:
+   swap SVG displacement to crisp native GPU blur mid-flight and zero out hidden layers. */
+[data-dock-hidden="true"],
+[data-glass-theme="true"][data-liquid-refract="true"]:not([data-glass-full="false"]):not([data-minimal-ui="true"]) .vesper-glass-dock[data-dock-hidden="true"],
+[data-glass-theme="true"][data-liquid-refract="true"]:not([data-glass-full="false"]):not([data-minimal-ui="true"]) .vesper-glass-circle[data-dock-hidden="true"],
+[data-glass-theme="true"] .vesper-glass-dock[data-dock-hidden="true"],
+[data-glass-theme="true"] .vesper-glass-circle[data-dock-hidden="true"] {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+[data-glass-theme="true"][data-liquid-refract="true"]:not([data-glass-full="false"]):not([data-minimal-ui="true"]) [data-dock-morphing="true"] .vesper-glass-dock:not([data-dock-hidden="true"]),
+[data-glass-theme="true"][data-liquid-refract="true"]:not([data-glass-full="false"]):not([data-minimal-ui="true"]) [data-dock-morphing="true"] .vesper-glass-circle:not([data-dock-hidden="true"]) {
+  -webkit-backdrop-filter: blur(calc(var(--lg-refract-blur, 5px) + 5px)) saturate(195%) brightness(1.07) !important;
+  backdrop-filter: blur(calc(var(--lg-refract-blur, 5px) + 5px)) saturate(195%) brightness(1.07) !important;
+}
+
+/* Asymmetric iOS spring morph classes (GPU-composited transform + opacity only) */
+.vesper-dock-expand-bar {
+  will-change: transform, opacity;
+  transition:
+    transform 300ms cubic-bezier(0.24, 1.12, 0.36, 1),
+    opacity 210ms cubic-bezier(0.25, 1, 0.5, 1),
+    visibility 300ms step-start;
+}
+.vesper-dock-expand-bar[data-dock-hidden="true"] {
+  transition:
+    transform 220ms cubic-bezier(0.4, 0, 0.2, 1),
+    opacity 150ms cubic-bezier(0.4, 0, 1, 1),
+    visibility 220ms step-end;
+}
+
+.vesper-dock-orb {
+  will-change: transform, opacity;
+  transition:
+    transform 320ms cubic-bezier(0.22, 1.18, 0.36, 1),
+    opacity 200ms cubic-bezier(0.25, 1, 0.5, 1),
+    visibility 320ms step-start;
+}
+.vesper-dock-orb[data-dock-hidden="true"] {
+  transition:
+    transform 200ms cubic-bezier(0.4, 0, 0.2, 1),
+    opacity 140ms cubic-bezier(0.4, 0, 1, 1),
+    visibility 200ms step-end;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vesper-dock-expand-bar,
+  .vesper-dock-orb {
+    transition-duration: 1ms !important;
+  }
+}
+
+[data-glass-theme="true"][data-liquid-refract="true"]:not([data-glass-full="false"]) .vesper-nav-sliding-thumb:not([data-dragging="true"]) {
+  background: linear-gradient(180deg, rgba(10, 10, 14, 0.44) 0%, rgba(6, 6, 10, 0.56) 100%);
+}
+
+/* [5] Floating Mini Player — scales cleanly from frosted (0%) -> balanced (50%) -> crystal-clear (100%) */
 [data-glass-theme="true"] .vesper-miniplayer-dock {
-  -webkit-backdrop-filter: blur(calc(var(--lg-blur, 22px) * 0.68)) saturate(195%) brightness(1.04) !important;
-  backdrop-filter: blur(calc(var(--lg-blur, 22px) * 0.68)) saturate(195%) brightness(1.04) !important;
+  --lg-mini-alpha: clamp(0.04, calc(var(--lg-tint, 0.24) * 0.96), 0.58);
+  background:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, calc(0.11 + 0.055 * var(--lg-s))) 0%,
+      rgba(220, 240, 255, 0.025) 28%,
+      rgba(16, 18, 24, clamp(0.01, calc(var(--lg-tint, 0.24) * 0.42), 0.16)) 66%,
+      rgba(210, 234, 255, calc(0.05 + 0.04 * var(--lg-s))) 100%
+    ),
+    rgba(28, 32, 40, var(--lg-mini-alpha)) !important;
+  -webkit-backdrop-filter: blur(calc(var(--lg-blur, 18px) * 0.78)) saturate(205%) brightness(1.06) !important;
+  backdrop-filter: blur(calc(var(--lg-blur, 18px) * 0.78)) saturate(205%) brightness(1.06) !important;
+}
+
+[data-glass-theme="true"][data-liquid-refract="true"]:not([data-glass-full="false"]):not([data-minimal-ui="true"]) .vesper-miniplayer-dock {
+  backdrop-filter: url(#vesper-liquid-refract-mini) blur(var(--lg-refract-blur, 5px)) saturate(calc(188% + 24% * var(--lg-s))) brightness(calc(1.05 + 0.04 * var(--lg-s))) !important;
+  box-shadow:
+    inset 0 1.4px 0.95px 0 rgba(255, 255, 255, calc(0.24 + 0.12 * var(--lg-s))),
+    inset 0 -1.3px 1.1px 0 rgba(215, 238, 255, calc(0.11 + 0.09 * var(--lg-s))),
+    0 18px 40px -12px rgba(0, 0, 0, 0.68),
+    0 4px 12px -4px rgba(0, 0, 0, 0.34) !important;
 }
 
 [data-glass-theme="true"] .vesper-miniplayer-scrim {
   background: linear-gradient(
     180deg,
-    rgba(14, 14, 18, 0.08) 0%,
-    rgba(12, 12, 16, 0.18) 55%,
-    rgba(10, 10, 14, 0.26) 100%
+    rgba(14, 16, 22, clamp(0.02, calc(var(--lg-tint, 0.24) * 0.55), 0.18)) 0%,
+    rgba(12, 14, 20, clamp(0.04, calc(var(--lg-tint, 0.24) * 0.95), 0.34)) 55%,
+    rgba(10, 12, 18, clamp(0.06, calc(var(--lg-tint, 0.24) * 1.2), 0.44)) 100%
   );
 }
 
+/* [6] Modals, Sheets, Sticky Headers, Inputs & Icon Buttons */
 [data-glass-theme="true"] .vesper-glass-modal,
 [data-glass-theme="true"] .vesper-glass-dark {
   transform: translate3d(0, 0, 0);
@@ -1359,64 +1468,257 @@ button.vesper-glass:hover {
       rgba(255, 255, 255, 0.03) 100%
     ),
     var(--lg-dark-modal-base) !important;
-  -webkit-backdrop-filter: blur(calc(var(--lg-blur, 22px) * 1.2)) saturate(185%) brightness(1.04);
-  backdrop-filter: blur(calc(var(--lg-blur, 22px) * 1.2)) saturate(185%) brightness(1.04);
-  border-color: rgba(255, 255, 255, calc(var(--lg-rim-alpha) * 0.42)) !important;
+  -webkit-backdrop-filter: blur(calc(var(--lg-blur, 22px) * 1.2)) saturate(190%) brightness(1.05);
+  backdrop-filter: blur(calc(var(--lg-blur, 22px) * 1.2)) saturate(190%) brightness(1.05);
+  border-color: rgba(255, 255, 255, calc(var(--lg-rim-alpha) * 0.34)) !important;
   box-shadow:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.20),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.18),
     inset 0 -0.5px 0 0 rgba(255, 255, 255, 0.05),
     0 28px 64px -20px rgba(0, 0, 0, 0.84);
 }
 
 [data-glass-theme="true"] .vesper-glass-input {
-  background: rgba(26, 26, 30, max(calc(var(--lg-tint, 0.62) - 0.06), 0.50));
-  -webkit-backdrop-filter: blur(calc(var(--lg-blur, 22px) * 0.9)) saturate(170%);
-  backdrop-filter: blur(calc(var(--lg-blur, 22px) * 0.9)) saturate(170%);
-  border-color: rgba(255, 255, 255, calc(var(--lg-rim-alpha) * 0.36));
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.11) 0%, rgba(255, 255, 255, 0.025) 55%, rgba(255, 255, 255, 0.05) 100%),
+    var(--lg-dark-control-base);
+  -webkit-backdrop-filter: blur(calc(var(--lg-blur, 22px) * 0.78)) saturate(190%) brightness(1.06);
+  backdrop-filter: blur(calc(var(--lg-blur, 22px) * 0.78)) saturate(190%) brightness(1.06);
+  border-color: rgba(255, 255, 255, calc(var(--lg-rim-alpha) * 0.44));
+  box-shadow:
+    inset 0 1px 0.75px 0 rgba(255, 255, 255, 0.20),
+    inset 0 -0.75px 0 0 rgba(255, 255, 255, 0.08),
+    0 6px 18px -10px rgba(0, 0, 0, 0.42);
+}
+
+[data-glass-theme="true"] select.vesper-glass-input {
+  color-scheme: dark;
+}
+
+[data-glass-theme="true"] select option {
+  background-color: #18181f;
+  color: #f4f4f5;
 }
 
 [data-glass-theme="true"] .vesper-liquid-btn,
 [data-glass-theme="true"] .vesper-liquid-pill,
-[data-glass-theme="true"] .vesper-ios-back-btn {
+[data-glass-theme="true"] .vesper-ios-back-btn,
+[data-glass-theme="true"] .vesper-ios-title-pill {
+  position: relative;
   background:
-    linear-gradient(170deg, rgba(255, 255, 255, 0.13) 0%, rgba(255, 255, 255, 0.03) 100%),
-    rgba(30, 30, 34, max(calc(var(--lg-tint, 0.62) - 0.06), 0.48));
-  -webkit-backdrop-filter: blur(calc(var(--lg-blur, 22px) * 0.95)) saturate(180%);
-  backdrop-filter: blur(calc(var(--lg-blur, 22px) * 0.95)) saturate(180%);
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, calc(0.14 + 0.08 * var(--lg-s))) 0%,
+      rgba(220, 240, 255, calc(0.03 + 0.025 * var(--lg-s))) 36%,
+      rgba(210, 234, 255, calc(0.06 + 0.05 * var(--lg-s))) 100%
+    ),
+    var(--lg-dark-control-base);
+  -webkit-backdrop-filter: blur(calc(var(--lg-blur, 22px) * 0.80)) saturate(calc(195% + 22% * var(--lg-s))) brightness(calc(1.07 + 0.05 * var(--lg-s)));
+  backdrop-filter: blur(calc(var(--lg-blur, 22px) * 0.80)) saturate(calc(195% + 22% * var(--lg-s))) brightness(calc(1.07 + 0.05 * var(--lg-s)));
   border-color: transparent !important;
   box-shadow:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.22),
-    0 6px 18px -8px rgba(0, 0, 0, 0.52);
+    inset 0 1.4px 0.9px 0 rgba(255, 255, 255, calc(0.24 + 0.14 * var(--lg-s))),
+    inset 0 -1.2px 0.85px 0 rgba(215, 238, 255, calc(0.10 + 0.09 * var(--lg-s))),
+    inset 1px 0 1.4px 0 rgba(220, 240, 255, calc(0.04 + 0.05 * var(--lg-s))),
+    inset -1px 0 1.4px 0 rgba(235, 222, 255, calc(0.04 + 0.05 * var(--lg-s))),
+    0 10px 24px -8px rgba(0, 0, 0, 0.50);
+}
+
+[data-glass-theme="true"][data-liquid-refract="true"]:not([data-glass-full="false"]):not([data-minimal-ui="true"]) .vesper-ios-back-btn,
+[data-glass-theme="true"][data-liquid-refract="true"]:not([data-glass-full="false"]):not([data-minimal-ui="true"]) .vesper-ios-title-pill {
+  backdrop-filter: url(#vesper-liquid-refract-pill) blur(var(--lg-refract-blur, 7px)) saturate(calc(190% + 22% * var(--lg-s))) brightness(calc(1.06 + 0.04 * var(--lg-s))) !important;
+}
+
+[data-glass-theme="true"] .vesper-liquid-btn[data-active="true"],
+[data-glass-theme="true"] .vesper-liquid-pill[data-active="true"] {
+  background:
+    linear-gradient(176deg, rgba(255, 255, 255, 0.22) 0%, rgba(220, 240, 255, 0.06) 100%),
+    color-mix(in srgb, var(--vesper-btn-tint, var(--vesper-accent, #0a84ff)) 34%, rgba(30, 32, 42, 0.56));
+  color: #ffffff;
+  box-shadow:
+    inset 0 1.4px 0.9px 0 rgba(255, 255, 255, 0.34),
+    inset 0 -0.9px 0.65px 0 rgba(220, 240, 255, 0.14),
+    0 8px 24px -8px color-mix(in srgb, var(--vesper-btn-tint, var(--vesper-accent, #0a84ff)) 58%, transparent);
 }
 
 [data-glass-theme="true"] .vesper-liquid-btn::before,
 [data-glass-theme="true"] .vesper-liquid-pill::before,
-[data-glass-theme="true"] .vesper-ios-back-btn::before {
+[data-glass-theme="true"] .vesper-ios-back-btn::before,
+[data-glass-theme="true"] .vesper-ios-title-pill::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
   background: linear-gradient(
     158deg,
-    rgba(255, 255, 255, calc(var(--lg-rim-alpha) * 1.15)) 0%,
-    rgba(255, 255, 255, calc(var(--lg-rim-alpha) * 0.24)) 34%,
-    rgba(255, 255, 255, calc(var(--lg-rim-alpha) * 0.10)) 64%,
+    rgba(255, 255, 255, calc(var(--lg-rim-alpha) * 0.90)) 0%,
+    rgba(210, 238, 255, calc(var(--lg-rim-alpha) * 0.34)) 28%,
+    rgba(255, 255, 255, calc(var(--lg-rim-alpha) * 0.07)) 58%,
     rgba(255, 255, 255, calc(var(--lg-rim-alpha) * 0.52)) 100%
   );
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
 }
 
+/* Transparent floating container with soft vertical vignette fade — zero side seams */
 [data-glass-theme="true"] .vesper-ios-sticky-header {
-  background: rgba(8, 8, 10, max(calc(var(--lg-tint, 0.62) + 0.10), 0.68));
-  -webkit-backdrop-filter: blur(calc(var(--lg-blur, 22px) * 1.05)) saturate(180%);
-  backdrop-filter: blur(calc(var(--lg-blur, 22px) * 1.05)) saturate(180%);
-}
-
-/* Full Liquid Glass OFF: disable backdrop blur cleanly & keep visible dark tinted glass fallback */
-[data-glass-theme="true"][data-glass-full="false"] .vesper-glass:not(.vesper-glass-floating):not(.vesper-glass-modal),
-[data-glass-theme="true"][data-glass-full="false"] .vesper-ios-group {
-  background: rgba(24, 24, 27, max(var(--lg-tint, 0.88), 0.86));
+  background: linear-gradient(
+    180deg,
+    rgba(6, 7, 11, 0.52) 0%,
+    rgba(6, 7, 11, 0.20) 68%,
+    rgba(6, 7, 11, 0) 100%
+  ) !important;
+  border-bottom: 0 !important;
+  box-shadow: none !important;
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
 }
 
-[data-glass-theme="true"][data-glass-full="false"] .vesper-glass-floating {
-  background: rgba(22, 22, 26, max(var(--lg-tint, 0.90), 0.88)) !important;
+/* [8] Capacitor / Android System WebView Parity (before state overrides so toggles always win) */
+.vesper-android-webview[data-glass-theme="true"]:not([data-minimal-ui="true"]) .vesper-glass-floating {
+  transform: translate3d(0, 0, 0);
+  -webkit-transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  background:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.12) 0%,
+      rgba(255, 255, 255, 0.025) 45%,
+      rgba(255, 255, 255, 0.05) 100%
+    ),
+    var(--lg-dark-bar-base) !important;
+}
+
+.vesper-android-webview[data-glass-theme="true"]:not([data-liquid-refract="true"]):not([data-minimal-ui="true"]) .vesper-glass-dock {
+  --lg-dock-alpha: clamp(0.18, calc(var(--lg-tint, 0.49) * 0.56), 0.56);
+  transform: translate3d(0, 0, 0);
+  -webkit-transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  background:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.12) 0%,
+      rgba(255, 255, 255, 0.035) 26%,
+      rgba(16, 16, 20, 0.08) 62%,
+      rgba(255, 255, 255, 0.055) 100%
+    ),
+    rgba(54, 54, 62, var(--lg-dock-alpha)) !important;
+}
+
+.vesper-android-webview[data-glass-theme="true"][data-liquid-refract="true"]:not([data-glass-full="false"]):not([data-minimal-ui="true"]) .vesper-glass-dock {
+  --lg-dock-refract-alpha: clamp(0.03, calc(var(--lg-tint, 0.24) * 0.90), 0.52);
+  background:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, calc(0.11 + 0.06 * var(--lg-s))) 0%,
+      rgba(218, 240, 255, calc(0.025 + 0.02 * var(--lg-s))) 24%,
+      rgba(16, 18, 24, clamp(0.01, calc(var(--lg-tint, 0.24) * 0.35), 0.12)) 64%,
+      rgba(210, 234, 255, calc(0.06 + 0.04 * var(--lg-s))) 100%
+    ),
+    rgba(30, 34, 42, var(--lg-dock-refract-alpha)) !important;
+  backdrop-filter: url(#vesper-liquid-refract-dock) blur(var(--lg-refract-blur, 5px)) saturate(calc(190% + 26% * var(--lg-s))) brightness(calc(1.06 + 0.05 * var(--lg-s))) !important;
+}
+
+.vesper-android-webview[data-glass-theme="true"][data-liquid-refract="true"]:not([data-glass-full="false"]):not([data-minimal-ui="true"]) .vesper-glass-circle {
+  backdrop-filter: url(#vesper-liquid-refract-circle) blur(var(--lg-refract-blur, 5px)) saturate(calc(195% + 26% * var(--lg-s))) brightness(calc(1.07 + 0.05 * var(--lg-s))) !important;
+}
+
+.vesper-android-webview[data-glass-theme="true"][data-liquid-refract="true"]:not([data-glass-full="false"]):not([data-minimal-ui="true"]) .vesper-glass-dock[data-dock-hidden="true"],
+.vesper-android-webview[data-glass-theme="true"][data-liquid-refract="true"]:not([data-glass-full="false"]):not([data-minimal-ui="true"]) .vesper-glass-circle[data-dock-hidden="true"] {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+.vesper-android-webview[data-glass-theme="true"][data-liquid-refract="true"]:not([data-glass-full="false"]):not([data-minimal-ui="true"]) [data-dock-morphing="true"] .vesper-glass-dock:not([data-dock-hidden="true"]),
+.vesper-android-webview[data-glass-theme="true"][data-liquid-refract="true"]:not([data-glass-full="false"]):not([data-minimal-ui="true"]) [data-dock-morphing="true"] .vesper-glass-circle:not([data-dock-hidden="true"]) {
+  -webkit-backdrop-filter: blur(calc(var(--lg-refract-blur, 5px) + 5px)) saturate(195%) brightness(1.07) !important;
+  backdrop-filter: blur(calc(var(--lg-refract-blur, 5px) + 5px)) saturate(195%) brightness(1.07) !important;
+}
+
+.vesper-android-webview[data-glass-theme="true"]:not([data-flat-layout="true"]):not([data-minimal-ui="true"]) .vesper-glass:not(.vesper-glass-floating):not(.vesper-glass-modal),
+.vesper-android-webview[data-glass-theme="true"]:not([data-flat-layout="true"]):not([data-minimal-ui="true"]) .vesper-ios-group {
+  background:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, calc(0.10 + 0.065 * var(--lg-s))) 0%,
+      rgba(220, 240, 255, calc(0.025 + 0.02 * var(--lg-s))) 18%,
+      rgba(16, 18, 24, 0.05) 62%,
+      rgba(205, 232, 255, calc(0.04 + 0.045 * var(--lg-s))) 100%
+    ),
+    radial-gradient(
+      120% 75% at 50% -12%,
+      rgba(255, 255, 255, calc(0.07 + 0.06 * var(--lg-s))) 0%,
+      transparent 58%
+    ),
+    var(--lg-dark-base);
+}
+
+.vesper-android-webview[data-glass-theme="true"]:not([data-flat-layout="true"]):not([data-minimal-ui="true"]) .vesper-glass-subtle:not(.vesper-glass-floating):not(.vesper-glass-modal) {
+  background:
+    linear-gradient(
+      176deg,
+      rgba(255, 255, 255, 0.12) 0%,
+      rgba(255, 255, 255, 0.025) 45%,
+      rgba(255, 255, 255, 0.045) 100%
+    ),
+    var(--lg-dark-control-base);
+}
+
+.vesper-android-webview[data-glass-theme="true"]:not([data-flat-layout="true"]):not([data-minimal-ui="true"]) .vesper-glass-inset {
+  background:
+    linear-gradient(
+      178deg,
+      rgba(255, 255, 255, 0.07) 0%,
+      rgba(12, 12, 18, 0.08) 46%,
+      rgba(255, 255, 255, 0.03) 100%
+    ),
+    var(--lg-dark-inset-base);
+}
+
+.vesper-android-webview[data-glass-theme="true"]:not([data-minimal-ui="true"]) .vesper-glass-modal,
+.vesper-android-webview[data-glass-theme="true"]:not([data-minimal-ui="true"]) .vesper-glass-dark {
+  background:
+    linear-gradient(
+      165deg,
+      rgba(255, 255, 255, 0.10) 0%,
+      rgba(255, 255, 255, 0.02) 48%,
+      rgba(255, 255, 255, 0.04) 100%
+    ),
+    var(--lg-dark-modal-base) !important;
+}
+
+.vesper-android-webview[data-glass-theme="true"]:not([data-minimal-ui="true"]) .vesper-liquid-btn,
+.vesper-android-webview[data-glass-theme="true"]:not([data-minimal-ui="true"]) .vesper-liquid-pill,
+.vesper-android-webview[data-glass-theme="true"]:not([data-minimal-ui="true"]) .vesper-ios-back-btn,
+.vesper-android-webview[data-glass-theme="true"]:not([data-minimal-ui="true"]) .vesper-ios-title-pill {
+  background:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, calc(0.14 + 0.08 * var(--lg-s))) 0%,
+      rgba(220, 240, 255, calc(0.03 + 0.025 * var(--lg-s))) 36%,
+      rgba(210, 234, 255, calc(0.06 + 0.05 * var(--lg-s))) 100%
+    ),
+    var(--lg-dark-control-base);
+}
+
+/* [9] Authoritative Control State Overrides:
+   Placed LAST so they reliably override Liquid Glass AND Android WebView parity rules. */
+
+/* 9a. Full Liquid Glass OFF */
+[data-glass-theme="true"][data-glass-full="false"] .vesper-glass:not(.vesper-glass-floating):not(.vesper-glass-modal),
+[data-glass-theme="true"][data-glass-full="false"] .vesper-ios-group {
+  background: rgba(24, 24, 29, max(var(--lg-tint, 0.88), 0.86)) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+[data-glass-theme="true"][data-glass-full="false"] .vesper-glass-floating,
+[data-glass-theme="true"][data-glass-full="false"] .vesper-miniplayer-dock {
+  background: rgba(22, 22, 27, max(var(--lg-tint, 0.90), 0.88)) !important;
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
 }
@@ -1429,19 +1731,26 @@ button.vesper-glass:hover {
       rgba(255, 255, 255, 0.015) 34%,
       rgba(0, 0, 0, 0.08) 100%
     ),
-    rgba(20, 20, 24, 0.92) !important;
+    rgba(24, 24, 29, 0.92) !important;
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
 }
 
 [data-glass-theme="true"][data-glass-full="false"] .vesper-glass-subtle,
+[data-glass-theme="true"][data-glass-full="false"] .vesper-glass-inset,
 [data-glass-theme="true"][data-glass-full="false"] .vesper-glass-input,
 [data-glass-theme="true"][data-glass-full="false"] .vesper-ios-segmented,
 [data-glass-theme="true"][data-glass-full="false"] .vesper-liquid-btn,
 [data-glass-theme="true"][data-glass-full="false"] .vesper-liquid-pill,
 [data-glass-theme="true"][data-glass-full="false"] .vesper-ios-back-btn,
+[data-glass-theme="true"][data-glass-full="false"] .vesper-ios-title-pill {
+  background: rgba(30, 30, 35, max(var(--lg-tint, 0.88), 0.84)) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
 [data-glass-theme="true"][data-glass-full="false"] .vesper-ios-sticky-header {
-  background: rgba(30, 30, 34, max(var(--lg-tint, 0.88), 0.84));
+  background: transparent !important;
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
 }
@@ -1453,15 +1762,19 @@ button.vesper-glass:hover {
   backdrop-filter: none !important;
 }
 
-/* Glass Outlines OFF: cleanly strip specular rim borders while retaining blur & tint */
+/* 9b. Glass Outlines OFF: strip specular rim borders & inner edge bevels cleanly while keeping blur & tint */
 [data-glass-theme="true"][data-glass-outlines="false"] .vesper-glass,
 [data-glass-theme="true"][data-glass-outlines="false"] .vesper-glass-subtle,
+[data-glass-theme="true"][data-glass-outlines="false"] .vesper-glass-inset,
 [data-glass-theme="true"][data-glass-outlines="false"] .vesper-glass-floating,
 [data-glass-theme="true"][data-glass-outlines="false"] .vesper-glass-modal,
 [data-glass-theme="true"][data-glass-outlines="false"] .vesper-glass-dark,
 [data-glass-theme="true"][data-glass-outlines="false"] .vesper-glass-input,
 [data-glass-theme="true"][data-glass-outlines="false"] .vesper-ios-group,
-[data-glass-theme="true"][data-glass-outlines="false"] .vesper-ios-back-btn {
+[data-glass-theme="true"][data-glass-outlines="false"] .vesper-ios-segmented,
+[data-glass-theme="true"][data-glass-outlines="false"] .vesper-ios-back-btn,
+[data-glass-theme="true"][data-glass-outlines="false"] .vesper-ios-sticky-header,
+[data-glass-theme="true"][data-glass-outlines="false"] .vesper-nav-sliding-thumb {
   border-color: transparent !important;
 }
 
@@ -1472,89 +1785,223 @@ button.vesper-glass:hover {
 [data-glass-theme="true"][data-glass-outlines="false"] .vesper-nav-active-lens::before,
 [data-glass-theme="true"][data-glass-outlines="false"] .vesper-nav-sliding-thumb::before,
 [data-glass-theme="true"][data-glass-outlines="false"] .vesper-liquid-btn::before,
-[data-glass-theme="true"][data-glass-outlines="false"] .vesper-liquid-pill::before {
+[data-glass-theme="true"][data-glass-outlines="false"] .vesper-liquid-btn-accent::before,
+[data-glass-theme="true"][data-glass-outlines="false"] .vesper-liquid-pill::before,
+[data-glass-theme="true"][data-glass-outlines="false"] .vesper-ios-back-btn::before,
+[data-glass-theme="true"][data-glass-outlines="false"] .vesper-ios-title-pill::before {
   opacity: 0 !important;
+  display: none !important;
 }
 
-[data-glass-theme="true"][data-glass-outlines="false"] .vesper-nav-sliding-thumb {
-  border-color: transparent !important;
+[data-glass-theme="true"][data-glass-outlines="false"] .vesper-glass:not(.vesper-glass-floating):not(.vesper-glass-modal),
+[data-glass-theme="true"][data-glass-outlines="false"] .vesper-ios-group {
+  box-shadow: 0 14px 34px -14px rgba(0, 0, 0, 0.56) !important;
 }
 
-[data-glass-theme="true"][data-glass-outlines="false"] .vesper-glass-dock {
+[data-glass-theme="true"][data-glass-outlines="false"] .vesper-glass-subtle,
+[data-glass-theme="true"][data-glass-outlines="false"] .vesper-glass-inset,
+[data-glass-theme="true"][data-glass-outlines="false"] .vesper-glass-input,
+[data-glass-theme="true"][data-glass-outlines="false"] .vesper-ios-segmented,
+[data-glass-theme="true"][data-glass-outlines="false"] .vesper-ios-segmented-active,
+[data-glass-theme="true"][data-glass-outlines="false"] .vesper-liquid-btn,
+[data-glass-theme="true"][data-glass-outlines="false"] .vesper-liquid-pill,
+[data-glass-theme="true"][data-glass-outlines="false"] .vesper-ios-back-btn {
+  box-shadow: 0 6px 18px -10px rgba(0, 0, 0, 0.44) !important;
+}
+
+[data-glass-theme="true"][data-glass-outlines="false"] .vesper-ios-sticky-header {
+  border-bottom-color: transparent !important;
+  box-shadow: 0 10px 26px -18px rgba(0, 0, 0, 0.48) !important;
+}
+
+[data-glass-theme="true"][data-glass-outlines="false"] .vesper-glass-dock,
+[data-glass-theme="true"][data-glass-outlines="false"] .vesper-glass-floating {
   border-color: transparent !important;
   box-shadow:
-    0 18px 38px -10px rgba(0, 0, 0, 0.82),
-    0 6px 16px -4px rgba(0, 0, 0, 0.48) !important;
+    0 18px 38px -10px rgba(0, 0, 0, 0.80),
+    0 6px 16px -4px rgba(0, 0, 0, 0.44) !important;
 }
 
-/* Android System WebView: promote GPU layers and enforce a neutral dark translucent base floor
-   driven by --lg-tint so Glass clarity, accent, and outlines still visibly update in APK builds. */
-.vesper-android-webview[data-glass-theme="true"] .vesper-glass-floating {
-  transform: translate3d(0, 0, 0);
-  -webkit-transform: translate3d(0, 0, 0);
-  backface-visibility: hidden;
-  -webkit-backface-visibility: hidden;
-  background:
-    linear-gradient(
-      180deg,
-      rgba(255, 255, 255, 0.11) 0%,
-      rgba(255, 255, 255, 0.02) 45%,
-      rgba(255, 255, 255, 0.04) 100%
-    ),
-    rgba(20, 20, 24, max(var(--lg-tint, 0.62), 0.62)) !important;
+/* 9c. Minimal UI Mode: calm matte distraction-free surfaces, dimmed backdrop, zero specular glow */
+[data-minimal-ui="true"] [data-vesper-backdrop="true"] {
+  opacity: 0.16 !important;
 }
 
-.vesper-android-webview[data-glass-theme="true"] .vesper-glass-dock {
-  --lg-dock-alpha: clamp(0.26, calc(var(--lg-tint, 0.62) * 0.50), 0.58);
-  transform: translate3d(0, 0, 0);
-  -webkit-transform: translate3d(0, 0, 0);
-  backface-visibility: hidden;
-  -webkit-backface-visibility: hidden;
-  background:
-    linear-gradient(
-      180deg,
-      rgba(255, 255, 255, 0.16) 0%,
-      rgba(255, 255, 255, 0.04) 24%,
-      rgba(16, 16, 20, 0.14) 58%,
-      rgba(255, 255, 255, 0.09) 100%
-    ),
-    rgba(24, 24, 28, var(--lg-dock-alpha)) !important;
+[data-minimal-ui="true"] .vesper-glass::before,
+[data-minimal-ui="true"] .vesper-ios-group::before,
+[data-minimal-ui="true"] .vesper-glass-floating::before,
+[data-minimal-ui="true"] .vesper-glass-dock::before,
+[data-minimal-ui="true"] .vesper-nav-active-lens::before,
+[data-minimal-ui="true"] .vesper-nav-sliding-thumb::before,
+[data-minimal-ui="true"] .vesper-liquid-btn::before,
+[data-minimal-ui="true"] .vesper-liquid-btn-accent::before,
+[data-minimal-ui="true"] .vesper-liquid-pill::before,
+[data-minimal-ui="true"] .vesper-ios-back-btn::before,
+[data-minimal-ui="true"] .vesper-ios-title-pill::before {
+  opacity: 0 !important;
+  display: none !important;
 }
 
-.vesper-android-webview[data-glass-theme="true"]:not([data-flat-layout="true"]) .vesper-glass:not(.vesper-glass-floating):not(.vesper-glass-modal),
-.vesper-android-webview[data-glass-theme="true"] .vesper-ios-group {
-  background:
-    linear-gradient(
-      165deg,
-      rgba(255, 255, 255, 0.08) 0%,
-      rgba(255, 255, 255, 0.015) 48%,
-      rgba(255, 255, 255, 0.03) 100%
-    ),
-    rgba(24, 24, 28, max(var(--lg-tint, 0.62), 0.64));
+[data-minimal-ui="true"]:not([data-flat-layout="true"]) .vesper-glass:not(.vesper-glass-modal),
+[data-minimal-ui="true"]:not([data-flat-layout="true"]) .vesper-ios-group,
+[data-minimal-ui="true"]:not([data-flat-layout="true"]) .vesper-glass-subtle,
+[data-minimal-ui="true"]:not([data-flat-layout="true"]) .vesper-glass-inset {
+  background: rgba(255, 255, 255, 0.90) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  border: 1px solid rgba(15, 23, 42, 0.08) !important;
+  box-shadow: none !important;
 }
 
-.vesper-android-webview[data-glass-theme="true"]:not([data-flat-layout="true"]) .vesper-glass-subtle:not(.vesper-glass-floating):not(.vesper-glass-modal) {
-  background:
-    linear-gradient(165deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0.02) 100%),
-    rgba(30, 30, 34, max(var(--lg-tint, 0.60), 0.58));
+.dark[data-minimal-ui="true"]:not([data-flat-layout="true"]) .vesper-glass:not(.vesper-glass-modal),
+.dark[data-minimal-ui="true"]:not([data-flat-layout="true"]) .vesper-ios-group,
+.dark[data-minimal-ui="true"]:not([data-flat-layout="true"]) .vesper-glass-subtle,
+.dark[data-minimal-ui="true"]:not([data-flat-layout="true"]) .vesper-glass-inset,
+[data-glass-theme="true"][data-minimal-ui="true"]:not([data-flat-layout="true"]) .vesper-glass:not(.vesper-glass-modal),
+[data-glass-theme="true"][data-minimal-ui="true"]:not([data-flat-layout="true"]) .vesper-ios-group,
+[data-glass-theme="true"][data-minimal-ui="true"]:not([data-flat-layout="true"]) .vesper-glass-subtle,
+[data-glass-theme="true"][data-minimal-ui="true"]:not([data-flat-layout="true"]) .vesper-glass-inset {
+  background: rgba(20, 20, 24, 0.92) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  box-shadow: none !important;
 }
 
-.vesper-android-webview[data-glass-theme="true"] .vesper-glass-modal,
-.vesper-android-webview[data-glass-theme="true"] .vesper-glass-dark {
-  background:
-    linear-gradient(
-      165deg,
-      rgba(255, 255, 255, 0.09) 0%,
-      rgba(255, 255, 255, 0.015) 48%,
-      rgba(255, 255, 255, 0.03) 100%
-    ),
-    rgba(20, 20, 24, max(var(--lg-tint, 0.72), 0.82)) !important;
+[data-minimal-ui="true"] .vesper-glass-floating,
+[data-minimal-ui="true"] .vesper-glass-dock,
+[data-minimal-ui="true"] .vesper-miniplayer-dock,
+[data-minimal-ui="true"] .vesper-ios-sticky-header {
+  background: rgba(246, 247, 250, 0.96) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  border: 1px solid rgba(15, 23, 42, 0.09) !important;
+  box-shadow: 0 6px 20px -12px rgba(15, 23, 42, 0.18) !important;
 }
 
-.vesper-android-webview[data-glass-theme="true"] .vesper-liquid-btn,
-.vesper-android-webview[data-glass-theme="true"] .vesper-liquid-pill,
-.vesper-android-webview[data-glass-theme="true"] .vesper-ios-back-btn {
-  background: rgba(34, 34, 38, max(var(--lg-tint, 0.64), 0.64));
+.dark[data-minimal-ui="true"] .vesper-glass-floating,
+.dark[data-minimal-ui="true"] .vesper-glass-dock,
+.dark[data-minimal-ui="true"] .vesper-miniplayer-dock,
+.dark[data-minimal-ui="true"] .vesper-ios-sticky-header,
+[data-glass-theme="true"][data-minimal-ui="true"] .vesper-glass-floating,
+[data-glass-theme="true"][data-minimal-ui="true"] .vesper-glass-dock,
+[data-glass-theme="true"][data-minimal-ui="true"] .vesper-miniplayer-dock,
+[data-glass-theme="true"][data-minimal-ui="true"] .vesper-ios-sticky-header {
+  background: rgba(16, 16, 20, 0.96) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  border: 1px solid rgba(255, 255, 255, 0.09) !important;
+  box-shadow: 0 8px 24px -12px rgba(0, 0, 0, 0.65) !important;
+}
+
+[data-minimal-ui="true"] .vesper-ios-sticky-header {
+  border-top-width: 0 !important;
+  border-left-width: 0 !important;
+  border-right-width: 0 !important;
+  box-shadow: none !important;
+}
+
+[data-minimal-ui="true"] .vesper-liquid-btn,
+[data-minimal-ui="true"] .vesper-liquid-pill,
+[data-minimal-ui="true"] .vesper-ios-back-btn,
+[data-minimal-ui="true"] .vesper-ios-title-pill,
+[data-minimal-ui="true"] .vesper-glass-input,
+[data-minimal-ui="true"] .vesper-ios-segmented {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  box-shadow: none !important;
+}
+
+.dark[data-minimal-ui="true"] .vesper-liquid-btn,
+.dark[data-minimal-ui="true"] .vesper-liquid-pill,
+.dark[data-minimal-ui="true"] .vesper-ios-back-btn,
+.dark[data-minimal-ui="true"] .vesper-ios-title-pill,
+.dark[data-minimal-ui="true"] .vesper-glass-input,
+[data-glass-theme="true"][data-minimal-ui="true"] .vesper-liquid-btn,
+[data-glass-theme="true"][data-minimal-ui="true"] .vesper-liquid-pill,
+[data-glass-theme="true"][data-minimal-ui="true"] .vesper-ios-back-btn,
+[data-glass-theme="true"][data-minimal-ui="true"] .vesper-ios-title-pill,
+[data-glass-theme="true"][data-minimal-ui="true"] .vesper-glass-input {
+  background: rgba(255, 255, 255, 0.07) !important;
+  border: 1px solid rgba(255, 255, 255, 0.09) !important;
+}
+
+[data-minimal-ui="true"] .vesper-liquid-btn-accent {
+  box-shadow: none !important;
+}
+
+/* 9d. Flat Borderless Layout: unwrap outer boxed cards & inset containers into clean open rows with hairline dividers */
+[data-flat-layout="true"] .vesper-glass:not(.vesper-glass-floating):not(.vesper-glass-modal):not(.vesper-glass-topbar):not(.absolute):not(.fixed):not(.shadow-2xl):not(input):not(textarea):not(select),
+[data-flat-layout="true"] .vesper-ios-group:not(.absolute):not(.fixed),
+[data-flat-layout="true"] .vesper-glass-inset:not(button):not(.vesper-glass-floating):not(.vesper-glass-modal):not(.absolute):not(.fixed) {
+  background: transparent !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  border-top-width: 0 !important;
+  border-left-width: 0 !important;
+  border-right-width: 0 !important;
+  border-bottom-width: 1px !important;
+  border-top-color: transparent !important;
+  border-left-color: transparent !important;
+  border-right-color: transparent !important;
+  border-bottom-color: rgba(15, 23, 42, 0.09) !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  padding-left: 0.25rem !important;
+  padding-right: 0.25rem !important;
+}
+
+.dark[data-flat-layout="true"] .vesper-glass:not(.vesper-glass-floating):not(.vesper-glass-modal):not(.vesper-glass-topbar):not(.absolute):not(.fixed):not(.shadow-2xl):not(input):not(textarea):not(select),
+.dark[data-flat-layout="true"] .vesper-ios-group:not(.absolute):not(.fixed),
+.dark[data-flat-layout="true"] .vesper-glass-inset:not(button):not(.vesper-glass-floating):not(.vesper-glass-modal):not(.absolute):not(.fixed),
+[data-glass-theme="true"][data-flat-layout="true"] .vesper-glass:not(.vesper-glass-floating):not(.vesper-glass-modal):not(.vesper-glass-topbar):not(.absolute):not(.fixed):not(.shadow-2xl):not(input):not(textarea):not(select),
+[data-glass-theme="true"][data-flat-layout="true"] .vesper-ios-group:not(.absolute):not(.fixed),
+[data-glass-theme="true"][data-flat-layout="true"] .vesper-glass-inset:not(button):not(.vesper-glass-floating):not(.vesper-glass-modal):not(.absolute):not(.fixed) {
+  border-bottom-color: rgba(255, 255, 255, 0.09) !important;
+}
+
+[data-flat-layout="true"] .vesper-glass::before,
+[data-flat-layout="true"] .vesper-ios-group::before,
+[data-flat-layout="true"] .vesper-glass-inset::before {
+  opacity: 0 !important;
+  display: none !important;
+}
+
+[data-flat-layout="true"] .vesper-glass-subtle:not(.vesper-glass-floating):not(.vesper-glass-modal):not(.absolute):not(.fixed),
+[data-flat-layout="true"] button.vesper-glass-inset:not(.vesper-glass-floating):not(.vesper-glass-modal):not(.absolute):not(.fixed) {
+  background: rgba(15, 23, 42, 0.04) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+
+.dark[data-flat-layout="true"] .vesper-glass-subtle:not(.vesper-glass-floating):not(.vesper-glass-modal):not(.absolute):not(.fixed),
+.dark[data-flat-layout="true"] button.vesper-glass-inset:not(.vesper-glass-floating):not(.vesper-glass-modal):not(.absolute):not(.fixed),
+[data-glass-theme="true"][data-flat-layout="true"] .vesper-glass-subtle:not(.vesper-glass-floating):not(.vesper-glass-modal):not(.absolute):not(.fixed),
+[data-glass-theme="true"][data-flat-layout="true"] button.vesper-glass-inset:not(.vesper-glass-floating):not(.vesper-glass-modal):not(.absolute):not(.fixed) {
+  background: rgba(255, 255, 255, 0.05) !important;
+}
+
+[data-flat-layout="true"] button.vesper-glass:not(.vesper-glass-floating),
+.dark[data-flat-layout="true"] button.vesper-glass:not(.vesper-glass-floating),
+[data-glass-theme="true"][data-flat-layout="true"] button.vesper-glass:not(.vesper-glass-floating) {
+  border-bottom-width: 0 !important;
+  border-radius: 0.875rem !important;
+  padding-left: 0.5rem !important;
+  padding-right: 0.5rem !important;
+}
+
+[data-flat-layout="true"] .vesper-ios-group > :last-child {
+  border-bottom-width: 0 !important;
+}
+
+[data-flat-layout="true"] .vesper-glass-inset.items-center.justify-center,
+[data-glass-theme="true"][data-flat-layout="true"] .vesper-glass-inset.items-center.justify-center {
+  border-bottom-width: 0 !important;
+  border-bottom-color: transparent !important;
+  background: rgba(255, 255, 255, 0.04) !important;
+  border-radius: 1rem !important;
 }
 
 /* Fallback for browsers/WebViews without backdrop-filter support */
@@ -1574,6 +2021,7 @@ button.vesper-glass:hover {
     background: linear-gradient(180deg, rgba(22, 26, 36, 0.95) 0%, rgba(13, 15, 21, 0.97) 100%) !important;
   }
   [data-glass-theme="true"] .vesper-glass-subtle,
+  [data-glass-theme="true"] .vesper-glass-inset,
   [data-glass-theme="true"] .vesper-glass-input,
   [data-glass-theme="true"] .vesper-ios-segmented,
   [data-glass-theme="true"] .vesper-liquid-btn,
@@ -1589,6 +2037,7 @@ button.vesper-glass:hover {
   .vesper-glass-dock,
   .vesper-glass-modal,
   .vesper-glass-subtle,
+  .vesper-glass-inset,
   .vesper-glass-input,
   .vesper-liquid-btn,
   .vesper-liquid-pill {

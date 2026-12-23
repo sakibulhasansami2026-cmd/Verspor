@@ -2330,9 +2330,10 @@ class VesperPcmDspEngine(
 
   private fun softLimit(x: Double): Double {
     val ax = abs(x)
-    if (ax <= 0.965) return x
-    val excess = (ax - 0.965) / 0.05
-    val compressed = 0.965 + 0.033 * tanh(excess)
+    // Transparent linear headroom up to -1.9 dBFS (0.80), silky tanh mastering ceiling at 0.97 (-0.26 dBFS)
+    if (ax <= 0.80) return x
+    val excess = (ax - 0.80) / 0.17
+    val compressed = 0.80 + 0.17 * tanh(excess)
     return if (x >= 0.0) compressed else -compressed
   }
 
@@ -2366,7 +2367,7 @@ class VesperPcmDspEngine(
               geqFreqs.lastIndex -> "highshelf"
               else -> "peaking"
             }
-            val qVal = if (type == "peaking") 1.41 else 0.71
+            val qVal = if (type == "peaking") 2.15 else 0.71
             list.add(BiquadFilter().apply { configure(BiquadSpec(type, geqFreqs[i], qVal, g), sampleRate.toDouble()) })
           }
         }
@@ -2434,9 +2435,9 @@ class VesperPcmDspEngine(
         if (db > maxPeakDb) maxPeakDb = db
       }
     }
-    // Apply balanced smart headroom so MSEB/EQ retains full musical contrast while soft limiter guards transient peaks
+    // Apply accurate transparent mastering headroom so even all-bands +12 dB stays clean and clip-free
     val positiveBoostDb = max(0.0, maxPeakDb + max(0.0, cfg.replayGainDb))
-    computedAutoHeadroomDb = if (positiveBoostDb > 1.0) -min(5.5, (positiveBoostDb - 0.5) * 0.45) else 0.0
+    computedAutoHeadroomDb = if (positiveBoostDb > 0.6) -min(22.0, (positiveBoostDb - 0.3) * 0.94) else 0.0
   }
 
   private fun resetFilterHistory() {

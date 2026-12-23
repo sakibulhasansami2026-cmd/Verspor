@@ -48,6 +48,7 @@ import androidx.media.app.NotificationCompat.MediaStyle
 import androidx.media.session.MediaButtonReceiver
 import com.vesper.hifi.MainActivity
 import com.vesper.hifi.R
+import com.vesper.hifi.tile.VesperTilePrefs
 import com.vesper.hifi.usb.UsbUacHardwareController
 import com.vesper.hifi.widget.VesperWidgetUpdater
 import org.json.JSONArray
@@ -157,6 +158,15 @@ class VesperMediaService : Service() {
   private var lastNotifiedPlaying: Boolean? = null
   private var lastNotifiedArtwork: Bitmap? = null
   private var lastNotifiedDurationMs: Long = -1L
+  private var lastNotifiedSubtitle: String? = null
+  private var lastNotifiedSubText: String? = null
+  private var lastNotifiedEqLabel: String? = null
+  private var liveLyricLine: String = ""
+  private var liveLyricsEnabled: Boolean = true
+  private var activeEqPresetName: String = "Flat Reference"
+  private var crossfadeSec: Double = 0.0
+  private var activeSleepFadeFactor: Double = 1.0
+  private var crossfadeFadeInUntilMs: Long = 0L
 
   private fun resolveFocusMode(): String {
     return when (otherAppAudioMode) {
@@ -312,11 +322,61 @@ class VesperMediaService : Service() {
   private val positionSyncRunnable = object : Runnable {
     override fun run() {
       if (nativePlaybackActive && desiredPlaying && isPrepared) {
+        updateNativeCrossfadeVolumeEnvelope()
         publishCurrentNativeState(notifyUi = true, forceStateSync = false)
       }
       if (nativePlaybackActive && desiredPlaying) {
         mainHandler.postDelayed(this, 220L)
       }
+    }
+  }
+
+  private fun updateNativeCrossfadeVolumeEnvelope() {
+    val activeCrossfadeSec = if (pureMode || currentDspConfig.pureMode) 0.0 else crossfadeSec
+    val track = currentTrack()
+    if (track == null || activeCrossfadeSec <= 0.5 || repeatMode == "one" || repeatMode == "once") {
+      applyCombinedVolumeMultiplier(1.0)
+      return
+    }
+    val durMs = currentDurationMs(track)
+    if (durMs <= 18_000L) {
+      applyCombinedVolumeMultiplier(1.0)
+      return
+    }
+    val posMs = if (usingDspEngine) {
+      dspEngine.getCurrentPositionMs().coerceAtLeast(0L)
+    } else {
+      try {
+        (mediaPlayer?.currentPosition ?: 0).toLong().coerceAtLeast(0L)
+      } catch (_: Exception) {
+        0L
+      }
+    }
+    val xfMs = (activeCrossfadeSec * 1000.0).coerceIn(800.0, durMs * 0.25)
+    val remMs = (durMs - posMs).coerceAtLeast(0L).toDouble()
+    var xfFactor = 1.0
+    if (remMs < xfMs) {
+      val progress = (1.0 - remMs / xfMs).coerceIn(0.0, 1.0)
+      xfFactor = (1.0 - progress * 0.82).coerceIn(0.18, 1.0)
+    } else {
+      val now = System.currentTimeMillis()
+      val fadeWindowMs = (activeCrossfadeSec * 650.0).coerceIn(600.0, 3500.0)
+      val remainingIn = crossfadeFadeInUntilMs - now
+      if (remainingIn > 0L) {
+        val t = (1.0 - remainingIn.toDouble() / fadeWindowMs).coerceIn(0.0, 1.0)
+        xfFactor = (0.28 + t * 0.72).coerceIn(0.28, 1.0)
+      }
+    }
+    applyCombinedVolumeMultiplier(xfFactor)
+  }
+
+  private fun applyCombinedVolumeMultiplier(crossfadeFactor: Double) {
+    val combined = (activeSleepFadeFactor * crossfadeFactor).coerceIn(0.0, 1.0)
+    dspEngine.setSleepFadeFactor(combined)
+    val duckMult = if (duckedByFocus) 0.20f else 1.0f
+    try {
+      mediaPlayer?.setVolume(combined.toFloat() * duckMult, combined.toFloat() * duckMult)
+    } catch (_: Exception) {
     }
   }
 
@@ -432,10 +492,37 @@ class VesperMediaService : Service() {
         if (nativePlaybackActive) pauseNative(userInitiated = true) else onMediaAction?.invoke("pause", null)
         stopForegroundCompat()
       }
+      ACTION_CYCLE_EQ_PRESET -> {
+        handleCycleEqPresetAction()
+      }
       Intent.ACTION_MEDIA_BUTTON -> {
         MediaButtonReceiver.handleIntent(mediaSession, intent)
       }
     }
+  }
+
+  private fun handleCycleEqPresetAction() {
+    val cycled = VesperTilePrefs.cycleNextPreset(this)
+    if (cycled != null) {
+      pureMode = false
+      activeEqPresetName = cycled.name
+      for (i in 0 until minOf(bandGainsDb.size, cycled.gains.size)) {
+        bandGainsDb[i] = cycled.gains[i]
+      }
+      currentDspConfig = currentDspConfig.copy(
+        pureMode = false,
+        eqEnabled = true,
+        eqMode = "graphic",
+        bandGains = bandGainsDb.copyOf()
+      )
+      if (nativePlaybackActive) {
+        applyActiveDspAndParams()
+        publishCurrentNativeState(notifyUi = false, forceStateSync = true)
+      } else {
+        refreshLiveOverlayNotification()
+      }
+    }
+    onMediaAction?.invoke("cycle_eq", null)
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -544,6 +631,8 @@ class VesperMediaService : Service() {
     desiredPlaying = true
     userPausedExplicitly = false
     pausedByTransientFocus = false
+    activeSleepFadeFactor = 1.0
+    crossfadeFadeInUntilMs = 0L
     dspEngine.setSleepFadeFactor(1.0)
     return prepareAndStartCurrentTrack()
   }
@@ -694,12 +783,8 @@ class VesperMediaService : Service() {
       }
       "sleepfade" -> {
         val factor = value.coerceIn(0.0, 1.0)
-        dspEngine.setSleepFadeFactor(factor)
-        val duckMult = if (duckedByFocus) 0.20f else 1.0f
-        try {
-          mediaPlayer?.setVolume(factor.toFloat() * duckMult, factor.toFloat() * duckMult)
-        } catch (_: Exception) {
-        }
+        activeSleepFadeFactor = factor
+        applyCombinedVolumeMultiplier(1.0)
         return true
       }
       "stop" -> {
@@ -708,6 +793,8 @@ class VesperMediaService : Service() {
         pausedByTransientFocus = false
         duckedByFocus = false
         nativePlaybackActive = false
+        activeSleepFadeFactor = 1.0
+        crossfadeFadeInUntilMs = 0L
         dspEngine.setSleepFadeFactor(1.0)
         dspEngine.setDuckGainFactor(1.0)
         closeAudioEffectSession()
@@ -934,6 +1021,9 @@ class VesperMediaService : Service() {
       }
       if (obj.has("gaplessPlayback")) {
         gaplessPlayback = obj.optBoolean("gaplessPlayback", gaplessPlayback)
+      }
+      if (obj.has("crossfadeSec")) {
+        crossfadeSec = obj.optDouble("crossfadeSec", crossfadeSec).coerceIn(0.0, 12.0)
       }
       if (obj.has("otherAppAudioMode")) {
         val modeVal = obj.optString("otherAppAudioMode", otherAppAudioMode)
@@ -1259,7 +1349,16 @@ class VesperMediaService : Service() {
     desiredPlaying = true
     userPausedExplicitly = false
     pausedByTransientFocus = false
-    prepareAndStartCurrentTrack(preserveAudioTrack = !fromUser && gaplessPlayback)
+    val activeCrossfadeSec = if (pureMode || currentDspConfig.pureMode) 0.0 else crossfadeSec
+    if (!fromUser && activeCrossfadeSec > 0.5) {
+      val fadeInWindowMs = (activeCrossfadeSec * 650.0).toLong().coerceIn(600L, 3500L)
+      crossfadeFadeInUntilMs = System.currentTimeMillis() + fadeInWindowMs
+      applyCombinedVolumeMultiplier(0.28)
+    } else {
+      crossfadeFadeInUntilMs = 0L
+      applyCombinedVolumeMultiplier(1.0)
+    }
+    prepareAndStartCurrentTrack(preserveAudioTrack = !fromUser && (gaplessPlayback || activeCrossfadeSec > 0.5))
   }
 
   private fun skipPrevNative() {
@@ -1393,16 +1492,16 @@ class VesperMediaService : Service() {
             val geqFreqs = doubleArrayOf(31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0)
             val isParametric = currentDspConfig.eqMode == "parametric" && currentDspConfig.parametricSpecs.isNotEmpty()
 
-            for (b in 0 until numBands) {
+            val rawGainsDb = DoubleArray(numBands) { b ->
               val centerHz = (eq.getCenterFreq(b.toShort()) / 1000.0).coerceIn(20.0, 20000.0)
               val eqContribution = if (isParametric) {
                 var sum = 0.0
                 for (pb in currentDspConfig.parametricSpecs) {
                   val ratio = kotlin.math.abs(kotlin.math.ln(centerHz / pb.freqHz.coerceAtLeast(20.0)))
-                  val width = 1.1 / pb.q.coerceIn(0.3, 12.0)
+                  val width = 0.9 / pb.q.coerceIn(0.3, 12.0)
                   sum += when (pb.type) {
-                    "lowshelf" -> if (centerHz <= pb.freqHz * 1.4) pb.gainDb else pb.gainDb * kotlin.math.exp(-ratio * 2.0)
-                    "highshelf" -> if (centerHz >= pb.freqHz * 0.7) pb.gainDb else pb.gainDb * kotlin.math.exp(-ratio * 2.0)
+                    "lowshelf" -> if (centerHz <= pb.freqHz * 1.4) pb.gainDb else pb.gainDb * kotlin.math.exp(-ratio * 2.2)
+                    "highshelf" -> if (centerHz >= pb.freqHz * 0.7) pb.gainDb else pb.gainDb * kotlin.math.exp(-ratio * 2.2)
                     else -> pb.gainDb * kotlin.math.exp(-(ratio * ratio) / (width * width).coerceAtLeast(0.08))
                   }
                 }
@@ -1410,8 +1509,14 @@ class VesperMediaService : Service() {
               } else {
                 interpolateBandGainHz(centerHz, geqFreqs, currentDspConfig.bandGains)
               }
-              val gainDb = eqContribution +
-                (if (currentDspConfig.bassBoostDb > 0.1 && centerHz <= 140.0) currentDspConfig.bassBoostDb * 0.7 else 0.0)
+              eqContribution +
+                (if (currentDspConfig.bassBoostDb > 0.1 && centerHz <= 140.0) currentDspConfig.bassBoostDb * 0.65 else 0.0)
+            }
+            val safeCapDb = (maxLevel * 0.85) / 100.0
+            val peakDb = rawGainsDb.maxOrNull() ?: 0.0
+            val trimDb = if (peakDb > safeCapDb) peakDb - safeCapDb else 0.0
+            for (b in 0 until numBands) {
+              val gainDb = rawGainsDb[b] - trimDb
               val millibels = (gainDb * 100.0).toInt().coerceIn(minLevel, maxLevel)
               eq.setBandLevel(b.toShort(), millibels.toShort())
             }
@@ -1606,8 +1711,72 @@ class VesperMediaService : Service() {
     }
   }
 
+  fun syncLiveOverlayFromWeb(payload: JSONObject) {
+    val prevLyric = liveLyricLine
+    val prevEnabled = liveLyricsEnabled
+    val prevEqName = activeEqPresetName
+    val prevPure = pureMode
+
+    if (payload.has("liveLyricLine")) {
+      liveLyricLine = payload.optString("liveLyricLine", "").trim()
+    }
+    if (payload.has("liveLyricsEnabled")) {
+      liveLyricsEnabled = payload.optBoolean("liveLyricsEnabled", true)
+    }
+    if (payload.has("activeEqPresetName")) {
+      activeEqPresetName = payload.optString("activeEqPresetName", activeEqPresetName)
+    }
+    if (payload.has("pureMode") && !nativePlaybackActive) {
+      pureMode = payload.optBoolean("pureMode", pureMode)
+    }
+
+    val changed = prevLyric != liveLyricLine ||
+      prevEnabled != liveLyricsEnabled ||
+      prevEqName != activeEqPresetName ||
+      prevPure != pureMode
+    if (changed) {
+      refreshLiveOverlayNotification()
+    }
+  }
+
+  private fun refreshLiveOverlayNotification() {
+    val trackId = lastTrackId ?: return
+    val title = lastTitle ?: return
+    val artist = lastArtist ?: ""
+    val album = lastAlbum ?: ""
+    val dur = lastNotifiedDurationMs.coerceAtLeast(1000L)
+    publishMetadataAndNotification(
+      trackId = trackId,
+      title = title,
+      artist = artist,
+      album = album,
+      durationMs = dur,
+      isPlaying = if (nativePlaybackActive) desiredPlaying else (lastNotifiedPlaying ?: false),
+      artwork = cachedBitmap,
+      specLine = lastSpecLine
+    )
+  }
+
   fun updateFromWebPayload(payload: JSONObject) {
-    if (nativePlaybackActive) return
+    VesperTilePrefs.updateFromJson(this, payload)
+    if (payload.has("liveLyricLine")) {
+      liveLyricLine = payload.optString("liveLyricLine", "").trim()
+    }
+    if (payload.has("liveLyricsEnabled")) {
+      liveLyricsEnabled = payload.optBoolean("liveLyricsEnabled", true)
+    }
+    if (payload.has("activeEqPresetName")) {
+      activeEqPresetName = payload.optString("activeEqPresetName", activeEqPresetName)
+    }
+    if (payload.has("pureMode") && !nativePlaybackActive) {
+      pureMode = payload.optBoolean("pureMode", pureMode)
+    }
+    VesperTilePrefs.requestTilesRefresh(this)
+
+    if (nativePlaybackActive) {
+      refreshLiveOverlayNotification()
+      return
+    }
     val trackId = payload.optString("id", "")
     if (trackId.isEmpty() || payload.isNull("id")) {
       mediaSession.isActive = false
@@ -1729,6 +1898,9 @@ class VesperMediaService : Service() {
         }
       }
     } else {
+      val subtitleNow = resolveNotificationSubtitle(artist, isPlaying)
+      val eqLabelNow = resolveEqChipLabel()
+      val subTextNow = resolveNotificationSubText(album, eqLabelNow)
       val metadataOrStateChanged =
         trackId != lastNotifiedTrackId ||
           title != lastNotifiedTitle ||
@@ -1736,6 +1908,9 @@ class VesperMediaService : Service() {
           album != lastNotifiedAlbum ||
           durationMs != lastNotifiedDurationMs ||
           isPlaying != lastNotifiedPlaying ||
+          subtitleNow != lastNotifiedSubtitle ||
+          subTextNow != lastNotifiedSubText ||
+          eqLabelNow != lastNotifiedEqLabel ||
           (isPlaying && !isForegroundStarted)
       if (metadataOrStateChanged) {
         publishMetadataAndNotification(
@@ -1750,6 +1925,24 @@ class VesperMediaService : Service() {
         )
       }
     }
+  }
+
+  private fun resolveNotificationSubtitle(artist: String, isPlaying: Boolean): String {
+    return if (isPlaying && liveLyricsEnabled && liveLyricLine.isNotBlank()) {
+      "♪ $liveLyricLine"
+    } else {
+      artist
+    }
+  }
+
+  private fun resolveEqChipLabel(): String {
+    if (pureMode || currentDspConfig.pureMode) return "Pure"
+    val cleaned = activeEqPresetName.ifBlank { "EQ" }
+    return if (cleaned.length > 14) cleaned.take(13) + "…" else cleaned
+  }
+
+  private fun resolveNotificationSubText(album: String, eqLabel: String): String {
+    return if (album.isNotBlank()) "$album · EQ: $eqLabel" else "EQ: $eqLabel"
   }
 
   private fun getFallbackBrandArtwork(): Bitmap? {
@@ -1781,12 +1974,16 @@ class VesperMediaService : Service() {
     if (specLine.isNotBlank()) {
       lastSpecLine = specLine
     }
+    val subtitleText = resolveNotificationSubtitle(artist, isPlaying)
+    val eqLabel = resolveEqChipLabel()
+    val subText = resolveNotificationSubText(album, eqLabel)
     val resolvedArtwork = artwork ?: getFallbackBrandArtwork()
     val metadataChanged =
       trackId != lastNotifiedTrackId ||
         title != lastNotifiedTitle ||
         artist != lastNotifiedArtist ||
         album != lastNotifiedAlbum ||
+        subtitleText != lastNotifiedSubtitle ||
         durationMs != lastNotifiedDurationMs ||
         resolvedArtwork !== lastNotifiedArtwork
 
@@ -1795,6 +1992,7 @@ class VesperMediaService : Service() {
         .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
         .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, artist)
         .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, album)
+        .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE, subtitleText)
         .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, durationMs)
       if (resolvedArtwork != null) {
         metaBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, resolvedArtwork)
@@ -1803,7 +2001,14 @@ class VesperMediaService : Service() {
       mediaSession.setMetadata(metaBuilder.build())
     }
 
-    val notification = buildMediaNotification(title, artist, album, isPlaying, resolvedArtwork)
+    val notification = buildMediaNotification(
+      title = title,
+      subtitleText = subtitleText,
+      subText = subText,
+      eqLabel = eqLabel,
+      isPlaying = isPlaying,
+      artwork = resolvedArtwork
+    )
     if (isPlaying && !isForegroundStarted) {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
@@ -1822,6 +2027,12 @@ class VesperMediaService : Service() {
     lastNotifiedDurationMs = durationMs
     lastNotifiedPlaying = isPlaying
     lastNotifiedArtwork = resolvedArtwork
+    lastNotifiedSubtitle = subtitleText
+    lastNotifiedSubText = subText
+    lastNotifiedEqLabel = eqLabel
+
+    VesperTilePrefs.updatePlayingState(this, title, artist, isPlaying)
+    VesperTilePrefs.requestTilesRefresh(this)
 
     val widgetPosMs = if (nativePlaybackActive && isPrepared) {
       if (usingDspEngine) {
@@ -1851,8 +2062,9 @@ class VesperMediaService : Service() {
 
   private fun buildMediaNotification(
     title: String,
-    artist: String,
-    album: String,
+    subtitleText: String,
+    subText: String,
+    eqLabel: String,
     isPlaying: Boolean,
     artwork: Bitmap?
   ): Notification {
@@ -1869,12 +2081,13 @@ class VesperMediaService : Service() {
     val prevPi = serviceActionPi(ACTION_PREV, 101)
     val playPausePi = serviceActionPi(ACTION_PLAY_PAUSE, 102)
     val nextPi = serviceActionPi(ACTION_NEXT, 103)
+    val cycleEqPi = serviceActionPi(ACTION_CYCLE_EQ_PRESET, 104)
 
     return NotificationCompat.Builder(this, CHANNEL_ID)
       .setSmallIcon(R.drawable.ic_notification_music)
       .setContentTitle(title)
-      .setContentText(artist)
-      .setSubText(album)
+      .setContentText(subtitleText)
+      .setSubText(subText)
       .setLargeIcon(artwork)
       .setContentIntent(contentPi)
       .setOngoing(isPlaying)
@@ -1888,6 +2101,7 @@ class VesperMediaService : Service() {
         playPausePi
       )
       .addAction(android.R.drawable.ic_media_next, "Next", nextPi)
+      .addAction(R.drawable.ic_qs_eq, "EQ: $eqLabel", cycleEqPi)
       .setStyle(
         MediaStyle()
           .setMediaSession(mediaSession.sessionToken)
@@ -2072,5 +2286,6 @@ class VesperMediaService : Service() {
     const val ACTION_PLAY_PAUSE = "com.vesper.hifi.action.PLAY_PAUSE"
     const val ACTION_NEXT = "com.vesper.hifi.action.NEXT"
     const val ACTION_STOP = "com.vesper.hifi.action.STOP"
+    const val ACTION_CYCLE_EQ_PRESET = "com.vesper.hifi.action.CYCLE_EQ_PRESET"
   }
 }

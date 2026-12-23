@@ -160,14 +160,14 @@ export function DeveloperCreditModal({
           </div>
 
           {/* Segmented Switcher */}
-          <div className="mt-3.5 flex rounded-full bg-black/35 p-1">
+          <div className="vesper-ios-segmented mt-3.5 grid grid-cols-3 gap-0.5 rounded-full p-[3px]">
             <button
               type="button"
               onClick={() => setActiveTab('guide')}
-              className={`flex flex-1 items-center justify-center gap-1.5 rounded-full py-1.5 text-[13px] font-semibold transition-all ${
+              className={`flex items-center justify-center gap-1.5 rounded-full py-1.5 text-[13px] font-semibold transition-all ${
                 activeTab === 'guide'
-                  ? 'bg-white/15 text-white shadow-sm'
-                  : 'text-white/55 hover:text-white/80'
+                  ? 'vesper-ios-segmented-active'
+                  : 'text-white/60 hover:text-white/90'
               }`}
             >
               <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
@@ -176,10 +176,10 @@ export function DeveloperCreditModal({
             <button
               type="button"
               onClick={() => setActiveTab('info')}
-              className={`flex flex-1 items-center justify-center gap-1.5 rounded-full py-1.5 text-[13px] font-semibold transition-all ${
+              className={`flex items-center justify-center gap-1.5 rounded-full py-1.5 text-[13px] font-semibold transition-all ${
                 activeTab === 'info'
-                  ? 'bg-white/15 text-white shadow-sm'
-                  : 'text-white/55 hover:text-white/80'
+                  ? 'vesper-ios-segmented-active'
+                  : 'text-white/60 hover:text-white/90'
               }`}
             >
               <Info className="h-3.5 w-3.5" aria-hidden="true" />
@@ -188,10 +188,10 @@ export function DeveloperCreditModal({
             <button
               type="button"
               onClick={() => setActiveTab('developer')}
-              className={`flex flex-1 items-center justify-center gap-1.5 rounded-full py-1.5 text-[13px] font-semibold transition-all ${
+              className={`flex items-center justify-center gap-1.5 rounded-full py-1.5 text-[13px] font-semibold transition-all ${
                 activeTab === 'developer'
-                  ? 'bg-white/15 text-white shadow-sm'
-                  : 'text-white/55 hover:text-white/80'
+                  ? 'vesper-ios-segmented-active'
+                  : 'text-white/60 hover:text-white/90'
               }`}
             >
               <User className="h-3.5 w-3.5" aria-hidden="true" />
@@ -205,7 +205,7 @@ export function DeveloperCreditModal({
           {/* TAB 1: GUIDE */}
           {activeTab === 'guide' && (
             <div className="space-y-3.5">
-              <div className="rounded-[22px] bg-white/[0.06] p-4 space-y-1.5">
+              <div className="vesper-glass-inset rounded-[22px] p-4 space-y-1.5">
                 <div className="flex items-center gap-2 text-[15px] font-semibold text-[#0a84ff]">
                   <Usb className="h-4 w-4" />
                   <span>Bit-Perfect Direct USB DAC</span>
@@ -217,7 +217,7 @@ export function DeveloperCreditModal({
                 </p>
               </div>
 
-              <div className="rounded-[22px] bg-white/[0.06] p-4 space-y-2">
+              <div className="vesper-glass-inset rounded-[22px] p-4 space-y-2">
                 <div className="flex items-center gap-2 text-[15px] font-semibold text-emerald-400">
                   <Sparkles className="h-4 w-4" />
                   <span>Touch & Gestures in Now Playing</span>
@@ -230,7 +230,7 @@ export function DeveloperCreditModal({
                 </ul>
               </div>
 
-              <div className="rounded-[22px] bg-white/[0.06] p-4 space-y-1.5">
+              <div className="vesper-glass-inset rounded-[22px] p-4 space-y-1.5">
                 <div className="flex items-center gap-2 text-[15px] font-semibold text-amber-400">
                   <Cpu className="h-4 w-4" />
                   <span>Audio Info & Authenticity Spectrum Check</span>
@@ -241,7 +241,7 @@ export function DeveloperCreditModal({
                 </p>
               </div>
 
-              <div className="rounded-[22px] bg-white/[0.06] p-4 space-y-1.5">
+              <div className="vesper-glass-inset rounded-[22px] p-4 space-y-1.5">
                 <div className="flex items-center gap-2 text-[15px] font-semibold text-indigo-400">
                   <Sliders className="h-4 w-4" />
                   <span>Permanent Lyrics & Artwork Embedding</span>
@@ -251,7 +251,7 @@ export function DeveloperCreditModal({
                 </p>
               </div>
 
-              <div className="rounded-[22px] bg-white/[0.06] p-4 space-y-1.5">
+              <div className="vesper-glass-inset rounded-[22px] p-4 space-y-1.5">
                 <div className="flex items-center gap-2 text-[15px] font-semibold text-sky-400">
                   <Volume2 className="h-4 w-4" />
                   <span>Smart Audio Focus & Notification Ducking</span>
@@ -266,7 +266,7 @@ export function DeveloperCreditModal({
           {/* TAB 2: APP INFO */}
           {activeTab === 'info' && (
             <div className="space-y-3.5">
-              <div className="flex items-center gap-4 rounded-[22px] bg-white/[0.06] p-4">
+              <div className="vesper-glass-inset flex items-center gap-4 rounded-[22px] p-4">
                 <div className="h-16 w-16 shrink-0 overflow-hidden rounded-2xl bg-zinc-900 border border-white/15">
                   <img
                     src="/assets/aistudio/Verspor_Hi-Fi_67aded97.png"
@@ -283,7 +283,7 @@ export function DeveloperCreditModal({
                 </div>
               </div>
 
-              <div className="overflow-hidden rounded-[22px] bg-white/[0.06] divide-y divide-white/[0.07] text-[14px]">
+              <div className="vesper-glass-inset overflow-hidden rounded-[22px] divide-y divide-white/[0.07] text-[14px]">
                 <div className="flex items-center justify-between px-4 py-3">
                   <span className="text-white/60">Version</span>
                   <span className="font-mono text-white/90">v{remoteConfig.latestVersionName || '2.6.0'}</span>
@@ -314,7 +314,7 @@ export function DeveloperCreditModal({
                 </div>
               </div>
 
-              <div className="rounded-[22px] bg-white/[0.06] p-4 text-[13px] leading-relaxed text-white/65">
+              <div className="vesper-glass-inset rounded-[22px] p-4 text-[13px] leading-relaxed text-white/65">
                 Verspor Hi-Fi does not collect, transmit, or monetize any user data, track history, or library contents. All tags, lyrics, spectrum analysis, and DSP calculations execute 100% locally on your device.
               </div>
             </div>
@@ -324,7 +324,7 @@ export function DeveloperCreditModal({
           {activeTab === 'developer' && (
             <div className="space-y-4">
               {/* Profile Card */}
-              <div className="relative overflow-hidden rounded-[24px] bg-white/[0.06] border border-white/10">
+              <div className="vesper-glass-inset relative overflow-hidden rounded-[24px]">
                 <div
                   className="h-28 w-full"
                   style={
@@ -356,7 +356,7 @@ export function DeveloperCreditModal({
                       />
                     </div>
                     {remoteConfig.devStudio && (
-                      <span className="mb-1 rounded-full bg-white/10 px-3 py-1 text-[11px] font-semibold text-[#0a84ff]">
+                      <span className="vesper-liquid-pill mb-1 rounded-full px-3 py-1 text-[11px] font-semibold text-[#0a84ff]">
                         {remoteConfig.devStudio}
                       </span>
                     )}
@@ -385,7 +385,7 @@ export function DeveloperCreditModal({
               </div>
 
               {/* Social Links & Contact */}
-              <div className="overflow-hidden rounded-[22px] bg-white/[0.06] divide-y divide-white/[0.07]">
+              <div className="vesper-glass-inset overflow-hidden rounded-[22px] divide-y divide-white/[0.07]">
                 {remoteConfig.devEmail && (
                   <div className="flex items-center justify-between gap-3 px-4 py-3">
                     <a
@@ -405,7 +405,7 @@ export function DeveloperCreditModal({
                     <button
                       type="button"
                       onClick={() => void handleCopyEmail()}
-                      className="inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-full bg-white/10 px-3 text-[12px] font-semibold text-white hover:bg-white/20 transition-colors"
+                      className="vesper-liquid-pill inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-full px-3 text-[12px] font-semibold text-white hover:brightness-110 transition-colors"
                     >
                       {copiedEmail ? (
                         <>

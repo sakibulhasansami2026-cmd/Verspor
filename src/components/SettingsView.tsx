@@ -44,7 +44,12 @@ import { DeveloperCreditModal } from './DeveloperCreditModal';
 import { ListeningStatsView } from './ListeningStatsView';
 import { AppearanceSettingsPage } from './settings/AppearanceSettingsPage';
 import { DeveloperOptionsPage } from './settings/DeveloperOptionsPage';
-import { IosPageHeader } from './settings/IosSettingsPrimitives';
+import {
+  IosGroup,
+  IosPageHeader,
+  IosSectionTitle,
+  IosSwitch,
+} from './settings/IosSettingsPrimitives';
 import { PlaybackSettingsPage } from './settings/PlaybackSettingsPage';
 import {
   UpdatesSettingsPage,
@@ -493,11 +498,19 @@ export const SettingsView = memo(function SettingsView({
           <IosPageHeader title="Local Library & Folders" onBack={() => setSubPage('hub')} />
         )}
 
-        <div className="space-y-2.5">
-          <div className="px-1.5 text-xs font-semibold text-slate-500 dark:text-zinc-400">
-            Music Scan &amp; Permissions
-          </div>
-          <div className="vesper-glass min-w-0 overflow-hidden rounded-3xl p-5 space-y-5">
+        <div className={isMaterial ? 'space-y-2.5' : 'space-y-1.5'}>
+          {isMaterial ? (
+            <div className="px-1.5 text-xs font-semibold text-slate-500 dark:text-zinc-400">
+              Music Scan &amp; Permissions
+            </div>
+          ) : (
+            <IosSectionTitle>Music Scan &amp; Permissions</IosSectionTitle>
+          )}
+          <div
+            className={`vesper-glass min-w-0 overflow-hidden p-5 space-y-5 ${
+              isMaterial ? 'rounded-3xl' : 'rounded-[26px]'
+            }`}
+          >
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="min-w-0">
                 <div className="text-sm font-semibold text-slate-900 dark:text-zinc-100">
@@ -515,7 +528,11 @@ export const SettingsView = memo(function SettingsView({
                 <button
                   type="button"
                   onClick={onPickAudioFiles}
-                  className="vesper-glass-subtle vesper-press inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-4 text-xs font-semibold text-slate-800 dark:text-zinc-100 hover:brightness-105"
+                  className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-4 text-xs font-semibold text-slate-800 dark:text-zinc-100 ${
+                    isMaterial
+                      ? 'vesper-glass-subtle vesper-press hover:brightness-105'
+                      : 'vesper-liquid-btn'
+                  }`}
                 >
                   <FileAudio className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Add Files</span>
@@ -523,8 +540,14 @@ export const SettingsView = memo(function SettingsView({
                 <button
                   type="button"
                   onClick={onGrantAndAutoScan}
-                  style={{ backgroundColor: accentColor, color: accentInkColor }}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-4 text-xs font-semibold hover:opacity-90 shrink-0"
+                  style={
+                    isMaterial
+                      ? { backgroundColor: accentColor, color: accentInkColor }
+                      : { ['--vesper-btn-tint' as string]: accentColor, color: accentInkColor }
+                  }
+                  className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-4 text-xs font-semibold shrink-0 ${
+                    isMaterial ? 'hover:opacity-90' : 'vesper-liquid-btn-accent'
+                  }`}
                 >
                   <FolderPlus className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>{platformMode === 'native-android-apk' ? 'Scan All Storage' : 'Scan Folder'}</span>
@@ -533,12 +556,16 @@ export const SettingsView = memo(function SettingsView({
             </div>
 
             {scanStatusNotice && (
-              <div className="vesper-glass-subtle rounded-2xl px-3.5 py-2.5 text-xs text-slate-700 dark:text-zinc-300">
+              <div
+                className={`rounded-2xl px-3.5 py-2.5 text-xs text-slate-700 dark:text-zinc-300 ${
+                  isMaterial ? 'vesper-glass-subtle' : 'vesper-glass-inset'
+                }`}
+              >
                 {scanStatusNotice}
               </div>
             )}
 
-            <div className="divide-y divide-slate-200/70 dark:divide-white/[0.06]">
+            <div className="divide-y divide-slate-200/70 dark:divide-white/[0.07]">
               <div className="flex items-center justify-between py-3.5 gap-3">
                 <div className="min-w-0">
                   <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
@@ -550,18 +577,28 @@ export const SettingsView = memo(function SettingsView({
                       : 'Not granted — tap Allow to choose your music folder.'}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => (settings.storagePermissionGranted ? onRevokePermission() : onGrantAndAutoScan())}
-                  style={
-                    settings.storagePermissionGranted
-                      ? { backgroundColor: accentColor, color: accentInkColor }
-                      : undefined
-                  }
-                  className="min-h-[40px] min-w-[84px] shrink-0 rounded-full px-4 text-xs font-semibold bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-zinc-300"
-                >
-                  {settings.storagePermissionGranted ? 'Granted' : 'Allow'}
-                </button>
+                {isMaterial ? (
+                  <button
+                    type="button"
+                    onClick={() => (settings.storagePermissionGranted ? onRevokePermission() : onGrantAndAutoScan())}
+                    style={
+                      settings.storagePermissionGranted
+                        ? { backgroundColor: accentColor, color: accentInkColor }
+                        : undefined
+                    }
+                    className="min-h-[40px] min-w-[84px] shrink-0 rounded-full px-4 text-xs font-semibold bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-zinc-300"
+                  >
+                    {settings.storagePermissionGranted ? 'Granted' : 'Allow'}
+                  </button>
+                ) : (
+                  <IosSwitch
+                    checked={settings.storagePermissionGranted}
+                    label="Read Audio Storage Permission"
+                    onToggle={() =>
+                      settings.storagePermissionGranted ? onRevokePermission() : onGrantAndAutoScan()
+                    }
+                  />
+                )}
               </div>
 
               <div className="flex items-center justify-between py-3.5 gap-3">
@@ -573,18 +610,28 @@ export const SettingsView = memo(function SettingsView({
                     Lookup synced or plain lyrics when embedded tags and .lrc files are absent
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => onUpdateSettings({ autoFetchOnlineLyrics: !settings.autoFetchOnlineLyrics })}
-                  style={
-                    settings.autoFetchOnlineLyrics
-                      ? { backgroundColor: accentColor, color: accentInkColor }
-                      : undefined
-                  }
-                  className="min-h-[40px] min-w-[84px] shrink-0 rounded-full px-4 text-xs font-semibold bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-zinc-300"
-                >
-                  {settings.autoFetchOnlineLyrics ? 'Active' : 'Off'}
-                </button>
+                {isMaterial ? (
+                  <button
+                    type="button"
+                    onClick={() => onUpdateSettings({ autoFetchOnlineLyrics: !settings.autoFetchOnlineLyrics })}
+                    style={
+                      settings.autoFetchOnlineLyrics
+                        ? { backgroundColor: accentColor, color: accentInkColor }
+                        : undefined
+                    }
+                    className="min-h-[40px] min-w-[84px] shrink-0 rounded-full px-4 text-xs font-semibold bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-zinc-300"
+                  >
+                    {settings.autoFetchOnlineLyrics ? 'Active' : 'Off'}
+                  </button>
+                ) : (
+                  <IosSwitch
+                    checked={Boolean(settings.autoFetchOnlineLyrics)}
+                    label="Auto-Fetch Missing Lyrics Online"
+                    onToggle={() =>
+                      onUpdateSettings({ autoFetchOnlineLyrics: !settings.autoFetchOnlineLyrics })
+                    }
+                  />
+                )}
               </div>
 
               {onUnhideAllTracks && (
@@ -605,10 +652,18 @@ export const SettingsView = memo(function SettingsView({
                     onClick={onUnhideAllTracks}
                     style={
                       hiddenTrackCount > 0
-                        ? { backgroundColor: accentColor, color: accentInkColor }
+                        ? isMaterial
+                          ? { backgroundColor: accentColor, color: accentInkColor }
+                          : { ['--vesper-btn-tint' as string]: accentColor, color: accentInkColor }
                         : undefined
                     }
-                    className="min-h-[40px] min-w-[92px] shrink-0 rounded-full px-4 text-xs font-semibold bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-zinc-300 disabled:opacity-45"
+                    className={`min-h-[40px] min-w-[92px] shrink-0 rounded-full px-4 text-xs font-semibold disabled:opacity-45 ${
+                      isMaterial
+                        ? 'bg-slate-100 dark:bg-white/[0.08] text-slate-700 dark:text-zinc-300'
+                        : hiddenTrackCount > 0
+                        ? 'vesper-liquid-btn-accent'
+                        : 'vesper-liquid-btn text-slate-700 dark:text-zinc-300'
+                    }`}
                   >
                     Restore All
                   </button>
@@ -629,7 +684,11 @@ export const SettingsView = memo(function SettingsView({
                     <button
                       type="button"
                       onClick={() => setConfirmClearCache(true)}
-                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-red-500/25 bg-red-500/10 px-3.5 text-xs font-semibold text-red-500 shrink-0"
+                      className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold text-red-400 shrink-0 ${
+                        isMaterial
+                          ? 'border border-red-500/25 bg-red-500/10 text-red-500'
+                          : 'vesper-liquid-pill'
+                      }`}
                     >
                       <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>Clear Cache</span>
@@ -649,7 +708,7 @@ export const SettingsView = memo(function SettingsView({
                       <button
                         type="button"
                         onClick={() => setConfirmClearCache(false)}
-                        className="min-h-[40px] px-2 text-xs text-slate-500"
+                        className="min-h-[40px] px-2 text-xs text-slate-500 dark:text-zinc-400"
                       >
                         Cancel
                       </button>
@@ -662,11 +721,15 @@ export const SettingsView = memo(function SettingsView({
         </div>
 
         {/* Whitelist vs Hidden Folders */}
-        <div className="space-y-2.5">
-          <div className="px-1.5 text-xs font-semibold text-slate-500 dark:text-zinc-400">
-            Folder Filters
-          </div>
-          <div className="vesper-glass rounded-3xl p-5 space-y-4">
+        <div className={isMaterial ? 'space-y-2.5' : 'space-y-1.5'}>
+          {isMaterial ? (
+            <div className="px-1.5 text-xs font-semibold text-slate-500 dark:text-zinc-400">
+              Folder Filters
+            </div>
+          ) : (
+            <IosSectionTitle>Folder Filters</IosSectionTitle>
+          )}
+          <div className={`vesper-glass p-5 space-y-4 ${isMaterial ? 'rounded-3xl' : 'rounded-[26px]'}`}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-sm font-medium text-slate-900 dark:text-zinc-100">
                 {folderTab === 'include' ? (
@@ -677,20 +740,40 @@ export const SettingsView = memo(function SettingsView({
                 <span>Folder Selection &amp; Hiding</span>
               </div>
 
-              <div className="flex items-center gap-1 rounded-full bg-slate-100 dark:bg-black/35 p-1">
+              <div
+                className={`flex items-center gap-1 rounded-full p-1 ${
+                  isMaterial ? 'bg-slate-100 dark:bg-black/35' : 'vesper-ios-segmented'
+                }`}
+              >
                 <button
                   type="button"
                   onClick={() => setFolderTab('include')}
-                  style={folderTab === 'include' ? { backgroundColor: accentColor, color: accentInkColor } : undefined}
-                  className="min-h-[36px] whitespace-nowrap rounded-full px-3.5 text-xs font-semibold text-slate-600 dark:text-zinc-300"
+                  style={
+                    isMaterial && folderTab === 'include'
+                      ? { backgroundColor: accentColor, color: accentInkColor }
+                      : undefined
+                  }
+                  className={`min-h-[36px] whitespace-nowrap rounded-full px-3.5 text-xs font-semibold ${
+                    !isMaterial && folderTab === 'include'
+                      ? 'vesper-ios-segmented-active text-white'
+                      : 'text-slate-600 dark:text-zinc-300'
+                  }`}
                 >
                   Whitelist ({settings.includedFolders.length || 'All'})
                 </button>
                 <button
                   type="button"
                   onClick={() => setFolderTab('exclude')}
-                  style={folderTab === 'exclude' ? { backgroundColor: accentColor, color: accentInkColor } : undefined}
-                  className="min-h-[36px] whitespace-nowrap rounded-full px-3.5 text-xs font-semibold text-slate-600 dark:text-zinc-300"
+                  style={
+                    isMaterial && folderTab === 'exclude'
+                      ? { backgroundColor: accentColor, color: accentInkColor }
+                      : undefined
+                  }
+                  className={`min-h-[36px] whitespace-nowrap rounded-full px-3.5 text-xs font-semibold ${
+                    !isMaterial && folderTab === 'exclude'
+                      ? 'vesper-ios-segmented-active text-white'
+                      : 'text-slate-600 dark:text-zinc-300'
+                  }`}
                 >
                   Hidden ({settings.excludedFolders.length})
                 </button>
@@ -698,7 +781,13 @@ export const SettingsView = memo(function SettingsView({
             </div>
 
             {folderTab === 'include' ? (
-              <div className="max-h-60 overflow-y-auto divide-y divide-slate-200/70 dark:divide-white/[0.05] rounded-2xl border border-slate-200 dark:border-white/[0.06] bg-slate-50 dark:bg-black/30 px-3">
+              <div
+                className={`max-h-60 overflow-y-auto divide-y divide-slate-200/70 dark:divide-white/[0.06] rounded-2xl px-3 ${
+                  isMaterial
+                    ? 'border border-slate-200 dark:border-white/[0.06] bg-slate-50 dark:bg-black/30'
+                    : 'vesper-glass-inset'
+                }`}
+              >
                 {folderSummaries.length === 0 ? (
                   <div className="py-6 text-center text-xs text-slate-500 dark:text-zinc-400">
                     No folders scanned yet.
@@ -731,7 +820,13 @@ export const SettingsView = memo(function SettingsView({
               </div>
             ) : (
               <div className="space-y-3">
-                <div className="max-h-60 overflow-y-auto divide-y divide-slate-200/70 dark:divide-white/[0.05] rounded-2xl border border-slate-200 dark:border-white/[0.06] bg-slate-50 dark:bg-black/30 px-3">
+                <div
+                  className={`max-h-60 overflow-y-auto divide-y divide-slate-200/70 dark:divide-white/[0.06] rounded-2xl px-3 ${
+                    isMaterial
+                      ? 'border border-slate-200 dark:border-white/[0.06] bg-slate-50 dark:bg-black/30'
+                      : 'vesper-glass-inset'
+                  }`}
+                >
                   {folderSummaries.length === 0 ? (
                     <div className="py-6 text-center text-xs text-slate-500 dark:text-zinc-400">
                       No folders scanned yet.
@@ -779,7 +874,9 @@ export const SettingsView = memo(function SettingsView({
                   />
                   <button
                     type="submit"
-                    className="vesper-glass-subtle vesper-press min-h-[44px] rounded-full px-4 text-xs font-medium text-slate-900 dark:text-zinc-100"
+                    className={`min-h-[44px] rounded-full px-4 text-xs font-medium text-slate-900 dark:text-zinc-100 ${
+                      isMaterial ? 'vesper-glass-subtle vesper-press' : 'vesper-liquid-btn'
+                    }`}
                   >
                     Hide Folder
                   </button>
@@ -815,14 +912,18 @@ export const SettingsView = memo(function SettingsView({
         )}
 
         {/* 100% Phone-Local One-Tap Backup & Restore */}
-        <div className="space-y-2.5">
-          <div className="px-1.5 text-xs font-semibold text-slate-500 dark:text-zinc-400">
-            Offline Phone Backup
-          </div>
-          <div className="vesper-glass rounded-3xl p-5 space-y-4">
+        <div className={isMaterial ? 'space-y-2.5' : 'space-y-1.5'}>
+          {isMaterial ? (
+            <div className="px-1.5 text-xs font-semibold text-slate-500 dark:text-zinc-400">
+              Offline Phone Backup
+            </div>
+          ) : (
+            <IosSectionTitle>Offline Phone Backup</IosSectionTitle>
+          )}
+          <div className={`vesper-glass p-5 space-y-4 ${isMaterial ? 'rounded-3xl' : 'rounded-[26px]'}`}>
             <div className="flex items-start gap-3 min-w-0">
               <div
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl ring-1 ring-white/15"
                 style={{ backgroundColor: `${accentColor}22`, color: accentColor }}
               >
                 <Smartphone className="h-5 w-5" aria-hidden="true" />
@@ -841,14 +942,26 @@ export const SettingsView = memo(function SettingsView({
               <button
                 type="button"
                 onClick={onExportBackup}
-                style={{ backgroundColor: accentColor, color: accentInkColor }}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-4 text-xs font-semibold hover:opacity-90"
+                style={
+                  isMaterial
+                    ? { backgroundColor: accentColor, color: accentInkColor }
+                    : { ['--vesper-btn-tint' as string]: accentColor, color: accentInkColor }
+                }
+                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-4 text-xs font-semibold ${
+                  isMaterial ? 'hover:opacity-90' : 'vesper-liquid-btn-accent'
+                }`}
               >
                 <Download className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Save Backup to Phone</span>
               </button>
 
-              <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-full border border-slate-200 dark:border-white/[0.1] bg-slate-100 dark:bg-white/[0.06] px-4 text-xs font-semibold text-slate-800 dark:text-zinc-100 hover:opacity-90">
+              <label
+                className={`inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-full px-4 text-xs font-semibold text-slate-800 dark:text-zinc-100 ${
+                  isMaterial
+                    ? 'border border-slate-200 dark:border-white/[0.1] bg-slate-100 dark:bg-white/[0.06] hover:opacity-90'
+                    : 'vesper-liquid-btn'
+                }`}
+              >
                 <Upload className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Restore From File (.json)</span>
                 <input
@@ -865,23 +978,37 @@ export const SettingsView = memo(function SettingsView({
             </div>
 
             {(backupStatusMessage || scanStatusNotice) && (
-              <div className="rounded-2xl border border-slate-200/70 dark:border-white/[0.08] bg-slate-50/75 dark:bg-black/30 px-3.5 py-2.5 text-xs text-slate-700 dark:text-zinc-200">
+              <div
+                className={`rounded-2xl px-3.5 py-2.5 text-xs text-slate-700 dark:text-zinc-200 ${
+                  isMaterial
+                    ? 'border border-slate-200/70 dark:border-white/[0.08] bg-slate-50/75 dark:bg-black/30'
+                    : 'vesper-glass-inset'
+                }`}
+              >
                 {backupStatusMessage || scanStatusNotice}
               </div>
             )}
           </div>
         </div>
 
-        <div className="space-y-2.5">
-          <div className="px-1.5 text-xs font-semibold text-slate-500 dark:text-zinc-400">
-            Diagnostics &amp; Reset
-          </div>
-          <div className="vesper-glass rounded-3xl p-5 space-y-4">
+        <div className={isMaterial ? 'space-y-2.5' : 'space-y-1.5'}>
+          {isMaterial ? (
+            <div className="px-1.5 text-xs font-semibold text-slate-500 dark:text-zinc-400">
+              Diagnostics &amp; Reset
+            </div>
+          ) : (
+            <IosSectionTitle>Diagnostics &amp; Reset</IosSectionTitle>
+          )}
+          <div className={`vesper-glass p-5 space-y-4 ${isMaterial ? 'rounded-3xl' : 'rounded-[26px]'}`}>
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
                 onClick={onExportDiagnostics}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-slate-200 dark:border-white/[0.1] bg-slate-100 dark:bg-white/[0.06] px-4 text-xs font-medium text-slate-800 dark:text-zinc-100"
+                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-4 text-xs font-medium text-slate-800 dark:text-zinc-100 ${
+                  isMaterial
+                    ? 'border border-slate-200 dark:border-white/[0.1] bg-slate-100 dark:bg-white/[0.06]'
+                    : 'vesper-liquid-btn'
+                }`}
               >
                 <FileText className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Export Diagnostic Log</span>
@@ -891,7 +1018,11 @@ export const SettingsView = memo(function SettingsView({
                 <button
                   type="button"
                   onClick={() => setConfirmResetAll(true)}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-red-500/25 bg-red-500/10 px-4 text-xs font-medium text-red-500"
+                  className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full px-4 text-xs font-medium text-red-400 ${
+                    isMaterial
+                      ? 'border border-red-500/25 bg-red-500/10 text-red-500'
+                      : 'vesper-liquid-pill'
+                  }`}
                 >
                   <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Reset Defaults</span>
@@ -911,7 +1042,7 @@ export const SettingsView = memo(function SettingsView({
                   <button
                     type="button"
                     onClick={() => setConfirmResetAll(false)}
-                    className="min-h-[44px] px-3 text-xs text-slate-500"
+                    className="min-h-[44px] px-3 text-xs text-slate-500 dark:text-zinc-400"
                   >
                     Cancel
                   </button>
@@ -919,7 +1050,13 @@ export const SettingsView = memo(function SettingsView({
               )}
             </div>
 
-            <div className="max-h-72 overflow-y-auto rounded-2xl border border-slate-200 dark:border-white/[0.06] bg-slate-50 dark:bg-black/35 p-3 space-y-1.5 font-mono text-[11px] text-slate-600 dark:text-zinc-400">
+            <div
+              className={`max-h-72 overflow-y-auto rounded-2xl p-3 space-y-1.5 font-mono text-[11px] text-slate-600 dark:text-zinc-400 ${
+                isMaterial
+                  ? 'border border-slate-200 dark:border-white/[0.06] bg-slate-50 dark:bg-black/35'
+                  : 'vesper-glass-inset'
+              }`}
+            >
               {diagnosticLogs.slice(-15).reverse().map((log, i) => (
                 <div key={`${log.timestamp}-${i}`} className="leading-snug break-all">
                   <span style={{ color: accentColor }}>[{log.category}]</span> {log.message}
@@ -939,7 +1076,7 @@ export const SettingsView = memo(function SettingsView({
         <h1 className="font-display text-3xl md:text-4xl font-bold tracking-tight text-slate-900 dark:text-white">
           Settings
         </h1>
-        <p className="text-[13px] text-slate-500 dark:text-[#8e8e93]">
+        <p className="vesper-minimal-hide text-[13px] text-slate-500 dark:text-[#8e8e93]">
           Customize theme, lossless playback, equalizers, storage &amp; backups.
         </p>
       </div>

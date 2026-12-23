@@ -64,8 +64,12 @@ class VesperAndroidBridge(
   private val onShareTextFile: (content: String, fileName: String, title: String, mimeType: String) -> Boolean = { _, _, _, _ -> false },
   private val onEngagePocketGuardLock: () -> Boolean = { false },
   private val onReleasePocketGuardLock: () -> Unit = {},
+  private val onGetPocketGuardLockStatus: () -> String = { "{\"mode\":\"overlay\",\"accessibilityEnabled\":false,\"deviceAdminActive\":false,\"supportsFingerprintLock\":false}" },
+  private val onOpenFingerprintLockSettings: () -> Boolean = { false },
+  private val onLockScreenNowOnly: () -> Boolean = { false },
   private val onEmbedMetadataInAudioFileAsync: (requestId: String, trackIdOrUri: String, payloadJson: String) -> Unit = { _, _, _ -> },
-  private val onRequestBatchMediaWriteAsync: (requestId: String, trackIdsJson: String) -> Unit = { _, _ -> }
+  private val onRequestBatchMediaWriteAsync: (requestId: String, trackIdsJson: String) -> Unit = { _, _ -> },
+  private val onSyncTileState: (JSONObject) -> Unit = {}
 ) {
   @JavascriptInterface
   fun hasAudioPermission(): Boolean {
@@ -432,6 +436,21 @@ class VesperAndroidBridge(
   }
 
   @JavascriptInterface
+  fun getPocketGuardLockStatus(): String {
+    return onGetPocketGuardLockStatus()
+  }
+
+  @JavascriptInterface
+  fun openFingerprintLockSettings(): Boolean {
+    return onOpenFingerprintLockSettings()
+  }
+
+  @JavascriptInterface
+  fun lockScreenNowOnly(): Boolean {
+    return onLockScreenNowOnly()
+  }
+
+  @JavascriptInterface
   fun embedMetadataInAudioFileAsync(requestId: String, trackIdOrUri: String, payloadJson: String) {
     onEmbedMetadataInAudioFileAsync(requestId, trackIdOrUri, payloadJson)
   }
@@ -439,6 +458,14 @@ class VesperAndroidBridge(
   @JavascriptInterface
   fun requestBatchMediaWriteAsync(requestId: String, trackIdsJson: String) {
     onRequestBatchMediaWriteAsync(requestId, trackIdsJson)
+  }
+
+  @JavascriptInterface
+  fun syncTileState(payloadJson: String) {
+    try {
+      onSyncTileState(JSONObject(payloadJson))
+    } catch (_: Exception) {
+    }
   }
 
   private fun isUsbAudioDevice(udev: UsbDevice): Boolean {

@@ -418,6 +418,29 @@ export function PlaybackSettingsPage({
                 }}
               />
             </div>
+
+            {/* Smart Auto-Crossfade (BPM & energy aware) */}
+            <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+              <div className="min-w-0">
+                <div className="text-[16px] font-medium text-slate-900 dark:text-white">
+                  Smart Auto-Crossfade (BPM &amp; energy)
+                </div>
+                <div className="mt-0.5 text-[13px] leading-snug text-slate-500 dark:text-[#8e8e93]">
+                  Adapts crossfade overlap automatically from song tempo &amp; duration (paused while Pure Mode is active).
+                </div>
+              </div>
+              <IosSwitch
+                checked={Boolean(dsp.smartCrossfadeEnabled)}
+                label="Smart Auto-Crossfade"
+                onToggle={() => {
+                  const next = !dsp.smartCrossfadeEnabled;
+                  onUpdateDsp({
+                    smartCrossfadeEnabled: next,
+                    ...(next && dsp.pureMode ? { pureMode: false } : {}),
+                  });
+                }}
+              />
+            </div>
           </IosGroup>
         </div>
 
@@ -1122,7 +1145,7 @@ export function PlaybackSettingsPage({
                   }
                   placeholder="Paste ListenBrainz User Token..."
                   aria-label="ListenBrainz User Token"
-                  className="h-11 w-full rounded-xl bg-black/[0.05] dark:bg-[#141416] px-3.5 font-mono text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-[#636366] ring-1 ring-black/[0.06] dark:ring-white/[0.08]"
+                  className="vesper-glass-input h-11 w-full rounded-xl px-3.5 font-mono text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-[#636366] focus:outline-none"
                 />
               </div>
             )}
@@ -1365,6 +1388,48 @@ export function PlaybackSettingsPage({
               />
             </div>
 
+            {settings.enableLockScreenControls && (
+              <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+                <div className="min-w-0">
+                  <div className="text-[16px] font-medium text-slate-900 dark:text-white">
+                    Live lyric preview on lock screen
+                  </div>
+                  <div className="mt-0.5 text-[13px] leading-snug text-slate-500 dark:text-[#8e8e93]">
+                    Show active synced lyric line in notification shade &amp; Quick Settings tile
+                  </div>
+                </div>
+                <IosSwitch
+                  checked={settings.lockScreenLyricNotification ?? true}
+                  label="Live lyric preview on lock screen"
+                  onToggle={() =>
+                    onUpdateSettings({
+                      lockScreenLyricNotification: !(settings.lockScreenLyricNotification ?? true),
+                    })
+                  }
+                />
+              </div>
+            )}
+
+            <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+              <div className="min-w-0">
+                <div className="text-[16px] font-medium text-slate-900 dark:text-white">
+                  Live lyric line in Mini Bar
+                </div>
+                <div className="mt-0.5 text-[13px] leading-snug text-slate-500 dark:text-[#8e8e93]">
+                  Replace artist subtitle with active synced lyric while playing
+                </div>
+              </div>
+              <IosSwitch
+                checked={settings.liveLyricMiniBarEnabled ?? true}
+                label="Live lyric line in Mini Bar"
+                onToggle={() =>
+                  onUpdateSettings({
+                    liveLyricMiniBarEnabled: !(settings.liveLyricMiniBarEnabled ?? true),
+                  })
+                }
+              />
+            </div>
+
             <div className="flex items-center justify-between gap-4 px-4 py-3.5">
               <div className="min-w-0">
                 <div className="text-[16px] font-medium text-slate-900 dark:text-white">
@@ -1518,11 +1583,15 @@ export function PlaybackSettingsPage({
                       key={opt.id}
                       type="button"
                       onClick={() => onUpdateSettings({ ambientSoundMode: opt.id })}
-                      style={active ? { backgroundColor: accentColor, color: '#ffffff' } : undefined}
-                      className={`min-h-[34px] rounded-full px-3.5 text-[12.5px] font-medium transition-colors ${
+                      style={
                         active
-                          ? ''
-                          : 'bg-black/[0.06] dark:bg-[#2c2c2e] text-slate-700 dark:text-[#e5e5ea]'
+                          ? ({ ['--vesper-btn-tint' as string]: accentColor, color: '#ffffff' } as React.CSSProperties)
+                          : undefined
+                      }
+                      className={`min-h-[34px] rounded-full px-3.5 text-[12.5px] font-medium transition-all ${
+                        active
+                          ? 'vesper-liquid-btn-accent'
+                          : 'vesper-liquid-pill text-slate-700 dark:text-[#e5e5ea]'
                       }`}
                     >
                       {opt.label}
@@ -1588,7 +1657,7 @@ export function PlaybackSettingsPage({
               <button
                 type="button"
                 onClick={() => setHiResConfirmOpen(false)}
-                className="flex h-[50px] w-full items-center justify-center rounded-full bg-white/[0.16] text-[16px] font-semibold text-white transition-colors hover:bg-white/[0.22]"
+                className="vesper-liquid-btn flex h-[50px] w-full items-center justify-center rounded-full text-[16px] font-semibold text-white"
               >
                 Cancel
               </button>
@@ -1600,7 +1669,7 @@ export function PlaybackSettingsPage({
                   onUpdateDsp({ pureMode: true, crossfeedPct: 0, virtualizerPct: 0 });
                   setHiResConfirmOpen(false);
                 }}
-                className="flex h-[50px] w-full items-center justify-center rounded-full bg-white/[0.08] text-[16px] font-semibold text-white transition-colors hover:bg-white/[0.14]"
+                className="vesper-liquid-btn flex h-[50px] w-full items-center justify-center rounded-full text-[16px] font-semibold text-white/90"
               >
                 I understand
               </button>

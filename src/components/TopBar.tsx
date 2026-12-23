@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { Home, Library, Search, Settings } from 'lucide-react';
 import type { AppLanguage, AppSection, AppStyle } from '../core/types';
+import { GlassNavIcon } from './glass/GlassNavIcons';
 
 interface TopBarProps {
   activeSection: AppSection;
@@ -10,6 +11,9 @@ interface TopBarProps {
   accentInkColor: string;
   language: AppLanguage;
   minimalUi?: boolean;
+  dockCollapsed?: boolean;
+  onExpandCollapsedDock?: () => void;
+  onCollapsedSearchClick?: () => void;
   onNavigate: (section: AppSection) => void;
 }
 
@@ -39,10 +43,13 @@ export const TopBar = memo(function TopBar({
   appStyle,
   accentColor,
   language,
+  dockCollapsed = false,
+  onExpandCollapsedDock,
+  onCollapsedSearchClick,
   onNavigate,
 }: TopBarProps) {
   const t = LABELS[language] ?? LABELS.en;
-  const PRIMARY_TABS: { id: AppSection; label: string; icon: typeof Home }[] = [
+  const PRIMARY_TABS: { id: Extract<AppSection, 'home' | 'library' | 'search' | 'settings'>; label: string; icon: typeof Home }[] = [
     { id: 'home', label: t.home, icon: Home },
     { id: 'library', label: t.library, icon: Library },
     { id: 'search', label: t.search, icon: Search },
@@ -86,13 +93,37 @@ export const TopBar = memo(function TopBar({
 
   const [isDragging, setIsDragging] = useState(false);
   const [dragHighlightIndex, setDragHighlightIndex] = useState<number | null>(null);
+  const [isMorphing, setIsMorphing] = useState(false);
+  const prevCollapsedRef = useRef(dockCollapsed);
+  const morphTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (prevCollapsedRef.current === dockCollapsed) return;
+    prevCollapsedRef.current = dockCollapsed;
+    setIsMorphing(true);
+    if (morphTimerRef.current !== null) {
+      window.clearTimeout(morphTimerRef.current);
+    }
+    morphTimerRef.current = window.setTimeout(() => {
+      morphTimerRef.current = null;
+      setIsMorphing(false);
+    }, 340);
+  }, [dockCollapsed]);
+
+  useEffect(() => {
+    return () => {
+      if (morphTimerRef.current !== null) {
+        window.clearTimeout(morphTimerRef.current);
+      }
+    };
+  }, []);
 
   const applyThumbTransform = useCallback((pos: number, vel: number, dragging: boolean) => {
     const el = thumbWrapRef.current;
     if (!el) return;
     const speedNorm = Math.min(1, Math.abs(vel) / 14);
-    const scaleX = 1 + (dragging ? 0.055 : 0) + speedNorm * 0.14;
-    const scaleY = 1 + (dragging ? 0.035 : 0) - speedNorm * 0.045;
+    const scaleX = 1 + (dragging ? 0.095 : 0) + speedNorm * 0.14;
+    const scaleY = 1 + (dragging ? 0.12 : 0) - speedNorm * 0.04;
     el.style.transform = `translate3d(${(pos * 100).toFixed(3)}%, 0, 0) scaleX(${scaleX.toFixed(4)}) scaleY(${scaleY.toFixed(4)})`;
   }, []);
 
@@ -169,7 +200,7 @@ export const TopBar = memo(function TopBar({
 
   const computeSlotFromClientX = useCallback(
     (clientX: number, rectLeft: number, rectWidth: number) => {
-      const innerPad = 4; // matches p-1
+      const innerPad = 4; // matches p-[4px]
       const innerWidth = Math.max(1, rectWidth - innerPad * 2);
       const slotWidth = innerWidth / PRIMARY_TABS.length;
       const raw = (clientX - (rectLeft + innerPad)) / slotWidth - 0.5;
@@ -461,72 +492,170 @@ export const TopBar = memo(function TopBar({
     );
   }
 
+  const collapsedLeftSection: Extract<AppSection, 'home' | 'library' | 'search' | 'settings'> =
+    activeSection === 'library'
+      ? 'library'
+      : activeSection === 'settings' ||
+        activeSection === 'equalizer' ||
+        activeSection === 'dac'
+      ? 'settings'
+      : 'home';
+  const collapsedLeftLabel =
+    PRIMARY_TABS.find((tab) => tab.id === collapsedLeftSection)?.label ?? t.home;
+
   return (
     <div
-      className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center px-3.5"
+      className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center px-4"
       style={{ paddingBottom: 'calc(10px + env(safe-area-inset-bottom, 0px))' }}
     >
-      <nav
-        ref={navRef}
-        aria-label="Primary navigation"
-        onPointerDown={handleGlassPointerDown}
-        onPointerMove={handleGlassPointerMove}
-        onPointerUp={(e) => finishGlassDrag(e, true)}
-        onPointerCancel={(e) => finishGlassDrag(e, false)}
-        style={{ touchAction: 'pan-y' }}
-        className="pointer-events-auto vesper-glass vesper-glass-floating vesper-glass-dock relative grid h-[62px] w-full max-w-[440px] grid-cols-4 items-center rounded-full p-[5px] select-none"
+      <div
+        data-dock-morphing={isMorphing ? 'true' : 'false'}
+        className="relative flex w-full max-w-[440px] items-center justify-center"
       >
-        {/* Interactive draggable / rAF spring-sliding recessed dark glass pill behind the active tab */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-[5px] z-0"
+        {/* Expanded 4-tab Liquid Glass Pill */}
+        <nav
+          ref={navRef}
+          aria-label="Primary navigation"
+          aria-hidden={dockCollapsed ? true : undefined}
+          data-dock-hidden={dockCollapsed ? 'true' : 'false'}
+          onPointerDown={handleGlassPointerDown}
+          onPointerMove={handleGlassPointerMove}
+          onPointerUp={(e) => finishGlassDrag(e, true)}
+          onPointerCancel={(e) => finishGlassDrag(e, false)}
+          style={{ touchAction: 'pan-y' }}
+          className={`vesper-glass vesper-glass-floating vesper-glass-dock vesper-dock-expand-bar relative grid h-[54px] w-full grid-cols-4 items-center rounded-full p-[4px] select-none ${
+            dockCollapsed
+              ? 'invisible pointer-events-none opacity-0 scale-x-[0.88] scale-y-[0.88] translate-y-[3px]'
+              : 'visible pointer-events-auto opacity-100 scale-100 translate-y-0'
+          }`}
         >
+          {/* Interactive draggable / rAF spring-sliding pill:
+              At rest: recessed smoky pill behind the active icon (z-0).
+              While dragging: rises OVER the icons/labels (z-20) as a crystal-clear
+              Liquid Glass magnifying droplet that bends & refracts them! */}
           <div
-            ref={thumbWrapRef}
-            className="h-full w-1/4 will-change-transform"
-            style={{
-              transform: `translate3d(${activeIndex * 100}%, 0, 0)`,
-              transformOrigin: 'center center',
-            }}
+            aria-hidden="true"
+            className={`pointer-events-none absolute inset-[4px] ${isDragging ? 'z-20' : 'z-0'}`}
           >
             <div
+              ref={thumbWrapRef}
               data-dragging={isDragging ? 'true' : 'false'}
-              className="vesper-nav-sliding-thumb h-full w-full rounded-full"
+              className="vesper-nav-sliding-thumb h-full w-1/4 rounded-full will-change-transform"
+              style={{
+                transform: `translate3d(${activeIndex * 100}%, 0, 0)`,
+                transformOrigin: 'center center',
+              }}
             />
           </div>
-        </div>
 
-        {PRIMARY_TABS.map((item, index) => {
-          const Icon = item.icon;
-          const active = activeSection === item.id;
-          const highlighted = highlightedIndex === index;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => {
-                if (suppressClickRef.current) return;
-                onNavigate(item.id);
-              }}
-              aria-current={active ? 'page' : undefined}
-              style={highlighted ? { color: `var(--lg-accent, ${accentColor})` } : undefined}
-              className={`relative z-10 flex h-full min-h-[44px] flex-col items-center justify-center gap-[3px] rounded-full text-[10px] tracking-[-0.01em] whitespace-nowrap transition-colors duration-200 ${
-                isDragging ? '' : 'active:scale-95'
-              } ${
-                highlighted
-                  ? 'font-semibold drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)]'
-                  : 'font-medium text-white/95 drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)] hover:text-white'
-              }`}
-            >
-              <Icon
-                className={`h-[20px] w-[20px] ${highlighted ? 'stroke-[2.2]' : 'stroke-[1.95]'}`}
-                aria-hidden="true"
-              />
-              <span className="leading-none">{item.label}</span>
-            </button>
-          );
-        })}
-      </nav>
+          {PRIMARY_TABS.map((item, index) => {
+            const active = activeSection === item.id;
+            const highlighted = highlightedIndex === index;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                tabIndex={dockCollapsed ? -1 : 0}
+                onClick={() => {
+                  if (suppressClickRef.current) return;
+                  onNavigate(item.id);
+                }}
+                aria-current={active ? 'page' : undefined}
+                style={highlighted ? { color: `var(--lg-accent, ${accentColor})` } : undefined}
+                className={`relative z-10 flex h-full min-h-[44px] flex-col items-center justify-center gap-[2px] rounded-full text-[10px] tracking-[-0.01em] whitespace-nowrap transition-[color,transform] duration-150 ${
+                  isDragging
+                    ? highlighted
+                      ? 'scale-[1.09] -translate-y-[0.5px]'
+                      : 'scale-[0.98] opacity-90'
+                    : 'active:scale-95'
+                } ${
+                  highlighted
+                    ? 'font-semibold drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)]'
+                    : 'font-medium text-white/95 drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)] hover:text-white'
+                }`}
+              >
+                <GlassNavIcon
+                  section={item.id}
+                  active={highlighted}
+                  className="h-[19px] w-[19px]"
+                />
+                <span className="leading-none">{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Scrolled Collapsed State: Split-and-Coalesce Liquid Glass Circles */}
+        <div
+          aria-hidden={!dockCollapsed ? true : undefined}
+          data-dock-hidden={!dockCollapsed ? 'true' : 'false'}
+          className={`pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between ${
+            dockCollapsed ? 'visible' : 'invisible'
+          }`}
+        >
+          <button
+            type="button"
+            tabIndex={dockCollapsed ? 0 : -1}
+            aria-label={`Open navigation bar (${collapsedLeftLabel})`}
+            data-dock-hidden={!dockCollapsed ? 'true' : 'false'}
+            onClick={() => onExpandCollapsedDock?.()}
+            style={
+              activeSection !== 'search'
+                ? { color: `var(--lg-accent, ${accentColor})` }
+                : undefined
+            }
+            className={`vesper-glass vesper-glass-floating vesper-glass-dock vesper-glass-circle vesper-dock-orb flex h-[48px] w-[48px] items-center justify-center rounded-full active:scale-90 ${
+              dockCollapsed
+                ? 'pointer-events-auto opacity-100 translate-x-0 scale-100'
+                : 'pointer-events-none opacity-0 translate-x-[26px] scale-[0.82]'
+            } ${
+              activeSection !== 'search'
+                ? 'drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)]'
+                : 'text-white/95 drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)]'
+            }`}
+          >
+            <GlassNavIcon
+              section={collapsedLeftSection}
+              active={activeSection !== 'search'}
+              className="h-[20px] w-[20px]"
+            />
+          </button>
+
+          <button
+            type="button"
+            tabIndex={dockCollapsed ? 0 : -1}
+            aria-label={t.search}
+            data-dock-hidden={!dockCollapsed ? 'true' : 'false'}
+            onClick={() => {
+              if (onCollapsedSearchClick) {
+                onCollapsedSearchClick();
+              } else {
+                onNavigate('search');
+              }
+            }}
+            style={
+              activeSection === 'search'
+                ? { color: `var(--lg-accent, ${accentColor})` }
+                : undefined
+            }
+            className={`vesper-glass vesper-glass-floating vesper-glass-dock vesper-glass-circle vesper-dock-orb flex h-[48px] w-[48px] items-center justify-center rounded-full active:scale-90 ${
+              dockCollapsed
+                ? 'pointer-events-auto opacity-100 translate-x-0 scale-100'
+                : 'pointer-events-none opacity-0 -translate-x-[26px] scale-[0.82]'
+            } ${
+              activeSection === 'search'
+                ? 'drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)]'
+                : 'text-white/95 drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)]'
+            }`}
+          >
+            <GlassNavIcon
+              section="search"
+              active={activeSection === 'search'}
+              className="h-[20px] w-[20px]"
+            />
+          </button>
+        </div>
+      </div>
     </div>
   );
 });

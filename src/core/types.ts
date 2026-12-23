@@ -188,6 +188,7 @@ export interface DspSettings {
   nightListeningEnabled?: boolean;
   pcmDitherMode?: 'off' | 'tpdf';
   smoothPlayPauseFade?: boolean;
+  smartCrossfadeEnabled?: boolean;
 }
 
 export interface OutputAudioProfile {
@@ -206,6 +207,8 @@ export interface FolderAudioPreset {
   dsp: DspSettings;
   updatedAt: number;
 }
+
+export type MoodMixMode = 'auto-flow' | 'energetic' | 'chill' | 'focus';
 
 export interface SmartDailyMix {
   id: 'late-night-chill' | 'high-energy' | 'forgotten-favorites' | 'hires-focus';
@@ -267,6 +270,7 @@ export interface ThemeSettings {
   dynamicFromArt: boolean;
   glassIntensityPct: number; // 20..100
   glassClarityPct: number; // 0 (tinted) .. 100 (clear)
+  liquidGlassStrengthPct?: number; // 0..100 (50 = balanced default, 100 = max water-glass lens)
   glassOutlines: boolean;
   alwaysUseBlur: boolean;
   useSystemFont: boolean;
@@ -366,6 +370,8 @@ export interface LibrarySettings {
   fullscreenAnimatedArtwork?: boolean;
   hideStatusBarAnimatedArt?: boolean;
   newPlaybackEngine?: boolean;
+  liveLyricMiniBarEnabled?: boolean;
+  lockScreenLyricNotification?: boolean;
 }
 
 export interface FolderNode {

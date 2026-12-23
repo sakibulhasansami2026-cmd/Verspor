@@ -12,6 +12,7 @@ import { FullLyricsModal } from './components/FullLyricsModal';
 import { GlassVolumeOverlay } from './components/GlassVolumeOverlay';
 import { HomeView } from './components/HomeView';
 import { LibraryView } from './components/LibraryView';
+import { LiquidGlassFilter } from './components/LiquidGlassFilter';
 import { LyricsSyncEditorModal } from './components/LyricsSyncEditorModal';
 import { MiniPlayer } from './components/MiniPlayer';
 import { NowPlayingView } from './components/NowPlayingView';
@@ -24,6 +25,12 @@ import { SplashScreen } from './components/SplashScreen';
 import { TagEditorModal, type TagEditorSavePayload } from './components/TagEditorModal';
 import { TopBar } from './components/TopBar';
 import { UsbDacView } from './components/UsbDacView';
+import {
+  INITIAL_DOCK_SCROLL_STATE,
+  expandDockFromCollapsedTap,
+  stepDockScrollState,
+  type DockScrollState,
+} from './components/glass/dockScrollState';
 import type { ApkUpdateProgressState } from './components/settings/UpdatesSettingsPage';
 import {
   deriveHarmonicPalette,
@@ -48,6 +55,7 @@ import {
   scanAllNativeDeviceAudio,
   setNativeHardwareVolume,
   setNativeVolumeInterceptEnabled,
+  syncNativeTileState,
   syncNativeVolumeLongPressSkip,
   syncSystemBarsToAndroid,
   triggerNativeApkUpdate,
@@ -120,6 +128,11 @@ import {
   MATERIAL_PALETTES,
   SEED_DAC_DEVICES,
 } from './core/seedLibrary';
+import {
+  buildSmartMoodMix,
+  computeSmartCrossfadeSec,
+  extractActiveLyricLine,
+} from './core/moodMixEngine';
 import type {
   AppSection,
   CueChapter,
@@ -129,6 +142,7 @@ import type {
   EqPreset,
   LibrarySettings,
   LibraryTab,
+  MoodMixMode,
   RepeatMode,
   ThemeSettings,
   Track,
@@ -227,6 +241,7 @@ export default function App() {
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTimeSec, setCurrentTimeSec] = useState(0);
   const [shuffle, setShuffle] = useState(false);
+  const [activeMoodMixMode, setActiveMoodMixMode] = useState<MoodMixMode | null>(null);
   const [abRepeat, setAbRepeat] = useState<{ aSec: number | null; bSec: number | null }>({
     aSec: null,
     bSec: null,
@@ -256,6 +271,8 @@ export default function App() {
   const sleepDeadlineRef = useRef<number | null>(null);
   const [volumeOverlayVisible, setVolumeOverlayVisible] = useState(false);
   const [pocketGuardOpen, setPocketGuardOpen] = useState(false);
+  const dockScrollRef = useRef<DockScrollState>(INITIAL_DOCK_SCROLL_STATE);
+  const [dockCollapsed, setDockCollapsed] = useState(false);
   const [splashVisible, setSplashVisible] = useState(() => !detectIsAdminRoute());
 
   const volumeTimerRef = useRef<number | null>(null);
@@ -371,7 +388,37 @@ export default function App() {
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'auto' });
+    dockScrollRef.current = INITIAL_DOCK_SCROLL_STATE;
+    setDockCollapsed(false);
   }, [activeSection, libraryTab]);
+
+  useEffect(() => {
+    if (activeSection === 'playing') {
+      dockScrollRef.current = INITIAL_DOCK_SCROLL_STATE;
+      setDockCollapsed(false);
+      return;
+    }
+    let rafId = 0;
+    const flush = () => {
+      rafId = 0;
+      const prev = dockScrollRef.current;
+      const next = stepDockScrollState(prev, window.scrollY);
+      dockScrollRef.current = next;
+      if (next.collapsed !== prev.collapsed) {
+        setDockCollapsed(next.collapsed);
+      }
+    };
+    const handleScroll = () => {
+      if (!rafId) {
+        rafId = window.requestAnimationFrame(flush);
+      }
+    };
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', handleScroll);
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [activeSection]);
 
   const repeatMode = persisted.repeatMode;
 
@@ -594,17 +641,40 @@ export default function App() {
     syncSystemBarsToAndroid(resolvedBg, isLightMat);
 
     const glassTokens = computeGlassSurfaceTokens({
-      clarityPct: theme.glassClarityPct ?? 48,
+      clarityPct: theme.glassClarityPct ?? 50,
       mode: effectiveThemeMode,
       alwaysUseBlur: theme.alwaysUseBlur,
       glassOutlines: theme.glassOutlines,
     });
-    const clarityClamped = Math.max(0, Math.min(100, Number(theme.glassClarityPct ?? 48)));
-    const tintFactor = 1 - clarityClamped / 100;
+    const clarityClamped = Math.max(0, Math.min(100, Number(theme.glassClarityPct ?? 50)));
+    const clarityNorm = clarityClamped / 100;
+    const tintFactor = 1 - clarityNorm;
+    // Piecewise Glass Clarity mapping:
+    //   0%  -> rich frosted smoke (tint 0.76, blur 28px, refractBlur 8.8px)
+    //   50% -> matches PREVIOUS 100% (tint 0.24, blur 18px, refractBlur 5.0px)
+    //   100%-> ultra crystal-clear water glass (tint 0.04, blur 4px, refractBlur 0.6px)
     const lgTintAlpha = theme.alwaysUseBlur
-      ? 0.44 + 0.38 * Math.pow(tintFactor, 1.1)
+      ? clarityNorm <= 0.5
+        ? 0.76 - (clarityNorm / 0.5) * 0.52
+        : 0.24 - ((clarityNorm - 0.5) / 0.5) * 0.20
       : 0.86 + 0.10 * tintFactor;
-    const lgBlurPx = theme.alwaysUseBlur ? Math.round(28 - (clarityClamped / 100) * 10) : 0;
+    const rawStrength = Number(theme.liquidGlassStrengthPct);
+    const lgStrengthPct = Number.isFinite(rawStrength)
+      ? Math.max(0, Math.min(100, Math.round(rawStrength)))
+      : 50;
+    const lgRefractStrength = lgStrengthPct / 50; // 0..2.0 (50% => 1.0 baseline, 100% => 2.0 max)
+    const lgBlurPx = theme.alwaysUseBlur
+      ? clarityNorm <= 0.5
+        ? Math.round(28 - (clarityNorm / 0.5) * 10)
+        : Math.round(18 - ((clarityNorm - 0.5) / 0.5) * 14)
+      : 0;
+    const baseRefractBlur =
+      clarityNorm <= 0.5
+        ? 8.8 - (clarityNorm / 0.5) * 3.8
+        : 5.0 - ((clarityNorm - 0.5) / 0.5) * 4.4;
+    const lgRefractBlurPx = theme.alwaysUseBlur
+      ? Number(Math.max(0.5, Math.min(11, baseRefractBlur + (1 - Math.min(1, lgRefractStrength)) * 1.4)).toFixed(2))
+      : 0;
 
     root.classList.toggle('vesper-android-webview', hasNativePlaybackEngine());
     root.dataset.glassOutlines = String(Boolean(theme.glassOutlines));
@@ -625,6 +695,8 @@ export default function App() {
     root.style.setProperty('--vesper-glass-bar-mid', glassTokens.barMidRgba);
     root.style.setProperty('--vesper-glass-bar-bottom', glassTokens.barBottomRgba);
     root.style.setProperty('--lg-blur', `${lgBlurPx}px`);
+    root.style.setProperty('--lg-refract-blur', `${lgRefractBlurPx}px`);
+    root.style.setProperty('--lg-refract-strength', lgRefractStrength.toFixed(3));
     root.style.setProperty('--lg-tint', lgTintAlpha.toFixed(3));
     root.style.setProperty('--lg-outline', theme.glassOutlines ? glassTokens.outlineAlpha.toFixed(3) : '0');
 
@@ -653,6 +725,7 @@ export default function App() {
     activeMaterialPalette,
     theme.glassIntensityPct,
     theme.glassClarityPct,
+    theme.liquidGlassStrengthPct,
     theme.glassOutlines,
     theme.alwaysUseBlur,
     theme.flatLayout,
@@ -708,17 +781,43 @@ export default function App() {
     persisted.librarySettings.otherAppAudioMode,
   ]);
 
-  // Prebuffer next track when Gapless playback is active
+  const activeEqPreset = useMemo(
+    () =>
+      persisted.eqPresets.find((p) => p.id === persisted.dsp.activePresetId) ??
+      persisted.eqPresets[0] ??
+      null,
+    [persisted.eqPresets, persisted.dsp.activePresetId]
+  );
+
+  const activeLiveLyricLine = useMemo(
+    () => extractActiveLyricLine(currentTrack, currentTimeSec),
+    [currentTrack, currentTimeSec]
+  );
+
+  const lastSentTileSignatureRef = useRef<string>('');
+
+  // Configure Smart Auto-Crossfade + Prebuffer next track when Gapless or Crossfade is active
   useEffect(() => {
-    if (!isPlaying || !persisted.librarySettings.gaplessPlayback || !currentTrack || queue.length < 2) {
-      return;
-    }
-    const idx = queue.findIndex((t) => t.id === currentTrack.id);
+    const idx = currentTrack ? queue.findIndex((t) => t.id === currentTrack.id) : -1;
     const nextTrack = idx >= 0 && idx + 1 < queue.length ? queue[idx + 1] : null;
-    if (nextTrack) {
-      vesperAudio.prebufferNextTrack(nextTrack);
+    const smartCrossfadeSec = computeSmartCrossfadeSec(currentTrack, nextTrack, {
+      dsp: persisted.dsp,
+      librarySettings: persisted.librarySettings,
+    });
+    vesperAudio.configureSmartCrossfade({
+      crossfadeSec: smartCrossfadeSec,
+      nextTrack,
+    });
+    if (isPlaying && nextTrack && (persisted.librarySettings.gaplessPlayback || smartCrossfadeSec > 0)) {
+      vesperAudio.prebufferNextTrack(nextTrack, smartCrossfadeSec > 0);
     }
-  }, [isPlaying, persisted.librarySettings.gaplessPlayback, currentTrack, queue]);
+  }, [
+    isPlaying,
+    currentTrack,
+    queue,
+    persisted.dsp,
+    persisted.librarySettings,
+  ]);
 
   const isUsbDacConnected = Boolean(
     detectedUsbDacs.some((d) => d.connectionType !== 'Bluetooth LDAC') ||
@@ -1454,7 +1553,7 @@ export default function App() {
     persisted,
   ]);
 
-  // Subscribe once to native <audio> ended/timeupdate/error events (zero polling lag or glitch)
+  // Subscribe once to native <audio> ended/timeupdate/error/crossfade events (zero polling lag or glitch)
   useEffect(() => {
     vesperAudio.setCallbacks({
       onEnded: () => {
@@ -1464,6 +1563,27 @@ export default function App() {
           return;
         }
         handleNextRef.current();
+      },
+      onAutoCrossfadeAdvance: (incomingTrack) => {
+        if (sleepAfterTrackRef.current) {
+          setIsPlaying(false);
+          vesperAudio.setPlayingState(false, incomingTrack, dspRef.current, activeDacRef.current);
+          return;
+        }
+        setActiveTrackId(incomingTrack.id);
+        setCurrentTimeSec(0);
+        currentTimeRef.current = 0;
+        setAbRepeat({ aSec: null, bSec: null });
+        const nowMs = Date.now();
+        setPersisted((prev) => ({
+          ...prev,
+          lastPlaybackSession: { trackId: incomingTrack.id, positionSec: 0, timestamp: nowMs },
+          recentlyPlayedIds: [
+            incomingTrack.id,
+            ...prev.recentlyPlayedIds.filter((id) => id !== incomingTrack.id),
+          ].slice(0, 25),
+        }));
+        appendLog('PLAYBACK', `Crossfaded seamlessly into "${incomingTrack.title}".`);
       },
       onAudioError: (message) => {
         setScanStatusNotice(message);
@@ -1588,6 +1708,26 @@ export default function App() {
       else if (action === 'next') handleNextRef.current();
       else if (action === 'prev') handlePrevRef.current();
       else if (action === 'seekto' && typeof seekSec === 'number') handleSeekRef.current(seekSec);
+      else if (action === 'cycle_eq') {
+        const list = persistedRef.current.eqPresets;
+        if (list.length > 0) {
+          const curIdx = list.findIndex((p) => p.id === persistedRef.current.dsp.activePresetId);
+          const nextPreset = list[(curIdx + 1) % list.length];
+          setPersisted((prev) => ({
+            ...prev,
+            dsp: {
+              ...prev.dsp,
+              pureMode: false,
+              eqEnabled: true,
+              eqMode: 'graphic',
+              activePresetId: nextPreset.id,
+              bandGains: [...nextPreset.gains],
+            },
+          }));
+          setUsbExclusiveBanner(`EQ Preset · ${nextPreset.name}`);
+          appendLog('DSP', `Quick-switched EQ preset to "${nextPreset.name}".`);
+        }
+      }
     };
 
     // Inside Android APK, VesperMediaService owns MediaSessionCompat. Registering Chromium's
@@ -1768,6 +1908,52 @@ export default function App() {
   ]);
 
   useEffect(() => {
+    const liveLyricsEnabled = persisted.librarySettings.lockScreenLyricNotification ?? true;
+    const eqPresetId = activeEqPreset?.id ?? 'flat';
+    const eqPresetName = persisted.dsp.pureMode ? 'Pure Mode' : activeEqPreset?.name ?? 'Custom EQ';
+    const serializedPresets = persisted.eqPresets.map((p) => ({
+      id: p.id,
+      name: p.name,
+      gains: p.gains,
+    }));
+    const sig = [
+      currentTrack?.id ?? 'none',
+      isPlaying ? '1' : '0',
+      liveLyricsEnabled ? activeLiveLyricLine ?? '' : '',
+      persisted.dsp.pureMode ? 'pure' : 'dsp',
+      eqPresetId,
+      eqPresetName,
+      String(serializedPresets.length),
+      persisted.librarySettings.enableLockScreenControls ? 'ls1' : 'ls0',
+    ].join('|');
+
+    if (sig !== lastSentTileSignatureRef.current) {
+      lastSentTileSignatureRef.current = sig;
+      syncNativeTileState({
+        track: currentTrack,
+        isPlaying,
+        liveLyricLine: activeLiveLyricLine,
+        liveLyricsEnabled,
+        pureMode: persisted.dsp.pureMode,
+        activeEqPresetId: eqPresetId,
+        activeEqPresetName: eqPresetName,
+        eqPresets: serializedPresets,
+      });
+      if (persisted.librarySettings.enableLockScreenControls) {
+        notifyNativePlaybackState({
+          track: currentTrack,
+          isPlaying,
+          positionSec: currentTimeRef.current,
+          liveLyricLine: activeLiveLyricLine,
+          liveLyricsEnabled,
+          pureMode: persisted.dsp.pureMode,
+          activeEqPresetId: eqPresetId,
+          activeEqPresetName: eqPresetName,
+          eqPresets: serializedPresets,
+        });
+      }
+    }
+
     if (!persisted.librarySettings.enableLockScreenControls) return;
     if (hasNativePlaybackEngine()) return;
     syncMediaSessionMetadata(currentTrack, isPlaying);
@@ -1780,9 +1966,14 @@ export default function App() {
     }
   }, [
     persisted.librarySettings.enableLockScreenControls,
+    persisted.librarySettings.lockScreenLyricNotification,
+    persisted.dsp.pureMode,
+    persisted.dsp.playbackSpeed,
+    persisted.eqPresets,
+    activeEqPreset,
+    activeLiveLyricLine,
     currentTrack,
     isPlaying,
-    persisted.dsp.playbackSpeed,
   ]);
 
   // Sleep timer countdown with gentle fade-out ramp
@@ -3192,6 +3383,26 @@ export default function App() {
     [activeTracks, handlePlayTrack, appendLog]
   );
 
+  const handleStartMoodMix = useCallback(
+    (mode: MoodMixMode, seedTrack?: Track | null) => {
+      const resolvedSeed = seedTrack ?? currentTrack;
+      const mixQueue = buildSmartMoodMix(activeTracks, {
+        mode,
+        seedTrack: resolvedSeed,
+        limit: 36,
+      });
+      if (mixQueue.length === 0) return;
+      setActiveMoodMixMode(mode);
+      if (resolvedSeed && currentTrack && resolvedSeed.id === currentTrack.id && isPlaying) {
+        setQueue(mixQueue);
+      } else {
+        handlePlayTrack(mixQueue[0], mixQueue);
+      }
+      appendLog('PLAYBACK', `Generated "${mode}" Mood Mix (${mixQueue.length} tracks, BPM & energy matched).`);
+    },
+    [activeTracks, currentTrack, isPlaying, handlePlayTrack, appendLog]
+  );
+
   if (isAdminRoute) {
     return (
       <AdminConsoleView
@@ -3261,6 +3472,9 @@ export default function App() {
           : undefined
       }
     >
+      {isGlassTheme && (
+        <LiquidGlassFilter strengthPct={theme.liquidGlassStrengthPct ?? 50} />
+      )}
       {splashVisible && <SplashScreen onComplete={() => setSplashVisible(false)} />}
 
       {/* Warm Tube radial filament glow (zero-lag CSS gradient) */}
@@ -3325,7 +3539,30 @@ export default function App() {
             accentInkColor={accentInkColor}
             language={persisted.librarySettings.language}
             minimalUi={Boolean(theme.minimalUi)}
-            onNavigate={handleNavigateSection}
+            dockCollapsed={isGlassTheme && dockCollapsed}
+            onExpandCollapsedDock={() => {
+              const next = expandDockFromCollapsedTap(window.scrollY);
+              dockScrollRef.current = next;
+              setDockCollapsed(next.collapsed);
+            }}
+            onCollapsedSearchClick={() => {
+              if (activeSection === 'search') {
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+                dockScrollRef.current = INITIAL_DOCK_SCROLL_STATE;
+                setDockCollapsed(false);
+                const input = document.querySelector<HTMLInputElement>('main input[type="search"], main input');
+                input?.focus();
+              } else {
+                dockScrollRef.current = INITIAL_DOCK_SCROLL_STATE;
+                setDockCollapsed(false);
+                handleNavigateSection('search');
+              }
+            }}
+            onNavigate={(section) => {
+              dockScrollRef.current = INITIAL_DOCK_SCROLL_STATE;
+              setDockCollapsed(false);
+              handleNavigateSection(section);
+            }}
           />
         )}
 
@@ -3449,6 +3686,8 @@ export default function App() {
               }}
               usbDacConnected={isUsbDacConnected}
               playHistoryEntries={persisted.playHistoryEntries}
+              onStartMoodMix={handleStartMoodMix}
+              activeMoodMixMode={activeMoodMixMode}
             />
           )}
 
@@ -3602,6 +3841,8 @@ export default function App() {
               onDeleteBookmark={handleDeleteBookmark}
               onSaveQueueAsPlaylist={handleSaveQueueAsPlaylist}
               onStartRadio={handleStartSimilarRadio}
+              onStartMoodMix={handleStartMoodMix}
+              activeMoodMixMode={activeMoodMixMode}
               onToggleVocalRemover={() =>
                 handleUpdateDsp({ vocalRemoverEnabled: !persisted.dsp.vocalRemoverEnabled })
               }
@@ -3753,6 +3994,9 @@ export default function App() {
             accentInkColor={accentInkColor}
             usbDacConnected={isUsbDacConnected}
             minimalUi={Boolean(theme.minimalUi)}
+            dockCollapsed={isGlassTheme && dockCollapsed}
+            liveLyricLine={activeLiveLyricLine}
+            showLiveLyric={persisted.librarySettings.liveLyricMiniBarEnabled ?? true}
             onOpenNowPlaying={() => setActiveSection('playing')}
             onTogglePlay={handleTogglePlay}
             onNext={handleNext}

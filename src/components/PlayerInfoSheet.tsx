@@ -54,12 +54,14 @@ import {
   type SpectrogramAnalysis,
 } from '../core/spectrogramAnalyzer';
 import { formatTrackToLrcDocument, getLrcDownloadFilename } from '../core/tagCleaner';
+import { MOOD_MIX_MODES } from '../core/moodMixEngine';
 import type {
   AmbientSoundClarity,
   AmbientSoundMode,
   DacDeviceProfile,
   DspSettings,
   LibrarySettings,
+  MoodMixMode,
   PlayerLayout,
   RepeatMode,
   ReverbPreset,
@@ -159,6 +161,8 @@ interface PlayerInfoSheetProps {
   onDeleteBookmark?: (trackId: string, bookmarkId: string) => void;
   onSaveQueueAsPlaylist?: (name: string) => void;
   onStartRadio?: (track: Track) => void;
+  onStartMoodMix?: (mode: MoodMixMode, seedTrack?: Track | null) => void;
+  activeMoodMixMode?: MoodMixMode | null;
   onToggleVocalRemover?: () => void;
   onOpenPocketGuard?: () => void;
   onUpdateAmbientSound?: (
@@ -223,6 +227,8 @@ export function PlayerInfoSheet({
   onDeleteBookmark,
   onSaveQueueAsPlaylist,
   onStartRadio,
+  onStartMoodMix,
+  activeMoodMixMode = null,
   onToggleVocalRemover,
   onOpenPocketGuard,
   onUpdateAmbientSound,
@@ -429,11 +435,13 @@ export function PlayerInfoSheet({
   };
 
   const tabButtonClass = (active: boolean) =>
-    `flex min-h-[38px] items-center justify-center gap-1 rounded-xl px-2 text-[11px] sm:text-xs font-semibold whitespace-nowrap transition-colors ${
+    `flex min-h-[38px] items-center justify-center gap-1 ${
+      isMaterial ? 'rounded-xl' : 'rounded-full'
+    } px-2 text-[11px] sm:text-xs font-semibold whitespace-nowrap transition-all ${
       active
         ? isMaterial
           ? ''
-          : 'bg-slate-900 text-white dark:bg-white dark:text-zinc-950 shadow-sm'
+          : 'vesper-ios-segmented-active text-slate-900 dark:text-white'
         : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100'
     }`;
 
@@ -469,7 +477,9 @@ export function PlayerInfoSheet({
             type="button"
             onClick={onClose}
             aria-label="Close audio and track controls"
-            className="vesper-glass-subtle flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-slate-700 dark:text-zinc-200 hover:opacity-85"
+            className={`${
+              isMaterial ? 'vesper-glass-subtle' : 'vesper-liquid-btn'
+            } flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-slate-700 dark:text-zinc-200 hover:opacity-85`}
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -480,7 +490,9 @@ export function PlayerInfoSheet({
           <div
             role="tablist"
             aria-label="Player options and track details"
-            className="vesper-glass-subtle grid grid-cols-5 gap-1 rounded-2xl p-1"
+            className={`${
+              isMaterial ? 'vesper-glass-subtle rounded-2xl' : 'vesper-ios-segmented rounded-full'
+            } grid grid-cols-5 gap-1 p-1`}
           >
             <button
               type="button"
@@ -566,7 +578,7 @@ export function PlayerInfoSheet({
             <div className="space-y-4">
               {/* CUE Chapters (when available for active album/track) */}
               {chapters.length > 0 && (
-                <div className="vesper-glass-subtle rounded-2xl p-3.5 space-y-2">
+                <div className={`${isMaterial ? 'vesper-glass-subtle' : 'vesper-glass-inset'} rounded-2xl p-3.5 space-y-2`}>
                   <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-zinc-100">
                     <Bookmark className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
                     <span>CUE Chapters ({chapters.length})</span>
@@ -587,13 +599,17 @@ export function PlayerInfoSheet({
                             active
                               ? isMaterial
                                 ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
-                                : { backgroundColor: accentColor, color: accentInkColor }
+                                : { ['--vesper-btn-tint' as string]: accentColor, color: accentInkColor }
                               : undefined
                           }
-                          className={`min-h-[34px] rounded-xl px-2.5 py-1 text-left text-xs font-medium transition-colors ${
+                          className={`min-h-[34px] rounded-full px-3 py-1 text-left text-xs font-medium transition-all ${
                             active
-                              ? ''
-                              : 'bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] text-slate-700 dark:text-zinc-300 border border-slate-200/80 dark:border-white/[0.08]'
+                              ? isMaterial
+                                ? ''
+                                : 'vesper-liquid-btn-accent'
+                              : isMaterial
+                              ? 'bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] text-slate-700 dark:text-zinc-300 border border-slate-200/80 dark:border-white/[0.08]'
+                              : 'vesper-liquid-pill text-slate-700 dark:text-zinc-200'
                           }`}
                         >
                           <span className="font-mono opacity-75 mr-1">{formatDuration(ch.startSec)}</span>
@@ -606,7 +622,7 @@ export function PlayerInfoSheet({
               )}
 
               {/* Phone System EQ & App EQ Bypass */}
-              <div className="vesper-glass-subtle rounded-2xl p-3.5 space-y-3">
+              <div className={`${isMaterial ? 'vesper-glass-subtle' : 'vesper-glass-inset'} rounded-2xl p-3.5 space-y-3`}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="min-w-0">
                     <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-zinc-100">
@@ -638,9 +654,11 @@ export function PlayerInfoSheet({
                       style={
                         isMaterial
                           ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
-                          : { backgroundColor: accentColor, color: accentInkColor }
+                          : { ['--vesper-btn-tint' as string]: accentColor, color: accentInkColor }
                       }
-                      className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl px-3 text-xs font-semibold hover:opacity-90"
+                      className={`inline-flex min-h-[34px] items-center gap-1.5 px-3 text-xs font-semibold ${
+                        isMaterial ? 'rounded-xl hover:opacity-90' : 'vesper-liquid-btn-accent rounded-full'
+                      }`}
                     >
                       <Sliders className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>Open Phone EQ</span>
@@ -651,7 +669,11 @@ export function PlayerInfoSheet({
                         onClose();
                         onOpenEqualizerPanel();
                       }}
-                      className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-slate-200/80 dark:border-white/[0.1] bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] px-3 text-xs font-semibold text-slate-800 dark:text-zinc-100"
+                      className={`inline-flex min-h-[34px] items-center gap-1.5 px-3 text-xs font-semibold text-slate-800 dark:text-zinc-100 ${
+                        isMaterial
+                          ? 'rounded-xl border border-slate-200/80 dark:border-white/[0.1] bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1]'
+                          : 'vesper-liquid-btn rounded-full'
+                      }`}
                     >
                       <span>App EQ</span>
                     </button>
@@ -683,13 +705,19 @@ export function PlayerInfoSheet({
                         phoneEqOnly
                           ? isMaterial
                             ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
-                            : { backgroundColor: accentColor, color: accentInkColor }
+                            : { ['--vesper-btn-tint' as string]: accentColor, color: accentInkColor }
                           : undefined
                       }
-                      className={`min-h-[34px] min-w-[76px] shrink-0 rounded-xl px-2.5 text-xs font-semibold transition-colors ${
+                      className={`min-h-[34px] min-w-[76px] shrink-0 px-3 text-xs font-semibold transition-all ${
+                        isMaterial ? 'rounded-xl' : 'rounded-full'
+                      } ${
                         phoneEqOnly
-                          ? ''
-                          : 'border border-slate-200/80 dark:border-white/[0.08] bg-slate-900/[0.045] dark:bg-white/[0.06] text-slate-700 dark:text-zinc-300'
+                          ? isMaterial
+                            ? ''
+                            : 'vesper-liquid-btn-accent'
+                          : isMaterial
+                          ? 'border border-slate-200/80 dark:border-white/[0.08] bg-slate-900/[0.045] dark:bg-white/[0.06] text-slate-700 dark:text-zinc-300'
+                          : 'vesper-liquid-btn text-slate-700 dark:text-zinc-200'
                       }`}
                     >
                       {phoneEqOnly ? 'Phone EQ' : 'App EQ'}
@@ -705,7 +733,7 @@ export function PlayerInfoSheet({
               </div>
 
               {/* Playback Speed */}
-              <div className="vesper-glass-subtle rounded-2xl p-3.5 space-y-3">
+              <div className={`${isMaterial ? 'vesper-glass-subtle' : 'vesper-glass-inset'} rounded-2xl p-3.5 space-y-3`}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-zinc-100">
                     <Gauge className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
@@ -733,13 +761,19 @@ export function PlayerInfoSheet({
                             active
                               ? isMaterial
                                 ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
-                                : { backgroundColor: accentColor, color: accentInkColor }
+                                : { ['--vesper-btn-tint' as string]: accentColor, color: accentInkColor }
                               : undefined
                           }
-                          className={`min-h-[34px] rounded-lg px-2.5 font-mono text-xs font-semibold ${
+                          className={`min-h-[34px] px-2.5 font-mono text-xs font-semibold ${
+                            isMaterial ? 'rounded-lg' : 'rounded-full'
+                          } ${
                             active
-                              ? ''
-                              : 'bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] text-slate-700 dark:text-zinc-300 border border-slate-200/80 dark:border-white/[0.08]'
+                              ? isMaterial
+                                ? ''
+                                : 'vesper-liquid-btn-accent'
+                              : isMaterial
+                              ? 'bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] text-slate-700 dark:text-zinc-300 border border-slate-200/80 dark:border-white/[0.08]'
+                              : 'vesper-liquid-pill text-slate-700 dark:text-zinc-200'
                           }`}
                         >
                           {spd}x
@@ -770,7 +804,7 @@ export function PlayerInfoSheet({
 
               {/* Slowed + Reverb, Pitch Shift & Room Acoustics */}
               {onUpdateDsp && (
-                <div className="vesper-glass-subtle rounded-2xl p-3.5 space-y-3">
+                <div className={`${isMaterial ? 'vesper-glass-subtle' : 'vesper-glass-inset'} rounded-2xl p-3.5 space-y-3`}>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-zinc-100">
                       <Music2 className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
@@ -800,13 +834,19 @@ export function PlayerInfoSheet({
                         dsp.reverbPreset === 'slowed-reverb' && dsp.playbackSpeed <= 0.9
                           ? isMaterial
                             ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
-                            : { backgroundColor: accentColor, color: accentInkColor }
+                            : { ['--vesper-btn-tint' as string]: accentColor, color: accentInkColor }
                           : undefined
                       }
-                      className={`min-h-[36px] rounded-xl px-2 text-xs font-semibold transition-colors ${
+                      className={`min-h-[36px] px-2 text-xs font-semibold transition-all ${
+                        isMaterial ? 'rounded-xl' : 'rounded-full'
+                      } ${
                         dsp.reverbPreset === 'slowed-reverb' && dsp.playbackSpeed <= 0.9
-                          ? ''
-                          : 'border border-slate-200/80 dark:border-white/[0.08] bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] text-slate-800 dark:text-zinc-200'
+                          ? isMaterial
+                            ? ''
+                            : 'vesper-liquid-btn-accent'
+                          : isMaterial
+                          ? 'border border-slate-200/80 dark:border-white/[0.08] bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] text-slate-800 dark:text-zinc-200'
+                          : 'vesper-liquid-btn text-slate-800 dark:text-zinc-100'
                       }`}
                     >
                       Slowed + Reverb
@@ -826,13 +866,19 @@ export function PlayerInfoSheet({
                         dsp.playbackSpeed >= 1.15 && (dsp.pitchSemitones ?? 0) >= 2.5
                           ? isMaterial
                             ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
-                            : { backgroundColor: accentColor, color: accentInkColor }
+                            : { ['--vesper-btn-tint' as string]: accentColor, color: accentInkColor }
                           : undefined
                       }
-                      className={`min-h-[36px] rounded-xl px-2 text-xs font-semibold transition-colors ${
+                      className={`min-h-[36px] px-2 text-xs font-semibold transition-all ${
+                        isMaterial ? 'rounded-xl' : 'rounded-full'
+                      } ${
                         dsp.playbackSpeed >= 1.15 && (dsp.pitchSemitones ?? 0) >= 2.5
-                          ? ''
-                          : 'border border-slate-200/80 dark:border-white/[0.08] bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] text-slate-800 dark:text-zinc-200'
+                          ? isMaterial
+                            ? ''
+                            : 'vesper-liquid-btn-accent'
+                          : isMaterial
+                          ? 'border border-slate-200/80 dark:border-white/[0.08] bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] text-slate-800 dark:text-zinc-200'
+                          : 'vesper-liquid-btn text-slate-800 dark:text-zinc-100'
                       }`}
                     >
                       Nightcore
@@ -847,7 +893,11 @@ export function PlayerInfoSheet({
                           reverbWetPct: 0,
                         })
                       }
-                      className="min-h-[36px] rounded-xl border border-slate-200/80 dark:border-white/[0.08] bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] px-2 text-xs font-semibold text-slate-700 dark:text-zinc-200"
+                      className={`min-h-[36px] px-2 text-xs font-semibold text-slate-700 dark:text-zinc-200 ${
+                        isMaterial
+                          ? 'rounded-xl border border-slate-200/80 dark:border-white/[0.08] bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1]'
+                          : 'vesper-liquid-btn rounded-full'
+                      }`}
                     >
                       Normal 1.0x
                     </button>
@@ -890,13 +940,19 @@ export function PlayerInfoSheet({
                               active
                                 ? isMaterial
                                   ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
-                                  : { backgroundColor: accentColor, color: accentInkColor }
+                                  : { ['--vesper-btn-tint' as string]: accentColor, color: accentInkColor }
                                 : undefined
                             }
-                            className={`min-h-[30px] flex-1 rounded-lg font-mono text-[11px] font-semibold ${
+                            className={`min-h-[30px] flex-1 font-mono text-[11px] font-semibold ${
+                              isMaterial ? 'rounded-lg' : 'rounded-full'
+                            } ${
                               active
-                                ? ''
-                                : 'bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] text-slate-600 dark:text-zinc-300 border border-slate-200/80 dark:border-white/[0.08]'
+                                ? isMaterial
+                                  ? ''
+                                  : 'vesper-liquid-btn-accent'
+                                : isMaterial
+                                ? 'bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] text-slate-600 dark:text-zinc-300 border border-slate-200/80 dark:border-white/[0.08]'
+                                : 'vesper-liquid-pill text-slate-600 dark:text-zinc-200'
                             }`}
                           >
                             {st > 0 ? `+${st}` : st}
@@ -951,13 +1007,19 @@ export function PlayerInfoSheet({
                               active
                                 ? isMaterial
                                   ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
-                                  : { backgroundColor: accentColor, color: accentInkColor }
+                                  : { ['--vesper-btn-tint' as string]: accentColor, color: accentInkColor }
                                 : undefined
                             }
-                            className={`min-h-[32px] flex-1 rounded-lg px-2 text-[11px] font-semibold ${
+                            className={`min-h-[32px] flex-1 px-2 text-[11px] font-semibold ${
+                              isMaterial ? 'rounded-lg' : 'rounded-full'
+                            } ${
                               active
-                                ? ''
-                                : 'bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] text-slate-700 dark:text-zinc-300 border border-slate-200/80 dark:border-white/[0.08]'
+                                ? isMaterial
+                                  ? ''
+                                  : 'vesper-liquid-btn-accent'
+                                : isMaterial
+                                ? 'bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] text-slate-700 dark:text-zinc-300 border border-slate-200/80 dark:border-white/[0.08]'
+                                : 'vesper-liquid-pill text-slate-700 dark:text-zinc-200'
                             }`}
                           >
                             {room.label}
@@ -991,7 +1053,7 @@ export function PlayerInfoSheet({
               )}
 
               {/* Sleep Timer */}
-              <div className="vesper-glass-subtle rounded-2xl p-3.5 space-y-2.5">
+              <div className={`${isMaterial ? 'vesper-glass-subtle' : 'vesper-glass-inset'} rounded-2xl p-3.5 space-y-2.5`}>
                 <div className="flex items-center justify-between text-xs font-semibold text-slate-800 dark:text-zinc-100">
                   <span className="inline-flex items-center gap-1.5">
                     <Clock className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
@@ -1020,13 +1082,19 @@ export function PlayerInfoSheet({
                           active
                             ? isMaterial
                               ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
-                              : { backgroundColor: accentColor, color: accentInkColor }
+                              : { ['--vesper-btn-tint' as string]: accentColor, color: accentInkColor }
                             : undefined
                         }
-                        className={`min-h-[36px] rounded-xl px-2.5 font-mono text-xs font-semibold ${
+                        className={`min-h-[36px] px-3 font-mono text-xs font-semibold ${
+                          isMaterial ? 'rounded-xl' : 'rounded-full'
+                        } ${
                           active
-                            ? ''
-                            : 'bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] text-slate-700 dark:text-zinc-300 border border-slate-200/80 dark:border-white/[0.08]'
+                            ? isMaterial
+                              ? ''
+                              : 'vesper-liquid-btn-accent'
+                            : isMaterial
+                            ? 'bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] text-slate-700 dark:text-zinc-300 border border-slate-200/80 dark:border-white/[0.08]'
+                            : 'vesper-liquid-pill text-slate-700 dark:text-zinc-200'
                         }`}
                       >
                         {mins === null ? 'Off' : `${mins}m`}
@@ -1044,13 +1112,19 @@ export function PlayerInfoSheet({
                       librarySettings.sleepAfterCurrentTrack
                         ? isMaterial
                           ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
-                          : { backgroundColor: accentColor, color: accentInkColor }
+                          : { ['--vesper-btn-tint' as string]: accentColor, color: accentInkColor }
                         : undefined
                     }
-                    className={`min-h-[36px] rounded-xl px-3 text-xs font-semibold ${
+                    className={`min-h-[36px] px-3.5 text-xs font-semibold ${
+                      isMaterial ? 'rounded-xl' : 'rounded-full'
+                    } ${
                       librarySettings.sleepAfterCurrentTrack
-                        ? ''
-                        : 'bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] text-slate-700 dark:text-zinc-300 border border-slate-200/80 dark:border-white/[0.08]'
+                        ? isMaterial
+                          ? ''
+                          : 'vesper-liquid-btn-accent'
+                        : isMaterial
+                        ? 'bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] text-slate-700 dark:text-zinc-300 border border-slate-200/80 dark:border-white/[0.08]'
+                        : 'vesper-liquid-pill text-slate-700 dark:text-zinc-200'
                     }`}
                   >
                     After Track
@@ -1074,13 +1148,19 @@ export function PlayerInfoSheet({
                             active
                               ? isMaterial
                                 ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
-                                : { backgroundColor: accentColor, color: accentInkColor }
+                                : { ['--vesper-btn-tint' as string]: accentColor, color: accentInkColor }
                               : undefined
                           }
-                          className={`min-h-[32px] rounded-lg px-2.5 font-mono text-[11px] font-semibold ${
+                          className={`min-h-[32px] px-2.5 font-mono text-[11px] font-semibold ${
+                            isMaterial ? 'rounded-lg' : 'rounded-full'
+                          } ${
                             active
-                              ? ''
-                              : 'bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] text-slate-600 dark:text-zinc-300 border border-slate-200/80 dark:border-white/[0.08]'
+                              ? isMaterial
+                                ? ''
+                                : 'vesper-liquid-btn-accent'
+                              : isMaterial
+                              ? 'bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] text-slate-600 dark:text-zinc-300 border border-slate-200/80 dark:border-white/[0.08]'
+                              : 'vesper-liquid-pill text-slate-600 dark:text-zinc-200'
                           }`}
                         >
                           {fadeSec === 0 ? 'Instant' : `${fadeSec}s`}
@@ -1092,7 +1172,7 @@ export function PlayerInfoSheet({
               </div>
 
               {/* A-B Loop */}
-              <div className="vesper-glass-subtle flex flex-wrap items-center justify-between gap-2 rounded-2xl px-4 py-3 text-xs">
+              <div className={`${isMaterial ? 'vesper-glass-subtle' : 'vesper-glass-inset'} flex flex-wrap items-center justify-between gap-2 rounded-2xl px-4 py-3 text-xs`}>
                 <div className="font-semibold text-slate-800 dark:text-zinc-100">
                   A-B Loop{' '}
                   <span className="ml-2 font-mono font-normal tabular-nums text-slate-500 dark:text-zinc-400">
@@ -1109,13 +1189,19 @@ export function PlayerInfoSheet({
                       abRepeat.aSec !== null
                         ? isMaterial
                           ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
-                          : { backgroundColor: accentColor, color: accentInkColor }
+                          : { ['--vesper-btn-tint' as string]: accentColor, color: accentInkColor }
                         : undefined
                     }
-                    className={`min-h-[36px] rounded-lg px-3 font-mono text-xs font-semibold ${
+                    className={`min-h-[36px] px-3.5 font-mono text-xs font-semibold ${
+                      isMaterial ? 'rounded-lg' : 'rounded-full'
+                    } ${
                       abRepeat.aSec !== null
-                        ? ''
-                        : 'bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.08] dark:hover:bg-white/[0.12] text-slate-700 dark:text-zinc-200 border border-slate-200/80 dark:border-white/[0.08]'
+                        ? isMaterial
+                          ? ''
+                          : 'vesper-liquid-btn-accent'
+                        : isMaterial
+                        ? 'bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.08] dark:hover:bg-white/[0.12] text-slate-700 dark:text-zinc-200 border border-slate-200/80 dark:border-white/[0.08]'
+                        : 'vesper-liquid-btn text-slate-700 dark:text-zinc-200'
                     }`}
                   >
                     Set A
@@ -1127,13 +1213,19 @@ export function PlayerInfoSheet({
                       abRepeat.bSec !== null
                         ? isMaterial
                           ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
-                          : { backgroundColor: accentColor, color: accentInkColor }
+                          : { ['--vesper-btn-tint' as string]: accentColor, color: accentInkColor }
                         : undefined
                     }
-                    className={`min-h-[36px] rounded-lg px-3 font-mono text-xs font-semibold ${
+                    className={`min-h-[36px] px-3.5 font-mono text-xs font-semibold ${
+                      isMaterial ? 'rounded-lg' : 'rounded-full'
+                    } ${
                       abRepeat.bSec !== null
-                        ? ''
-                        : 'bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.08] dark:hover:bg-white/[0.12] text-slate-700 dark:text-zinc-200 border border-slate-200/80 dark:border-white/[0.08]'
+                        ? isMaterial
+                          ? ''
+                          : 'vesper-liquid-btn-accent'
+                        : isMaterial
+                        ? 'bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.08] dark:hover:bg-white/[0.12] text-slate-700 dark:text-zinc-200 border border-slate-200/80 dark:border-white/[0.08]'
+                        : 'vesper-liquid-btn text-slate-700 dark:text-zinc-200'
                     }`}
                   >
                     Set B
@@ -1143,7 +1235,9 @@ export function PlayerInfoSheet({
                       type="button"
                       onClick={() => onSetAbPoint('clear')}
                       aria-label="Clear A-B loop"
-                      className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 dark:text-zinc-400 hover:bg-white/40 dark:hover:bg-white/[0.1]"
+                      className={`${
+                        isMaterial ? 'rounded-lg hover:bg-white/40 dark:hover:bg-white/[0.1]' : 'vesper-liquid-btn rounded-full'
+                      } flex h-9 w-9 items-center justify-center text-slate-500 dark:text-zinc-300`}
                     >
                       <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
@@ -1153,7 +1247,7 @@ export function PlayerInfoSheet({
 
               {/* Quick Listening Modes: Radio, Karaoke & Pocket Lock */}
               {(onStartRadio || onToggleVocalRemover || onOpenPocketGuard) && (
-                <div className="vesper-glass-subtle rounded-2xl p-3.5 space-y-2.5">
+                <div className={`${isMaterial ? 'vesper-glass-subtle' : 'vesper-glass-inset'} rounded-2xl p-3.5 space-y-2.5`}>
                   <div className="text-xs font-semibold text-slate-800 dark:text-zinc-100">
                     Smart Modes
                   </div>
@@ -1165,7 +1259,11 @@ export function PlayerInfoSheet({
                           onStartRadio(track);
                           onClose();
                         }}
-                        className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-slate-200/80 dark:border-white/[0.1] bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] px-3 text-xs font-semibold text-slate-800 dark:text-zinc-100"
+                        className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 px-3 text-xs font-semibold text-slate-800 dark:text-zinc-100 ${
+                          isMaterial
+                            ? 'rounded-xl border border-slate-200/80 dark:border-white/[0.1] bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1]'
+                            : 'vesper-liquid-btn rounded-full'
+                        }`}
                       >
                         <Radio className="h-3.5 w-3.5 shrink-0" style={{ color: accentColor }} aria-hidden="true" />
                         <span>Similar Radio</span>
@@ -1181,13 +1279,17 @@ export function PlayerInfoSheet({
                           dsp.vocalRemoverEnabled
                             ? isMaterial
                               ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
-                              : { backgroundColor: accentColor, color: accentInkColor }
+                              : { ['--vesper-btn-tint' as string]: accentColor, color: accentInkColor }
                             : undefined
                         }
-                        className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition-colors ${
-                          dsp.vocalRemoverEnabled
-                            ? ''
-                            : 'border border-slate-200/80 dark:border-white/[0.1] bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] text-slate-800 dark:text-zinc-100'
+                        className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 px-3 text-xs font-semibold transition-colors ${
+                          isMaterial
+                            ? dsp.vocalRemoverEnabled
+                              ? 'rounded-xl'
+                              : 'rounded-xl border border-slate-200/80 dark:border-white/[0.1] bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] text-slate-800 dark:text-zinc-100'
+                            : dsp.vocalRemoverEnabled
+                            ? 'vesper-liquid-btn-accent rounded-full'
+                            : 'vesper-liquid-btn rounded-full text-slate-800 dark:text-zinc-100'
                         }`}
                       >
                         <Mic2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -1202,7 +1304,11 @@ export function PlayerInfoSheet({
                           onClose();
                           onOpenPocketGuard();
                         }}
-                        className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-slate-200/80 dark:border-white/[0.1] bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] px-3 text-xs font-semibold text-slate-800 dark:text-zinc-100"
+                        className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 px-3 text-xs font-semibold text-slate-800 dark:text-zinc-100 ${
+                          isMaterial
+                            ? 'rounded-xl border border-slate-200/80 dark:border-white/[0.1] bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1]'
+                            : 'vesper-liquid-btn rounded-full'
+                        }`}
                       >
                         <Shield className="h-3.5 w-3.5 shrink-0" style={{ color: accentColor }} aria-hidden="true" />
                         <span>Pocket Lock</span>
@@ -1214,7 +1320,7 @@ export function PlayerInfoSheet({
 
               {/* Offline Ambient Soundscape Layer */}
               {onUpdateAmbientSound && (
-                <div className="vesper-glass-subtle rounded-2xl p-3.5 space-y-2.5">
+                <div className={`${isMaterial ? 'vesper-glass-subtle' : 'vesper-glass-inset'} rounded-2xl p-3.5 space-y-2.5`}>
                   <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-800 dark:text-zinc-100">
                     <span className="inline-flex items-center gap-1.5">
                       <Waves className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
@@ -1248,13 +1354,17 @@ export function PlayerInfoSheet({
                             active
                               ? isMaterial
                                 ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
-                                : { backgroundColor: accentColor, color: accentInkColor }
+                                : { ['--vesper-btn-tint' as string]: accentColor, color: accentInkColor }
                               : undefined
                           }
-                          className={`min-h-[34px] rounded-xl px-2.5 text-xs font-semibold ${
-                            active
-                              ? ''
-                              : 'bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] text-slate-700 dark:text-zinc-300 border border-slate-200/80 dark:border-white/[0.08]'
+                          className={`min-h-[34px] px-2.5 text-xs font-semibold ${
+                            isMaterial
+                              ? active
+                                ? 'rounded-xl'
+                                : 'rounded-xl bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] text-slate-700 dark:text-zinc-300 border border-slate-200/80 dark:border-white/[0.08]'
+                              : active
+                              ? 'vesper-liquid-btn-accent rounded-full'
+                              : 'vesper-liquid-btn rounded-full text-slate-700 dark:text-zinc-200'
                           }`}
                         >
                           {opt.label}
@@ -1301,13 +1411,17 @@ export function PlayerInfoSheet({
                                   active
                                     ? isMaterial
                                       ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
-                                      : { backgroundColor: accentColor, color: accentInkColor }
+                                      : { ['--vesper-btn-tint' as string]: accentColor, color: accentInkColor }
                                     : undefined
                                 }
-                                className={`min-h-[28px] rounded-lg px-2 text-[10px] font-semibold ${
-                                  active
-                                    ? ''
-                                    : 'bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] text-slate-700 dark:text-zinc-300 border border-slate-200/80 dark:border-white/[0.08]'
+                                className={`min-h-[28px] px-2.5 text-[10px] font-semibold ${
+                                  isMaterial
+                                    ? active
+                                      ? 'rounded-lg'
+                                      : 'rounded-lg bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] text-slate-700 dark:text-zinc-300 border border-slate-200/80 dark:border-white/[0.08]'
+                                    : active
+                                    ? 'vesper-liquid-btn-accent rounded-full'
+                                    : 'vesper-liquid-btn rounded-full text-slate-700 dark:text-zinc-200'
                                 }`}
                               >
                                 {tone.label}
@@ -1323,7 +1437,7 @@ export function PlayerInfoSheet({
 
               {/* 9b. Per-Track Timestamp Bookmarks */}
               {onAddBookmark && (
-                <div className="vesper-glass-subtle rounded-2xl px-4 py-3 space-y-2.5">
+                <div className={`${isMaterial ? 'vesper-glass-subtle' : 'vesper-glass-inset'} rounded-2xl px-4 py-3 space-y-2.5`}>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <Bookmark className="h-4 w-4 shrink-0" style={{ color: accentColor }} aria-hidden="true" />
@@ -1343,9 +1457,11 @@ export function PlayerInfoSheet({
                       style={
                         isMaterial
                           ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
-                          : { backgroundColor: accentColor, color: accentInkColor }
+                          : { ['--vesper-btn-tint' as string]: accentColor, color: accentInkColor }
                       }
-                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3 text-xs font-semibold hover:opacity-90"
+                      className={`inline-flex min-h-[40px] items-center gap-1.5 px-3.5 text-xs font-semibold hover:opacity-90 ${
+                        isMaterial ? 'rounded-xl' : 'vesper-liquid-btn-accent rounded-full'
+                      }`}
                     >
                       <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                       <span className="tabular-nums">Pin {formatDuration(effectiveTimeSec)}</span>
@@ -1365,7 +1481,11 @@ export function PlayerInfoSheet({
                         }
                       }}
                       placeholder="Optional note (e.g., Guitar solo, Drop, Vocal chorus)"
-                      className="min-w-0 flex-1 rounded-xl border border-slate-200/80 dark:border-white/[0.1] bg-white/60 dark:bg-white/[0.05] px-3 py-2 text-xs text-slate-800 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-amber-400/60"
+                      className={`min-w-0 flex-1 rounded-xl px-3 py-2 text-xs text-slate-800 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:outline-none ${
+                        isMaterial
+                          ? 'border border-slate-200/80 dark:border-white/[0.1] bg-white/60 dark:bg-white/[0.05] focus:ring-2 focus:ring-amber-400/60'
+                          : 'vesper-glass-input'
+                      }`}
                     />
                   </div>
 
@@ -1374,7 +1494,11 @@ export function PlayerInfoSheet({
                       {bookmarks.map((bm) => (
                         <div
                           key={bm.id}
-                          className="flex items-center justify-between gap-2 rounded-xl border border-slate-200/70 dark:border-white/[0.08] bg-slate-900/[0.03] dark:bg-white/[0.04] px-2.5 py-1.5"
+                          className={`flex items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 ${
+                            isMaterial
+                              ? 'border border-slate-200/70 dark:border-white/[0.08] bg-slate-900/[0.03] dark:bg-white/[0.04]'
+                              : 'vesper-glass-inset'
+                          }`}
                         >
                           <button
                             type="button"
@@ -1409,7 +1533,7 @@ export function PlayerInfoSheet({
               )}
 
               {/* 10. Rating & Tag Editor */}
-              <div className="vesper-glass-subtle flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3">
+              <div className={`${isMaterial ? 'vesper-glass-subtle' : 'vesper-glass-inset'} flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3`}>
                 <div className="flex items-center gap-1" aria-label="Track rating">
                   <span className="text-xs font-semibold text-slate-800 dark:text-zinc-100 mr-1.5">
                     Rating
@@ -1444,7 +1568,11 @@ export function PlayerInfoSheet({
                         onClose();
                         onCutRingtone(track);
                       }}
-                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-slate-200/80 dark:border-white/[0.1] bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] px-3 text-xs font-semibold text-slate-800 dark:text-zinc-100"
+                      className={`inline-flex min-h-[36px] items-center gap-1.5 px-3 text-xs font-semibold text-slate-800 dark:text-zinc-100 ${
+                        isMaterial
+                          ? 'rounded-xl border border-slate-200/80 dark:border-white/[0.1] bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1]'
+                          : 'vesper-liquid-btn rounded-full'
+                      }`}
                     >
                       <Scissors className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
                       <span>Cut Ringtone</span>
@@ -1457,7 +1585,11 @@ export function PlayerInfoSheet({
                         onClose();
                         onOpenAbxTest();
                       }}
-                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-slate-200/80 dark:border-white/[0.1] bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] px-3 text-xs font-semibold text-slate-800 dark:text-zinc-100"
+                      className={`inline-flex min-h-[36px] items-center gap-1.5 px-3 text-xs font-semibold text-slate-800 dark:text-zinc-100 ${
+                        isMaterial
+                          ? 'rounded-xl border border-slate-200/80 dark:border-white/[0.1] bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1]'
+                          : 'vesper-liquid-btn rounded-full'
+                      }`}
                     >
                       <FlaskConical className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
                       <span>ABX Test</span>
@@ -1466,7 +1598,11 @@ export function PlayerInfoSheet({
                   <button
                     type="button"
                     onClick={() => setActiveTab('tags')}
-                    className="min-h-[36px] rounded-xl border border-slate-200/80 dark:border-white/[0.1] bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1] px-3 text-xs font-semibold text-slate-800 dark:text-zinc-100"
+                    className={`min-h-[36px] px-3 text-xs font-semibold text-slate-800 dark:text-zinc-100 ${
+                      isMaterial
+                        ? 'rounded-xl border border-slate-200/80 dark:border-white/[0.1] bg-slate-900/[0.045] hover:bg-slate-900/[0.08] dark:bg-white/[0.06] dark:hover:bg-white/[0.1]'
+                        : 'vesper-liquid-btn rounded-full'
+                    }`}
                   >
                     File Info
                   </button>
@@ -1479,9 +1615,11 @@ export function PlayerInfoSheet({
                     style={
                       isMaterial
                         ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
-                        : { backgroundColor: accentColor, color: accentInkColor }
+                        : { ['--vesper-btn-tint' as string]: accentColor, color: accentInkColor }
                     }
-                    className="min-h-[36px] rounded-xl px-3 text-xs font-semibold hover:opacity-90"
+                    className={`min-h-[36px] px-3.5 text-xs font-semibold hover:opacity-90 ${
+                      isMaterial ? 'rounded-xl' : 'vesper-liquid-btn-accent rounded-full'
+                    }`}
                   >
                     Edit Tags
                   </button>
@@ -1495,7 +1633,7 @@ export function PlayerInfoSheet({
               <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
                 <div className="flex items-center gap-2">
                   {lyrics.length > 0 && (
-                    <div className="vesper-glass-subtle flex items-center gap-1 rounded-xl px-2 py-1">
+                    <div className={`${isMaterial ? 'vesper-glass-subtle rounded-xl' : 'vesper-liquid-pill'} flex items-center gap-1 px-2 py-1`}>
                       <button
                         type="button"
                         onClick={() => onAdjustLyricsOffset(track.id, -500)}
@@ -1533,13 +1671,17 @@ export function PlayerInfoSheet({
                         dsp.vocalRemoverEnabled
                           ? isMaterial
                             ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
-                            : { backgroundColor: accentColor, color: accentInkColor }
+                            : { ['--vesper-btn-tint' as string]: accentColor, color: accentInkColor }
                           : undefined
                       }
-                      className={`inline-flex min-h-[36px] items-center gap-1 rounded-xl px-2.5 text-xs font-semibold transition-colors ${
-                        dsp.vocalRemoverEnabled
-                          ? ''
-                          : 'vesper-glass-subtle text-slate-700 dark:text-zinc-200 hover:bg-white/80 dark:hover:bg-white/[0.12]'
+                      className={`inline-flex min-h-[36px] items-center gap-1 px-3 text-xs font-semibold transition-colors ${
+                        isMaterial
+                          ? dsp.vocalRemoverEnabled
+                            ? 'rounded-xl'
+                            : 'vesper-glass-subtle rounded-xl text-slate-700 dark:text-zinc-200 hover:bg-white/80 dark:hover:bg-white/[0.12]'
+                          : dsp.vocalRemoverEnabled
+                          ? 'vesper-liquid-btn-accent rounded-full'
+                          : 'vesper-liquid-btn rounded-full text-slate-700 dark:text-zinc-200'
                       }`}
                     >
                       <Mic2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1551,7 +1693,11 @@ export function PlayerInfoSheet({
                       type="button"
                       onClick={onOpenSyncLyrics}
                       title="Open LRC Sync Maker"
-                      className="vesper-glass-subtle inline-flex min-h-[36px] items-center gap-1 rounded-xl px-2.5 text-xs font-medium text-slate-700 dark:text-zinc-200 hover:bg-white/80 dark:hover:bg-white/[0.12]"
+                      className={`inline-flex min-h-[36px] items-center gap-1 px-3 text-xs font-medium text-slate-700 dark:text-zinc-200 ${
+                        isMaterial
+                          ? 'vesper-glass-subtle rounded-xl hover:bg-white/80 dark:hover:bg-white/[0.12]'
+                          : 'vesper-liquid-btn rounded-full'
+                      }`}
                     >
                       <Mic2 className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>Sync Maker</span>
@@ -1562,7 +1708,11 @@ export function PlayerInfoSheet({
                       type="button"
                       onClick={onOpenShareCard}
                       title="Share Lyric Poster Card"
-                      className="vesper-glass-subtle inline-flex min-h-[36px] items-center gap-1 rounded-xl px-2.5 text-xs font-medium text-slate-700 dark:text-zinc-200 hover:bg-white/80 dark:hover:bg-white/[0.12]"
+                      className={`inline-flex min-h-[36px] items-center gap-1 px-3 text-xs font-medium text-slate-700 dark:text-zinc-200 ${
+                        isMaterial
+                          ? 'vesper-glass-subtle rounded-xl hover:bg-white/80 dark:hover:bg-white/[0.12]'
+                          : 'vesper-liquid-btn rounded-full'
+                      }`}
                     >
                       <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>Share</span>
@@ -1573,7 +1723,11 @@ export function PlayerInfoSheet({
                       type="button"
                       onClick={handleSaveLrcFile}
                       title="Export .lrc file for offline playback"
-                      className="vesper-glass-subtle inline-flex min-h-[36px] items-center gap-1 rounded-xl px-2.5 text-xs font-medium text-slate-700 dark:text-zinc-200 hover:bg-white/80 dark:hover:bg-white/[0.12]"
+                      className={`inline-flex min-h-[36px] items-center gap-1 px-3 text-xs font-medium text-slate-700 dark:text-zinc-200 ${
+                        isMaterial
+                          ? 'vesper-glass-subtle rounded-xl hover:bg-white/80 dark:hover:bg-white/[0.12]'
+                          : 'vesper-liquid-btn rounded-full'
+                      }`}
                     >
                       <Download className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>Save .lrc</span>
@@ -1584,7 +1738,11 @@ export function PlayerInfoSheet({
                     disabled={isFetchingOnlineLyrics}
                     onClick={() => onFetchOnlineLyrics(track, true)}
                     title="Fetch lyrics online"
-                    className="vesper-glass-subtle inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-2.5 text-xs font-medium text-slate-700 dark:text-zinc-200 hover:bg-white/80 dark:hover:bg-white/[0.12] disabled:opacity-50"
+                    className={`inline-flex min-h-[36px] items-center gap-1.5 px-3 text-xs font-medium text-slate-700 dark:text-zinc-200 disabled:opacity-50 ${
+                      isMaterial
+                        ? 'vesper-glass-subtle rounded-xl hover:bg-white/80 dark:hover:bg-white/[0.12]'
+                        : 'vesper-liquid-btn rounded-full'
+                    }`}
                   >
                     {isFetchingOnlineLyrics ? (
                       <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -1602,9 +1760,11 @@ export function PlayerInfoSheet({
                     style={
                       isMaterial
                         ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
-                        : { backgroundColor: accentColor, color: accentInkColor }
+                        : { ['--vesper-btn-tint' as string]: accentColor, color: accentInkColor }
                     }
-                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-3 text-xs font-semibold shadow-sm hover:opacity-90"
+                    className={`inline-flex min-h-[36px] items-center gap-1.5 px-3.5 text-xs font-semibold shadow-sm hover:opacity-90 ${
+                      isMaterial ? 'rounded-xl' : 'vesper-liquid-btn-accent rounded-full'
+                    }`}
                   >
                     <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Full</span>
@@ -1724,7 +1884,11 @@ export function PlayerInfoSheet({
                         onSaveQueueAsPlaylist(label);
                         setQueueSavedNotice(`Saved ${queue.length} tracks as "${label}"`);
                       }}
-                      className="inline-flex min-h-[34px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold bg-slate-100 hover:bg-slate-200/80 dark:bg-white/[0.06] dark:hover:bg-white/[0.12] text-slate-700 dark:text-zinc-200"
+                      className={`inline-flex min-h-[34px] items-center gap-1 px-3 text-[11px] font-semibold text-slate-700 dark:text-zinc-200 ${
+                        isMaterial
+                          ? 'rounded-lg bg-slate-100 hover:bg-slate-200/80 dark:bg-white/[0.06] dark:hover:bg-white/[0.12]'
+                          : 'vesper-liquid-btn rounded-full'
+                      }`}
                     >
                       <ListMusic className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
                       <span>Save Queue</span>
@@ -1737,10 +1901,18 @@ export function PlayerInfoSheet({
                       aria-pressed={librarySettings.lockQueue}
                       style={
                         librarySettings.lockQueue
-                          ? { backgroundColor: `${accentColor}22`, color: accentColor }
+                          ? isMaterial
+                            ? { backgroundColor: `${accentColor}22`, color: accentColor }
+                            : { ['--vesper-btn-tint' as string]: accentColor, color: accentInkColor }
                           : undefined
                       }
-                      className="inline-flex min-h-[34px] items-center gap-1 rounded-full px-3 text-[11px] font-medium bg-slate-100 dark:bg-white/[0.06] text-slate-600 dark:text-zinc-300"
+                      className={`inline-flex min-h-[34px] items-center gap-1 rounded-full px-3 text-[11px] font-medium ${
+                        isMaterial
+                          ? 'bg-slate-100 dark:bg-white/[0.06] text-slate-600 dark:text-zinc-300'
+                          : librarySettings.lockQueue
+                          ? 'vesper-liquid-btn-accent'
+                          : 'vesper-liquid-btn text-slate-700 dark:text-zinc-200'
+                      }`}
                     >
                       {librarySettings.lockQueue ? (
                         <Lock className="h-3 w-3" aria-hidden="true" />
@@ -1753,6 +1925,47 @@ export function PlayerInfoSheet({
                   <span className="font-mono">{activeModeLabel}</span>
                 </div>
               </div>
+              {onStartMoodMix && (
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+                  <span className="inline-flex items-center gap-1 shrink-0 text-[11px] font-semibold text-slate-500 dark:text-zinc-400 pr-1">
+                    <Radio className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
+                    <span>Mood Mix</span>
+                  </span>
+                  {MOOD_MIX_MODES.map((m) => {
+                    const selected = activeMoodMixMode === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        disabled={librarySettings.lockQueue}
+                        onClick={() => {
+                          onStartMoodMix(m.id, track);
+                          setQueueSavedNotice(`${m.label} Mood Mix ready — BPM & energy blended`);
+                        }}
+                        aria-pressed={selected}
+                        style={
+                          selected
+                            ? isMaterial
+                              ? { backgroundColor: accentColor, color: accentInkColor }
+                              : { ['--vesper-btn-tint' as string]: accentColor, color: accentInkColor }
+                            : undefined
+                        }
+                        className={`inline-flex min-h-[34px] shrink-0 items-center px-3 rounded-full text-[11px] font-semibold transition-all disabled:opacity-40 ${
+                          selected
+                            ? isMaterial
+                              ? ''
+                              : 'vesper-liquid-btn-accent'
+                            : isMaterial
+                            ? 'bg-slate-100 dark:bg-white/[0.07] text-slate-700 dark:text-zinc-200 hover:opacity-90'
+                            : 'vesper-liquid-btn text-slate-700 dark:text-zinc-200'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
               {queueSavedNotice && (
                 <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-700 dark:text-emerald-300">
                   {queueSavedNotice}
@@ -1957,7 +2170,7 @@ export function PlayerInfoSheet({
                 compact
               />
 
-              <div className="vesper-glass-subtle rounded-2xl p-3 space-y-2.5">
+              <div className={`${isMaterial ? 'vesper-glass-subtle' : 'vesper-glass-inset'} rounded-2xl p-3 space-y-2.5`}>
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-zinc-100">
@@ -1972,8 +2185,14 @@ export function PlayerInfoSheet({
                     type="button"
                     disabled={spectralBusy}
                     onClick={() => void handleRunSpectralAudit()}
-                    style={{ backgroundColor: accentColor, color: accentInkColor }}
-                    className="min-h-[34px] shrink-0 rounded-xl px-3 text-xs font-semibold hover:opacity-90 disabled:opacity-50"
+                    style={
+                      isMaterial
+                        ? { backgroundColor: accentColor, color: accentInkColor }
+                        : { ['--vesper-btn-tint' as string]: accentColor, color: accentInkColor }
+                    }
+                    className={`min-h-[34px] shrink-0 px-3.5 text-xs font-semibold hover:opacity-90 disabled:opacity-50 ${
+                      isMaterial ? 'rounded-xl' : 'vesper-liquid-btn-accent rounded-full'
+                    }`}
                   >
                     {spectralBusy ? 'Scanning...' : spectralAnalysis ? 'Re-Scan' : 'Run Audit'}
                   </button>
@@ -2033,7 +2252,7 @@ export function PlayerInfoSheet({
                     >
                       {group} ({rows.length})
                     </div>
-                    <dl className="vesper-glass-subtle divide-y divide-slate-200/60 dark:divide-white/[0.06] rounded-2xl px-3 text-xs">
+                    <dl className={`${isMaterial ? 'vesper-glass-subtle' : 'vesper-glass-inset'} divide-y divide-slate-200/60 dark:divide-white/[0.06] rounded-2xl px-3 text-xs`}>
                       {rows.map((row, idx) => (
                         <div key={`${group}-${row.label}-${idx}`} className="flex items-start justify-between gap-3 py-2">
                           <dt className="text-slate-500 dark:text-zinc-400 shrink-0">{row.label}</dt>
@@ -2057,7 +2276,11 @@ export function PlayerInfoSheet({
                   onClose();
                   onEditTags(track);
                 }}
-                className="vesper-glass-subtle w-full min-h-[42px] rounded-xl text-xs font-semibold text-slate-900 dark:text-zinc-100 hover:bg-white/80 dark:hover:bg-white/[0.12] transition-colors"
+                className={`w-full min-h-[42px] text-xs font-semibold text-slate-900 dark:text-zinc-100 transition-colors ${
+                  isMaterial
+                    ? 'vesper-glass-subtle rounded-xl hover:bg-white/80 dark:hover:bg-white/[0.12]'
+                    : 'vesper-liquid-btn rounded-full'
+                }`}
               >
                 Edit Audio Tags
               </button>

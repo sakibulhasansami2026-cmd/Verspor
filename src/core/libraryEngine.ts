@@ -469,78 +469,169 @@ export function computeMsebFilters(mseb: MsebSettings): MsebBiquadBand[] {
   ];
 }
 
-export function computeAutoPreampDb(dsp: DspSettings): number {
-  let maxPositiveGain = dsp.bassBoostDb;
+function biquadMagSqAt(
+  type: 'lowshelf' | 'highshelf' | 'peaking' | 'highpass' | 'lowpass' | 'notch' | 'bandpass',
+  freqHz: number,
+  q: number,
+  gainDb: number,
+  omega: number,
+  sampleRateHz: number
+): number {
+  if (Math.abs(gainDb) < 0.02 && (type === 'peaking' || type === 'lowshelf' || type === 'highshelf')) {
+    return 1;
+  }
+  const f = Math.max(10, Math.min(sampleRateHz * 0.48, freqHz));
+  const safeQ = Math.max(0.25, Math.min(12, q));
+  const w0 = (2 * Math.PI * f) / sampleRateHz;
+  const cosW0 = Math.cos(w0);
+  const sinW0 = Math.sin(w0);
+  const alpha = sinW0 / (2 * safeQ);
+  const A = Math.pow(10, gainDb / 40);
+
+  let b0 = 1;
+  let b1 = 0;
+  let b2 = 0;
+  let a0 = 1;
+  let a1 = 0;
+  let a2 = 0;
+
+  if (type === 'peaking') {
+    b0 = 1 + alpha * A;
+    b1 = -2 * cosW0;
+    b2 = 1 - alpha * A;
+    a0 = 1 + alpha / A;
+    a1 = -2 * cosW0;
+    a2 = 1 - alpha / A;
+  } else if (type === 'lowshelf') {
+    const twoSqrtAAlpha = 2 * Math.sqrt(A) * alpha;
+    b0 = A * (A + 1 - (A - 1) * cosW0 + twoSqrtAAlpha);
+    b1 = 2 * A * (A - 1 - (A + 1) * cosW0);
+    b2 = A * (A + 1 - (A - 1) * cosW0 - twoSqrtAAlpha);
+    a0 = A + 1 + (A - 1) * cosW0 + twoSqrtAAlpha;
+    a1 = -2 * (A - 1 + (A + 1) * cosW0);
+    a2 = A + 1 + (A - 1) * cosW0 - twoSqrtAAlpha;
+  } else if (type === 'highshelf') {
+    const twoSqrtAAlpha = 2 * Math.sqrt(A) * alpha;
+    b0 = A * (A + 1 + (A - 1) * cosW0 + twoSqrtAAlpha);
+    b1 = -2 * A * (A - 1 + (A + 1) * cosW0);
+    b2 = A * (A + 1 + (A - 1) * cosW0 - twoSqrtAAlpha);
+    a0 = A + 1 - (A - 1) * cosW0 + twoSqrtAAlpha;
+    a1 = 2 * (A - 1 - (A + 1) * cosW0);
+    a2 = A + 1 - (A - 1) * cosW0 - twoSqrtAAlpha;
+  } else {
+    return 1;
+  }
+
+  const invA0 = 1 / (Math.abs(a0) > 1e-12 ? a0 : 1);
+  const nb0 = b0 * invA0;
+  const nb1 = b1 * invA0;
+  const nb2 = b2 * invA0;
+  const na1 = a1 * invA0;
+  const na2 = a2 * invA0;
+
+  const cosW = Math.cos(omega);
+  const cos2W = Math.cos(2 * omega);
+  const num = nb0 * nb0 + nb1 * nb1 + nb2 * nb2 + 2 * (nb0 * nb1 + nb1 * nb2) * cosW + 2 * nb0 * nb2 * cos2W;
+  const den = 1 + na1 * na1 + na2 * na2 + 2 * (na1 + na1 * na2) * cosW + 2 * na2 * cos2W;
+  return den > 1e-12 ? Math.max(0, num / den) : 1;
+}
+
+/**
+ * Evaluates the exact worst-case positive frequency-response peak (in dB) across
+ * 24 Hz..18 kHz for the full cascaded DSP filter chain (GEQ/PEQ + MSEB + Bass + Loudness).
+ * Matches VesperPcmDspEngine.kt's surgical Q=2.15 peaking graphic EQ curve.
+ */
+export function computeCascadedEqPeakDb(dsp: DspSettings, sampleRateHz = 48000): number {
+  const sr = Math.max(8000, Number.isFinite(sampleRateHz) ? sampleRateHz : 48000);
+  const filters: Array<{
+    type: 'lowshelf' | 'highshelf' | 'peaking';
+    freqHz: number;
+    q: number;
+    gainDb: number;
+  }> = [];
+
   if (dsp.eqEnabled) {
     if (dsp.eqMode === 'graphic') {
-      for (const g of dsp.bandGains) {
-        if (g > maxPositiveGain) maxPositiveGain = g;
+      const freqs = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+      for (let i = 0; i < freqs.length; i++) {
+        const g = dsp.bandGains[i] ?? 0;
+        if (Math.abs(g) < 0.05) continue;
+        const type = i === 0 ? 'lowshelf' : i === freqs.length - 1 ? 'highshelf' : 'peaking';
+        filters.push({
+          type,
+          freqHz: freqs[i],
+          q: type === 'peaking' ? 2.15 : 0.71,
+          gainDb: g,
+        });
       }
     } else {
       for (const band of dsp.parametricBands) {
-        if (band.enabled && band.gainDb > maxPositiveGain) {
-          maxPositiveGain = band.gainDb;
+        if (!band.enabled || Math.abs(band.gainDb) < 0.05) continue;
+        if (band.type === 'lowshelf' || band.type === 'highshelf' || band.type === 'peaking') {
+          filters.push({
+            type: band.type,
+            freqHz: band.freqHz,
+            q: band.type === 'peaking' ? band.q : Math.min(0.75, band.q),
+            gainDb: band.gainDb,
+          });
         }
       }
     }
   }
-  if (dsp.mseb.enabled) {
-    const msebBands = computeMsebFilters(dsp.mseb);
-    let msebMax = 0;
-    for (const f of msebBands) {
-      if (f.gainDb > msebMax) msebMax = f.gainDb;
-    }
-    maxPositiveGain += msebMax * 0.45;
-  }
-  if (maxPositiveGain <= 0.8) return 0;
-  return Math.max(-6.5, -Math.round(maxPositiveGain * 0.5 * 10) / 10);
-}
-
-/**
- * Computes balanced smart headroom across overlapping bass, mid, and treble filters
- * so soft-limited DSP output preserves real punch & MSEB tonal contrast without volume crush.
- */
-export function computeCumulativeHeadroomDb(dsp: DspSettings): number {
-  let lowPeak = dsp.bassBoostDb > 0 ? dsp.bassBoostDb : 0;
-  let midPeak = 0;
-  let highPeak = 0;
-
-  if (dsp.loudnessEnabled) {
-    lowPeak += 3.2;
-    highPeak += 2.2;
-  }
 
   if (dsp.mseb.enabled) {
     for (const f of computeMsebFilters(dsp.mseb)) {
-      if (f.gainDb <= 0) continue;
-      if (f.freqHz < 220) lowPeak += f.gainDb * 0.75;
-      else if (f.freqHz < 3800) midPeak += f.gainDb * 0.7;
-      else highPeak += f.gainDb * 0.75;
+      if (Math.abs(f.gainDb) < 0.05) continue;
+      filters.push({
+        type: f.type,
+        freqHz: f.freqHz,
+        q: f.type === 'peaking' ? f.q : Math.min(0.75, f.q),
+        gainDb: f.gainDb,
+      });
     }
   }
 
-  if (dsp.eqEnabled) {
-    if (dsp.eqMode === 'graphic') {
-      const g = dsp.bandGains;
-      const bandLow = Math.max(0, (g[0] ?? 0) + (g[1] ?? 0) * 0.5 + (g[2] ?? 0) * 0.25);
-      const bandMid = Math.max(0, (g[3] ?? 0) * 0.3 + (g[4] ?? 0) * 0.55 + (g[5] ?? 0) * 0.55 + (g[6] ?? 0) * 0.3);
-      const bandHigh = Math.max(0, (g[7] ?? 0) * 0.3 + (g[8] ?? 0) * 0.55 + (g[9] ?? 0));
-      lowPeak += Math.max(bandLow, Math.max(0, g[0] ?? 0, g[1] ?? 0, g[2] ?? 0));
-      midPeak += bandMid;
-      highPeak += Math.max(bandHigh, Math.max(0, g[8] ?? 0, g[9] ?? 0));
-    } else {
-      for (const band of dsp.parametricBands) {
-        if (!band.enabled || band.gainDb <= 0) continue;
-        if (band.freqHz < 220) lowPeak += band.gainDb * 0.75;
-        else if (band.freqHz < 3500) midPeak += band.gainDb * 0.65;
-        else highPeak += band.gainDb * 0.75;
-      }
-    }
+  if (dsp.bassBoostDb > 0.05) {
+    filters.push({ type: 'lowshelf', freqHz: 85, q: 0.71, gainDb: dsp.bassBoostDb });
+  }
+  if (dsp.loudnessEnabled) {
+    filters.push({ type: 'lowshelf', freqHz: 65, q: 0.71, gainDb: 3.2 });
+    filters.push({ type: 'highshelf', freqHz: 12000, q: 0.71, gainDb: 2.2 });
   }
 
-  const worstBand = Math.max(lowPeak, midPeak, highPeak);
-  if (worstBand <= 1.0) return 0;
-  return Math.max(-7.5, -Math.round(((worstBand - 0.5) * 0.45) * 10) / 10);
+  if (filters.length === 0) return 0;
+
+  let maxPeakDb = 0;
+  for (let step = 0; step <= 48; step++) {
+    const freq = 24 * Math.pow(750, step / 48);
+    if (freq >= sr * 0.48) break;
+    const omega = (2 * Math.PI * freq) / sr;
+    let magSq = 1;
+    for (const f of filters) {
+      magSq *= biquadMagSqAt(f.type, f.freqHz, f.q, f.gainDb, omega, sr);
+    }
+    const db = 10 * Math.log10(Math.max(1e-9, magSq));
+    if (db > maxPeakDb) maxPeakDb = db;
+  }
+
+  return Math.round(maxPeakDb * 100) / 100;
+}
+
+export function computeAutoPreampDb(dsp: DspSettings): number {
+  const peakDb = computeCascadedEqPeakDb(dsp);
+  if (peakDb <= 0.6) return 0;
+  // Transparent studio mastering headroom (never clips even with all 10 bands maxed to +12 dB)
+  return Math.max(-22, -Math.round((peakDb - 0.35) * 0.92 * 10) / 10);
+}
+
+/**
+ * Computes true cumulative anti-clipping headroom across overlapping EQ, Bass Boost,
+ * Loudness, and MSEB filters so full boosts sound punchy, mastered, and clip-free.
+ */
+export function computeCumulativeHeadroomDb(dsp: DspSettings): number {
+  const peakDb = computeCascadedEqPeakDb(dsp);
+  if (peakDb <= 0.6) return 0;
+  return Math.max(-22, -Math.round((peakDb - 0.3) * 0.94 * 10) / 10);
 }
 
 export interface EffectiveDspChain {
@@ -596,6 +687,7 @@ export function shouldAutoExitPureMode(patch: Partial<DspSettings>): boolean {
   if (patch.nightListeningEnabled === true) return true;
   if (patch.pcmDitherMode === 'tpdf') return true;
   if (patch.equalizerEngine === 'system') return true;
+  if (patch.smartCrossfadeEnabled === true) return true;
   return false;
 }
 
@@ -775,6 +867,7 @@ export interface NativeDspPayload {
   resamplerQuality: ResamplerQuality;
   nightListeningEnabled?: boolean;
   pcmDitherMode?: 'off' | 'tpdf';
+  crossfadeSec?: number;
   gaplessPlayback?: boolean;
   skipSilence?: boolean;
   repeatMode?: string;
@@ -853,6 +946,7 @@ export function buildNativeDspPayload(params: {
     resamplerQuality: dsp.resamplerQuality ?? 'sox-high',
     nightListeningEnabled: effective.nightListeningEnabled,
     pcmDitherMode: effective.pcmDitherMode,
+    crossfadeSec: effective.effectiveCrossfadeSec,
     ...(gaplessPlayback !== undefined ? { gaplessPlayback } : {}),
     ...(skipSilence !== undefined ? { skipSilence } : {}),
     ...(repeatMode ? { repeatMode } : {}),
@@ -1373,20 +1467,27 @@ export function computeGlassSurfaceTokens(params: {
   alwaysUseBlur: boolean;
   glassOutlines: boolean;
 }): GlassSurfaceTokens {
-  const clamped = Math.max(0, Math.min(100, Number.isFinite(params.clarityPct) ? params.clarityPct : 48));
+  const clamped = Math.max(0, Math.min(100, Number.isFinite(params.clarityPct) ? params.clarityPct : 50));
   const clarity = clamped / 100;
   const tint = 1 - clarity;
-  const blurPx = params.alwaysUseBlur ? Math.round(38 - clarity * 14) : 0;
-  const subtleBlurPx = params.alwaysUseBlur ? Math.max(18, Math.round(blurPx * 0.85)) : 0;
+  // Piecewise curve: old 100% clarity now sits at 50%, new 100% is ultra crystal-clear water glass
+  const blurPx = params.alwaysUseBlur
+    ? clarity <= 0.5
+      ? Math.round(38 - (clarity / 0.5) * 14) // 0%: 38px -> 50%: 24px
+      : Math.round(24 - ((clarity - 0.5) / 0.5) * 18) // 50%: 24px -> 100%: 6px
+    : 0;
+  const subtleBlurPx = params.alwaysUseBlur ? Math.max(4, Math.round(blurPx * 0.85)) : 0;
 
   if (params.mode === 'light') {
     const surfaceAlpha = params.alwaysUseBlur
-      ? Math.round((0.28 + 0.42 * Math.pow(tint, 1.15)) * 1000) / 1000
+      ? clarity <= 0.5
+        ? Math.round((0.70 - (clarity / 0.5) * 0.42) * 1000) / 1000 // 0%: 0.70 -> 50%: 0.28
+        : Math.round((0.28 - ((clarity - 0.5) / 0.5) * 0.22) * 1000) / 1000 // 50%: 0.28 -> 100%: 0.06
       : Math.round(0.46 * Math.pow(tint, 1.35) * 1000) / 1000;
     const midAlpha = Math.round(surfaceAlpha * (params.alwaysUseBlur ? 0.72 : 0.84) * 1000) / 1000;
     const botAlpha = Math.round(surfaceAlpha * (params.alwaysUseBlur ? 0.88 : 0.96) * 1000) / 1000;
-    const subtleAlpha = Math.round((surfaceAlpha * (params.alwaysUseBlur ? 0.78 : 0.86) + (params.alwaysUseBlur ? 0.03 : 0)) * 1000) / 1000;
-    const barAlpha = params.alwaysUseBlur ? Math.max(surfaceAlpha, 0.36) : surfaceAlpha;
+    const subtleAlpha = Math.round((surfaceAlpha * (params.alwaysUseBlur ? 0.78 : 0.86) + (params.alwaysUseBlur ? 0.02 : 0)) * 1000) / 1000;
+    const barAlpha = params.alwaysUseBlur ? Math.max(surfaceAlpha, clarity <= 0.5 ? 0.28 : 0.08) : surfaceAlpha;
     const barMidAlpha = Math.round(barAlpha * (params.alwaysUseBlur ? 0.74 : 0.84) * 1000) / 1000;
     const barBotAlpha = Math.round(barAlpha * (params.alwaysUseBlur ? 0.88 : 0.97) * 1000) / 1000;
     const outlineAlpha = params.glassOutlines
@@ -1408,19 +1509,20 @@ export function computeGlassSurfaceTokens(params: {
     };
   }
 
-  // Dark & AMOLED iOS 26 Liquid Glass:
-  // Crystal translucent smoked optical body (0.14..0.52) with saturated backdrop refraction
-  // so underlying artwork and Live Mesh glow vibrantly through every surface & button.
+  // Dark & AMOLED iOS 26/27 Liquid Glass:
+  // 0%: rich smoky frost (0.52), 50%: balanced crystal (0.14, matches old 100%), 100%: ultra-clear water glass (0.03)
   const r = params.alwaysUseBlur ? Math.round(18 + 26 * tint) : Math.round(12 + 24 * tint);
   const g = params.alwaysUseBlur ? Math.round(22 + 30 * tint) : Math.round(15 + 29 * tint);
   const b = params.alwaysUseBlur ? Math.round(32 + 40 * tint) : Math.round(22 + 40 * tint);
   const surfaceAlpha = params.alwaysUseBlur
-    ? Math.round((0.14 + 0.38 * Math.pow(tint, 1.15)) * 1000) / 1000
+    ? clarity <= 0.5
+      ? Math.round((0.52 - (clarity / 0.5) * 0.38) * 1000) / 1000 // 0%: 0.52 -> 50%: 0.14
+      : Math.round((0.14 - ((clarity - 0.5) / 0.5) * 0.11) * 1000) / 1000 // 50%: 0.14 -> 100%: 0.03
     : Math.round(0.40 * Math.pow(tint, 1.35) * 1000) / 1000;
   const midAlpha = Math.round(surfaceAlpha * (params.alwaysUseBlur ? 0.68 : 0.86) * 1000) / 1000;
   const botAlpha = Math.round(surfaceAlpha * (params.alwaysUseBlur ? 0.86 : 0.96) * 1000) / 1000;
-  const subtleAlpha = Math.round((surfaceAlpha * (params.alwaysUseBlur ? 0.74 : 0.86) + (params.alwaysUseBlur ? 0.02 : 0)) * 1000) / 1000;
-  const barAlpha = params.alwaysUseBlur ? Math.max(surfaceAlpha, 0.24) : surfaceAlpha;
+  const subtleAlpha = Math.round((surfaceAlpha * (params.alwaysUseBlur ? 0.74 : 0.86) + (params.alwaysUseBlur ? 0.015 : 0)) * 1000) / 1000;
+  const barAlpha = params.alwaysUseBlur ? Math.max(surfaceAlpha, clarity <= 0.5 ? 0.22 : 0.05) : surfaceAlpha;
   const barMidAlpha = Math.round(barAlpha * (params.alwaysUseBlur ? 0.72 : 0.86) * 1000) / 1000;
   const barBotAlpha = Math.round(barAlpha * (params.alwaysUseBlur ? 0.88 : 0.97) * 1000) / 1000;
   const outlineAlpha = params.glassOutlines

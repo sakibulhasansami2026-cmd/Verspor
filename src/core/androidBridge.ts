@@ -146,8 +146,12 @@ export interface VesperAndroidBridgeApi {
   shareTextFile?: (content: string, fileName: string, title: StringOrStr, mimeType: string) => boolean;
   engagePocketGuardLock?: () => boolean;
   releasePocketGuardLock?: () => void;
+  getPocketGuardLockStatus?: () => string;
+  openFingerprintLockSettings?: () => boolean;
+  lockScreenNowOnly?: () => boolean;
   embedMetadataInAudioFileAsync?: (requestId: string, trackIdOrUri: string, payloadJson: string) => void;
   requestBatchMediaWriteAsync?: (requestId: string, trackIdsJson: string) => void;
+  syncTileState?: (payloadJson: string) => void;
 }
 
 type StringOrStr = string;
@@ -518,6 +522,12 @@ export function notifyNativePlaybackState(params: {
   track: Track | null;
   isPlaying: boolean;
   positionSec: number;
+  liveLyricLine?: string | null;
+  liveLyricsEnabled?: boolean;
+  pureMode?: boolean;
+  activeEqPresetId?: string;
+  activeEqPresetName?: string;
+  eqPresets?: { id: string; name: string; gains: number[] }[];
 }): void {
   const bridge = getAndroidBridge();
   if (!bridge?.updateMediaNotification) return;
@@ -535,10 +545,48 @@ export function notifyNativePlaybackState(params: {
         durationSec: params.track?.durationSec ?? 0,
         positionSec: params.positionSec,
         isPlaying: params.isPlaying,
+        liveLyricLine: params.liveLyricLine ?? '',
+        liveLyricsEnabled: params.liveLyricsEnabled ?? true,
+        pureMode: params.pureMode,
+        activeEqPresetId: params.activeEqPresetId,
+        activeEqPresetName: params.activeEqPresetName,
+        eqPresetsJson: params.eqPresets ? JSON.stringify(params.eqPresets) : undefined,
       })
     );
   } catch {
     // Ignore native bridge notification errors
+  }
+}
+
+export function syncNativeTileState(params: {
+  track: Track | null;
+  isPlaying: boolean;
+  liveLyricLine?: string | null;
+  liveLyricsEnabled?: boolean;
+  pureMode: boolean;
+  activeEqPresetId: string;
+  activeEqPresetName: string;
+  eqPresets: { id: string; name: string; gains: number[] }[];
+}): void {
+  const bridge = getAndroidBridge();
+  if (!bridge?.syncTileState) return;
+  try {
+    bridge.syncTileState(
+      JSON.stringify({
+        id: params.track?.id ?? null,
+        title: params.track?.title ?? '',
+        artist: params.track?.artist ?? '',
+        isPlaying: params.isPlaying,
+        liveLyricLine: params.liveLyricLine ?? '',
+        liveLyricsEnabled: params.liveLyricsEnabled ?? true,
+        pureMode: params.pureMode,
+        activeEqPresetId: params.activeEqPresetId,
+        activeEqPresetName: params.activeEqPresetName,
+        eqPresetsJson: JSON.stringify(params.eqPresets),
+      })
+    );
+  } catch {
+    // Ignore native Quick Settings tile bridge errors
   }
 }
 
@@ -858,6 +906,56 @@ export function releaseNativePocketGuardLock(): void {
     bridge.releasePocketGuardLock();
   } catch {
     // Ignore bridge error
+  }
+}
+
+export interface PocketGuardLockStatus {
+  mode: 'fingerprint' | 'overlay' | 'admin-legacy';
+  accessibilityEnabled: boolean;
+  accessibilityReady: boolean;
+  deviceAdminActive: boolean;
+  supportsFingerprintLock: boolean;
+}
+
+export function getNativePocketGuardLockStatus(): PocketGuardLockStatus | null {
+  const bridge = getAndroidBridge();
+  if (!bridge?.getPocketGuardLockStatus) return null;
+  try {
+    const raw = bridge.getPocketGuardLockStatus();
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PocketGuardLockStatus>;
+    return {
+      mode:
+        parsed.mode === 'fingerprint' || parsed.mode === 'admin-legacy'
+          ? parsed.mode
+          : 'overlay',
+      accessibilityEnabled: Boolean(parsed.accessibilityEnabled),
+      accessibilityReady: Boolean(parsed.accessibilityReady),
+      deviceAdminActive: Boolean(parsed.deviceAdminActive),
+      supportsFingerprintLock: Boolean(parsed.supportsFingerprintLock),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function openNativeFingerprintLockSettings(): boolean {
+  const bridge = getAndroidBridge();
+  if (!bridge?.openFingerprintLockSettings) return false;
+  try {
+    return Boolean(bridge.openFingerprintLockSettings());
+  } catch {
+    return false;
+  }
+}
+
+export function lockScreenNowViaNative(): boolean {
+  const bridge = getAndroidBridge();
+  if (!bridge?.lockScreenNowOnly) return false;
+  try {
+    return Boolean(bridge.lockScreenNowOnly());
+  } catch {
+    return false;
   }
 }
 

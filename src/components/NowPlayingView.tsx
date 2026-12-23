@@ -161,6 +161,8 @@ interface NowPlayingViewProps {
   onDeleteBookmark?: (trackId: string, bookmarkId: string) => void;
   onSaveQueueAsPlaylist?: (name: string) => void;
   onStartRadio?: (track: Track) => void;
+  onStartMoodMix?: (mode: import('../core/types').MoodMixMode, seedTrack?: Track | null) => void;
+  activeMoodMixMode?: import('../core/types').MoodMixMode | null;
   onToggleVocalRemover?: () => void;
   onOpenPocketGuard?: () => void;
   onUpdateAmbientSound?: (
@@ -257,6 +259,8 @@ export const NowPlayingView = memo(function NowPlayingView({
   onDeleteBookmark,
   onSaveQueueAsPlaylist,
   onStartRadio,
+  onStartMoodMix,
+  activeMoodMixMode = null,
   onToggleVocalRemover,
   onOpenPocketGuard,
   onUpdateAmbientSound,
@@ -2248,6 +2252,8 @@ export const NowPlayingView = memo(function NowPlayingView({
         onDeleteBookmark={onDeleteBookmark}
         onSaveQueueAsPlaylist={onSaveQueueAsPlaylist}
         onStartRadio={onStartRadio}
+        onStartMoodMix={onStartMoodMix}
+        activeMoodMixMode={activeMoodMixMode}
         onToggleVocalRemover={onToggleVocalRemover}
         onOpenPocketGuard={onOpenPocketGuard}
         onUpdateAmbientSound={onUpdateAmbientSound}

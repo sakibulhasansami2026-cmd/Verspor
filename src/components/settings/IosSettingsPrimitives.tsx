@@ -14,19 +14,23 @@ export function IosPageHeader({
   rightSlot?: React.ReactNode;
 }) {
   return (
-    <header className="vesper-ios-sticky-header sticky top-0 z-20 -mx-2 flex h-14 items-center justify-between px-2">
+    <header className="vesper-ios-sticky-header pointer-events-none sticky top-0 z-20 flex h-16 items-center justify-between gap-2 px-0.5 pt-1">
       <button
         type="button"
         onClick={onBack}
         aria-label="Back to Settings"
-        className="vesper-ios-back-btn vesper-liquid-btn flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-slate-900 dark:text-white transition-transform active:scale-95"
+        className="vesper-ios-back-btn vesper-liquid-btn pointer-events-auto flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-slate-900 dark:text-white transition-transform active:scale-95"
       >
         <ChevronLeft className="h-5 w-5 -ml-0.5 stroke-[2.2]" aria-hidden="true" />
       </button>
-      <h1 className="truncate px-3 text-[17px] font-semibold tracking-[-0.015em] text-slate-900 dark:text-white">
-        {title}
-      </h1>
-      <div className="flex h-10 min-w-10 shrink-0 items-center justify-end">{rightSlot}</div>
+      <div className="vesper-ios-title-pill pointer-events-auto flex h-10 min-w-0 max-w-[68%] items-center justify-center rounded-full px-5">
+        <h1 className="truncate text-[16px] font-semibold tracking-[-0.015em] text-slate-900 dark:text-white">
+          {title}
+        </h1>
+      </div>
+      <div className="pointer-events-auto flex h-10 min-w-10 shrink-0 items-center justify-end">
+        {rightSlot}
+      </div>
     </header>
   );
 }
@@ -140,7 +144,7 @@ export function IosSegmented<T extends string | number>({
             type="button"
             aria-pressed={active}
             onClick={() => onChange(opt.id)}
-            className={`min-h-[38px] rounded-full px-2 text-[13px] font-medium transition-all duration-150 ${
+            className={`min-h-[38px] whitespace-nowrap rounded-full px-1.5 text-[12px] sm:text-[13px] font-medium transition-all duration-150 ${
               active
                 ? 'vesper-ios-segmented-active bg-white dark:bg-[#3a3a3c] text-slate-900 dark:text-white shadow-[0_1px_4px_rgba(0,0,0,0.22)]'
                 : 'text-slate-600 dark:text-[#d1d1d6] hover:text-slate-900 dark:hover:text-white'

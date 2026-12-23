@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
-  ArrowLeft,
   ChevronDown,
   ChevronUp,
   Cpu,
@@ -46,6 +45,11 @@ import type {
 import { BeatSyncTracker } from '../../core/beatSyncEngine';
 import { vesperAudio } from '../../playback/audioEngine';
 import { SignalChainMeter } from '../SignalChainMeter';
+import {
+  IosPageHeader,
+  IosSectionTitle,
+  IosSwitch,
+} from './IosSettingsPrimitives';
 
 interface DeveloperOptionsPageProps {
   dsp: DspSettings;
@@ -152,37 +156,7 @@ const AUDIO_FOCUS_OPTIONS: { id: OtherAppAudioMode; label: string }[] = [
   { id: 'ignore', label: 'Mix / Ignore' },
 ];
 
-function DevSwitch({
-  checked,
-  label,
-  disabled = false,
-  onToggle,
-}: {
-  checked: boolean;
-  label: string;
-  disabled?: boolean;
-  onToggle: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      disabled={disabled}
-      onClick={onToggle}
-      className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full p-0.5 transition-colors duration-200 disabled:opacity-45 ${
-        checked ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-zinc-700'
-      }`}
-    >
-      <span
-        className={`inline-block h-6 w-6 rounded-full bg-white shadow transition-transform duration-200 ${
-          checked ? 'translate-x-5' : 'translate-x-0'
-        }`}
-      />
-    </button>
-  );
-}
+
 
 function LiveBeatTelemetryPanel({
   isPlaying,
@@ -273,7 +247,7 @@ function LiveBeatTelemetryPanel({
   ];
 
   return (
-    <div className="vesper-glass rounded-3xl p-5 space-y-3.5">
+    <div className="vesper-glass rounded-[26px] p-5 space-y-3.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <div className="text-xs font-semibold text-slate-900 dark:text-zinc-100">
@@ -289,20 +263,20 @@ function LiveBeatTelemetryPanel({
         </div>
         <div className="flex items-center gap-2">
           <span
-            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[10px] font-semibold transition-all duration-100 ${
+            className={`vesper-liquid-pill inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-mono text-[10px] font-semibold transition-all duration-100 ${
               telemetry.kickLock && isPlaying
-                ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.35)]'
-                : 'border-slate-200 dark:border-white/[0.1] text-slate-500 dark:text-zinc-400'
+                ? 'text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.35)]'
+                : 'text-slate-500 dark:text-zinc-300'
             }`}
           >
             <span
               className={`h-1.5 w-1.5 rounded-full ${
-                telemetry.kickLock && isPlaying ? 'bg-emerald-400' : 'bg-slate-400 dark:bg-zinc-600'
+                telemetry.kickLock && isPlaying ? 'bg-emerald-400' : 'bg-slate-400 dark:bg-zinc-500'
               }`}
             />
             KICK LOCK
           </span>
-          <span className="rounded-full border border-slate-200 dark:border-white/[0.1] px-2.5 py-1 font-mono text-[10px] tabular-nums text-slate-600 dark:text-zinc-300">
+          <span className="vesper-liquid-pill rounded-full px-2.5 py-1 font-mono text-[10px] tabular-nums text-slate-600 dark:text-zinc-200">
             {telemetry.latencyMs > 0 ? `${telemetry.latencyMs} ms tap` : '0 ms direct'}
           </span>
         </div>
@@ -435,43 +409,131 @@ export function DeveloperOptionsPage({
   };
 
   return (
-    <section className="mx-auto max-w-3xl space-y-6 min-w-0">
-      <div className="space-y-2">
-        <button
-          type="button"
-          onClick={onBack}
-          className="inline-flex min-h-[44px] items-center gap-1 rounded-full pr-3 text-sm font-medium hover:opacity-80"
-          style={{ color: accentColor }}
-        >
-          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-          <span>Settings</span>
-        </button>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="font-display text-3xl font-bold tracking-tight text-slate-900 dark:text-zinc-50">
-              Developer Options
-            </h1>
-            <p className="text-xs text-slate-500 dark:text-zinc-400">
-              Advanced DSP, MageSound 8-Ball (MSEB), 64-bit resampling, USB DAC hardware &amp; audio diagnostics.
-            </p>
-          </div>
+    <section className="mx-auto max-w-3xl space-y-5 pb-10 min-w-0">
+      <IosPageHeader
+        title="Developer Options"
+        onBack={onBack}
+        rightSlot={
           <span
-            className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 dark:border-white/[0.1] px-3 py-1 font-mono text-[11px] font-semibold"
+            className="vesper-liquid-pill inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-mono text-[10px] font-semibold whitespace-nowrap"
             style={{ color: accentColor }}
           >
-            <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{isPureBypassActive ? 'PURE DIRECT' : 'STUDIO DSP ACTIVE'}</span>
+            <Terminal className="h-3 w-3" aria-hidden="true" />
+            <span>{isPureBypassActive ? 'PURE' : 'STUDIO DSP'}</span>
           </span>
+        }
+      />
+
+      <p className="px-2 -mt-2 text-xs text-slate-500 dark:text-[#8e8e93]">
+        Advanced DSP, Liquid Glass optics, MageSound 8-Ball (MSEB), 64-bit resampling &amp; diagnostics.
+      </p>
+
+      {/* 0. Liquid Glass Optics Engine (Developer Control) */}
+      <div className="space-y-1.5">
+        <IosSectionTitle>
+          <span className="inline-flex items-center gap-1.5">
+            <Sparkles className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
+            <span>Liquid Glass Optics Engine</span>
+          </span>
+        </IosSectionTitle>
+
+        <div className="vesper-glass rounded-[26px] p-5 space-y-3.5">
+          {(() => {
+            const strengthPct = Math.max(
+              0,
+              Math.min(100, Math.round(theme.liquidGlassStrengthPct ?? 50))
+            );
+            const strengthLabel =
+              strengthPct === 0
+                ? 'Frosted Only'
+                : strengthPct < 35
+                ? 'Subtle'
+                : strengthPct <= 60
+                ? 'Balanced'
+                : strengthPct < 85
+                ? 'Rich Water'
+                : 'Max Water';
+            const presets = [
+              { pct: 0, label: '0%' },
+              { pct: 50, label: '50%' },
+              { pct: 75, label: '75%' },
+              { pct: 100, label: '100%' },
+            ];
+            return (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-slate-900 dark:text-zinc-100">
+                      Liquid Glass Effect Strength
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-zinc-400">
+                      50% matches the balanced baseline; slide up to 100% for deeper water-glass lens refraction &amp; specular depth across every bar, button, and card.
+                    </div>
+                  </div>
+                  <span
+                    className="vesper-liquid-pill shrink-0 rounded-full px-2.5 py-1 font-mono text-[11px] font-semibold tabular-nums"
+                    style={{ color: accentColor }}
+                  >
+                    {strengthPct}% · {strengthLabel}
+                  </span>
+                </div>
+
+                <div className="space-y-1.5">
+                  <input
+                    type="range"
+                    aria-label="Liquid Glass Effect Strength"
+                    data-testid="liquid-glass-strength-slider"
+                    min={0}
+                    max={100}
+                    step={2}
+                    value={strengthPct}
+                    onChange={(e) =>
+                      onUpdateTheme({ liquidGlassStrengthPct: Number(e.target.value) })
+                    }
+                    className="vesper-slider w-full"
+                    style={{ color: accentColor }}
+                  />
+                  <div className="flex items-center justify-between text-[10px] text-slate-400 dark:text-zinc-500">
+                    <span>0% Frosted</span>
+                    <span>50% Balanced</span>
+                    <span>100% Max Water Glass</span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-4 gap-1.5">
+                  {presets.map((p) => {
+                    const active = strengthPct === p.pct;
+                    return (
+                      <button
+                        key={p.pct}
+                        type="button"
+                        data-active={active}
+                        onClick={() => onUpdateTheme({ liquidGlassStrengthPct: p.pct })}
+                        style={
+                          active
+                            ? { ['--vesper-btn-tint' as string]: accentColor }
+                            : undefined
+                        }
+                        className="vesper-liquid-btn min-h-[34px] rounded-xl px-1.5 text-[11px] font-semibold whitespace-nowrap text-slate-600 dark:text-zinc-200"
+                      >
+                        {p.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            );
+          })()}
         </div>
       </div>
 
       {isPureBypassActive && (
         <div
           role="status"
-          className="rounded-3xl border border-amber-400/35 bg-amber-500/10 p-4 flex flex-wrap items-center justify-between gap-3"
+          className="vesper-glass-inset rounded-[22px] border border-amber-400/35 bg-amber-500/12 p-4 flex flex-wrap items-center justify-between gap-3"
         >
           <div className="flex items-start gap-2.5 min-w-0 flex-1">
-            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500 mt-0.5" aria-hidden="true" />
+            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400 mt-0.5" aria-hidden="true" />
             <div className="min-w-0 space-y-0.5">
               <div className="text-xs font-semibold text-amber-900 dark:text-amber-200">
                 Pure Bit-Perfect Bypass is Active
@@ -484,8 +546,8 @@ export function DeveloperOptionsPage({
           <button
             type="button"
             onClick={() => onUpdateDsp({ pureMode: false })}
-            style={{ backgroundColor: accentColor, color: accentInkColor }}
-            className="min-h-[36px] shrink-0 rounded-full px-4 text-xs font-semibold hover:opacity-90"
+            style={{ ['--vesper-btn-tint' as string]: accentColor, color: accentInkColor }}
+            className="vesper-liquid-btn-accent min-h-[36px] shrink-0 rounded-full px-4 text-xs font-semibold"
           >
             Disable Pure Mode
           </button>
@@ -493,12 +555,14 @@ export function DeveloperOptionsPage({
       )}
 
       {/* 1. Engine Architecture & Pure Mode */}
-      <div className="space-y-2.5">
-        <div className="flex items-center gap-1.5 px-1.5 text-xs font-semibold text-slate-500 dark:text-zinc-400">
-          <Cpu className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
-          <span>Engine Architecture &amp; Pure Mode</span>
-        </div>
-        <div className="vesper-glass rounded-3xl p-5 divide-y divide-slate-200/70 dark:divide-white/[0.06]">
+      <div className="space-y-1.5">
+        <IosSectionTitle>
+          <span className="inline-flex items-center gap-1.5">
+            <Cpu className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
+            <span>Engine Architecture &amp; Pure Mode</span>
+          </span>
+        </IosSectionTitle>
+        <div className="vesper-glass rounded-[26px] p-5 divide-y divide-slate-200/70 dark:divide-white/[0.07]">
           <div className="flex items-center justify-between gap-3 pb-3.5">
             <div className="min-w-0">
               <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
@@ -510,7 +574,7 @@ export function DeveloperOptionsPage({
                   : 'Bypasses all EQ, MSEB, warmth, ReplayGain, limiter, and resampler coloration for raw source PCM output.'}
               </div>
             </div>
-            <DevSwitch
+            <IosSwitch
               checked={dsp.pureMode}
               label="Pure Bit-Perfect Bypass"
               onToggle={() => onUpdateDsp({ pureMode: !dsp.pureMode })}
@@ -531,14 +595,14 @@ export function DeveloperOptionsPage({
                 <button
                   type="button"
                   onClick={handleOpenSystemAudioEffects}
-                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-slate-200 dark:border-white/[0.12] bg-slate-100/80 dark:bg-white/[0.08] px-3 text-xs font-semibold text-slate-800 dark:text-zinc-100 hover:opacity-90"
+                  className="vesper-liquid-pill inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-3 text-xs font-semibold text-slate-800 dark:text-zinc-100"
                 >
                   <ExternalLink className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
                   <span>{sysEffectsInfo?.panelTitle || 'Open System EQ'}</span>
                 </button>
               )}
             </div>
-            <div className="grid grid-cols-2 gap-2 pt-1">
+            <div className="vesper-ios-segmented grid grid-cols-2 gap-1 rounded-full p-1">
               {(
                 [
                   { id: 'studio', label: 'Studio 64-bit DSP' },
@@ -558,11 +622,10 @@ export function DeveloperOptionsPage({
                           : { equalizerEngine: 'studio' }
                       );
                     }}
-                    style={active ? { backgroundColor: accentColor, color: accentInkColor } : undefined}
-                    className={`min-h-[40px] rounded-xl px-3 text-xs font-semibold transition-colors ${
+                    className={`min-h-[38px] rounded-full px-3 text-xs font-semibold transition-all ${
                       active
-                        ? ''
-                        : 'border border-slate-200 dark:border-white/[0.1] bg-slate-100/70 dark:bg-white/[0.06] text-slate-700 dark:text-zinc-200'
+                        ? 'vesper-ios-segmented-active text-slate-900 dark:text-white'
+                        : 'text-slate-600 dark:text-zinc-300'
                     }`}
                   >
                     {opt.label}
@@ -571,7 +634,7 @@ export function DeveloperOptionsPage({
               })}
             </div>
             {systemEffectsNotice && (
-              <div className="rounded-xl border border-slate-200/70 dark:border-white/[0.08] bg-slate-50/80 dark:bg-black/30 px-3 py-2 text-[11px] text-slate-600 dark:text-zinc-300">
+              <div className="vesper-glass-inset rounded-xl px-3 py-2 text-[11px] text-slate-600 dark:text-zinc-300">
                 {systemEffectsNotice}
               </div>
             )}
@@ -580,22 +643,24 @@ export function DeveloperOptionsPage({
       </div>
 
       {/* 2. MageSound 8-Ball (MSEB) Pro Tuner */}
-      <div className="space-y-2.5">
-        <div className="flex items-center justify-between px-1.5">
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-zinc-400">
-            <Sparkles className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
-            <span>MageSound 8-Ball (MSEB) Pro Tuner</span>
-          </div>
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between gap-2 pr-1">
+          <IosSectionTitle>
+            <span className="inline-flex items-center gap-1.5">
+              <Sparkles className="h-3.5 w-3.5 shrink-0" style={{ color: accentColor }} aria-hidden="true" />
+              <span>MageSound 8-Ball (MSEB) Pro Tuner</span>
+            </span>
+          </IosSectionTitle>
           <button
             type="button"
             onClick={onOpenEqualizer}
-            className="text-xs font-semibold hover:underline"
+            className="vesper-liquid-pill shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-[11px] font-semibold"
             style={{ color: accentColor }}
           >
-            Open Full EQ &amp; PEQ
+            Full EQ &amp; PEQ
           </button>
         </div>
-        <div className="vesper-glass rounded-3xl p-5 space-y-4">
+        <div className="vesper-glass rounded-[26px] p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0">
               <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
@@ -612,12 +677,12 @@ export function DeveloperOptionsPage({
                 type="button"
                 onClick={resetMseb}
                 aria-label="Reset MSEB sliders"
-                className="inline-flex min-h-[34px] items-center gap-1 rounded-full border border-slate-200 dark:border-white/[0.1] px-3 text-xs font-medium text-slate-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-white/[0.08]"
+                className="vesper-liquid-pill inline-flex min-h-[34px] items-center gap-1 rounded-full px-3 text-xs font-medium text-slate-600 dark:text-zinc-200"
               >
                 <RotateCcw className="h-3 w-3" aria-hidden="true" />
                 <span>{msebResetNotice ? 'Reset Done' : 'Reset'}</span>
               </button>
-              <DevSwitch
+              <IosSwitch
                 checked={mseb.enabled && !dsp.pureMode}
                 label="Enable MSEB Mastering Stage"
                 onToggle={() =>
@@ -670,12 +735,14 @@ export function DeveloperOptionsPage({
       </div>
 
       {/* 3. DSP Pipeline & Resampling */}
-      <div className="space-y-2.5">
-        <div className="flex items-center gap-1.5 px-1.5 text-xs font-semibold text-slate-500 dark:text-zinc-400">
-          <Sliders className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
-          <span>DSP Pipeline &amp; 64-bit Resampling</span>
-        </div>
-        <div className="vesper-glass rounded-3xl p-5 space-y-5">
+      <div className="space-y-1.5">
+        <IosSectionTitle>
+          <span className="inline-flex items-center gap-1.5">
+            <Sliders className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
+            <span>DSP Pipeline &amp; 64-bit Resampling</span>
+          </span>
+        </IosSectionTitle>
+        <div className="vesper-glass rounded-[26px] p-5 space-y-5">
           {/* Resampler Quality */}
           <div className="space-y-2">
             <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
@@ -688,12 +755,17 @@ export function DeveloperOptionsPage({
                   <button
                     key={opt.id}
                     type="button"
+                    data-active={active}
                     onClick={() => onUpdateDsp({ resamplerQuality: opt.id })}
-                    style={active ? { borderColor: accentColor, backgroundColor: `${accentColor}1a` } : undefined}
-                    className={`rounded-2xl border p-3 text-left transition-colors ${
+                    style={
                       active
-                        ? 'border-current'
-                        : 'border-slate-200 dark:border-white/[0.08] bg-slate-50/70 dark:bg-black/25'
+                        ? { ['--vesper-btn-tint' as string]: accentColor, borderColor: accentColor }
+                        : undefined
+                    }
+                    className={`rounded-2xl p-3 text-left transition-all ${
+                      active
+                        ? 'vesper-liquid-btn'
+                        : 'vesper-glass-inset hover:brightness-110'
                     }`}
                   >
                     <div
@@ -712,12 +784,12 @@ export function DeveloperOptionsPage({
           </div>
 
           {/* Analog Warmth & ReplayGain */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1 border-t border-slate-200/70 dark:border-white/[0.06]">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-200/70 dark:border-white/[0.07]">
             <div className="space-y-2">
               <div className="text-xs font-semibold text-slate-700 dark:text-zinc-300">
                 Analog Harmonic Stage
               </div>
-              <div className="grid grid-cols-3 gap-1.5">
+              <div className="vesper-ios-segmented grid grid-cols-3 gap-1 rounded-full p-1">
                 {WARMTH_OPTIONS.map((opt) => {
                   const active = (dsp.analogWarmthMode ?? 'off') === opt.id;
                   return (
@@ -725,11 +797,10 @@ export function DeveloperOptionsPage({
                       key={opt.id}
                       type="button"
                       onClick={() => onUpdateDsp({ pureMode: false, analogWarmthMode: opt.id })}
-                      style={active ? { backgroundColor: accentColor, color: accentInkColor } : undefined}
-                      className={`min-h-[36px] rounded-xl px-2 text-[11px] font-semibold ${
+                      className={`min-h-[36px] rounded-full px-2 text-[11px] font-semibold transition-all ${
                         active
-                          ? ''
-                          : 'border border-slate-200 dark:border-white/[0.08] text-slate-600 dark:text-zinc-300'
+                          ? 'vesper-ios-segmented-active text-slate-900 dark:text-white'
+                          : 'text-slate-600 dark:text-zinc-300'
                       }`}
                     >
                       {opt.label}
@@ -743,7 +814,7 @@ export function DeveloperOptionsPage({
               <div className="text-xs font-semibold text-slate-700 dark:text-zinc-300">
                 ReplayGain Target
               </div>
-              <div className="grid grid-cols-3 gap-1.5">
+              <div className="vesper-ios-segmented grid grid-cols-3 gap-1 rounded-full p-1">
                 {REPLAY_GAIN_OPTIONS.map((opt) => {
                   const active = dsp.replayGainMode === opt.id;
                   return (
@@ -757,11 +828,10 @@ export function DeveloperOptionsPage({
                             : { pureMode: false, replayGainMode: opt.id }
                         )
                       }
-                      style={active ? { backgroundColor: accentColor, color: accentInkColor } : undefined}
-                      className={`min-h-[36px] rounded-xl px-2 text-[11px] font-semibold ${
+                      className={`min-h-[36px] rounded-full px-2 text-[11px] font-semibold transition-all ${
                         active
-                          ? ''
-                          : 'border border-slate-200 dark:border-white/[0.08] text-slate-600 dark:text-zinc-300'
+                          ? 'vesper-ios-segmented-active text-slate-900 dark:text-white'
+                          : 'text-slate-600 dark:text-zinc-300'
                       }`}
                     >
                       {opt.label}
@@ -940,7 +1010,7 @@ export function DeveloperOptionsPage({
             ].map((item) => (
               <div
                 key={item.label}
-                className="flex items-center justify-between gap-2 rounded-2xl border border-slate-200/70 dark:border-white/[0.07] px-3.5 py-2.5"
+                className="vesper-glass-inset flex items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5"
               >
                 <div className="min-w-0">
                   <div className="text-xs font-semibold text-slate-900 dark:text-zinc-100">
@@ -950,7 +1020,7 @@ export function DeveloperOptionsPage({
                     {item.hint}
                   </div>
                 </div>
-                <DevSwitch checked={item.checked} label={item.label} onToggle={item.onToggle} />
+                <IosSwitch checked={item.checked} label={item.label} onToggle={item.onToggle} />
               </div>
             ))}
           </div>
@@ -958,22 +1028,24 @@ export function DeveloperOptionsPage({
       </div>
 
       {/* 4. USB DAC & Hardware Output Engineering */}
-      <div className="space-y-2.5">
-        <div className="flex items-center justify-between px-1.5">
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-zinc-400">
-            <Usb className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
-            <span>USB DAC &amp; Hardware Output ({activeDac.name})</span>
-          </div>
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between pr-1">
+          <IosSectionTitle>
+            <span className="inline-flex items-center gap-1.5">
+              <Usb className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
+              <span>USB DAC &amp; Hardware Output ({activeDac.name})</span>
+            </span>
+          </IosSectionTitle>
           <button
             type="button"
             onClick={onOpenDac}
-            className="text-xs font-semibold hover:underline"
+            className="vesper-liquid-pill rounded-full px-3 py-1 text-[11px] font-semibold"
             style={{ color: accentColor }}
           >
             Open DAC Studio
           </button>
         </div>
-        <div className="vesper-glass rounded-3xl p-5 space-y-4">
+        <div className="vesper-glass rounded-[26px] p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-mono text-slate-500 dark:text-zinc-400">
               {usbDacConnected ? 'USB-C OTG Active' : activeDac.connectionType} · {activeDac.chipset}
@@ -994,12 +1066,17 @@ export function DeveloperOptionsPage({
                   <button
                     key={path}
                     type="button"
+                    data-active={active}
                     onClick={() => onUpdateDac(activeDac.id, { driverPath: path })}
-                    style={active ? { backgroundColor: accentColor, color: accentInkColor } : undefined}
-                    className={`min-h-[38px] rounded-xl px-3 text-left text-xs font-semibold ${
+                    style={
                       active
-                        ? ''
-                        : 'border border-slate-200 dark:border-white/[0.08] text-slate-700 dark:text-zinc-300'
+                        ? { ['--vesper-btn-tint' as string]: accentColor, color: accentInkColor }
+                        : undefined
+                    }
+                    className={`min-h-[38px] rounded-2xl px-3.5 text-left text-xs font-semibold ${
+                      active
+                        ? 'vesper-liquid-btn-accent'
+                        : 'vesper-liquid-btn text-slate-700 dark:text-zinc-200'
                     }`}
                   >
                     {path}
@@ -1014,7 +1091,7 @@ export function DeveloperOptionsPage({
               <div className="text-xs font-semibold text-slate-700 dark:text-zinc-300">
                 USB Isochronous Buffer
               </div>
-              <div className="grid grid-cols-4 gap-1.5">
+              <div className="vesper-ios-segmented grid grid-cols-4 gap-1 rounded-full p-1">
                 {BUFFER_SIZES.map((ms) => {
                   const active = activeDac.usbBufferMs === ms;
                   return (
@@ -1022,11 +1099,10 @@ export function DeveloperOptionsPage({
                       key={ms}
                       type="button"
                       onClick={() => onUpdateDac(activeDac.id, { usbBufferMs: ms })}
-                      style={active ? { backgroundColor: accentColor, color: accentInkColor } : undefined}
-                      className={`min-h-[36px] rounded-xl font-mono text-xs font-semibold ${
+                      className={`min-h-[34px] rounded-full font-mono text-xs font-semibold transition-all ${
                         active
-                          ? ''
-                          : 'border border-slate-200 dark:border-white/[0.08] text-slate-600 dark:text-zinc-300'
+                          ? 'vesper-ios-segmented-active text-slate-900 dark:text-white'
+                          : 'text-slate-600 dark:text-zinc-300'
                       }`}
                     >
                       {ms}ms
@@ -1040,7 +1116,7 @@ export function DeveloperOptionsPage({
               <div className="text-xs font-semibold text-slate-700 dark:text-zinc-300">
                 DSD Transport Mode
               </div>
-              <div className="grid grid-cols-3 gap-1.5">
+              <div className="vesper-ios-segmented grid grid-cols-3 gap-1 rounded-full p-1">
                 {DSD_MODES.map((m) => {
                   const active = activeDac.dsdMode === m.id;
                   return (
@@ -1048,11 +1124,10 @@ export function DeveloperOptionsPage({
                       key={m.id}
                       type="button"
                       onClick={() => onUpdateDac(activeDac.id, { dsdMode: m.id })}
-                      style={active ? { backgroundColor: accentColor, color: accentInkColor } : undefined}
-                      className={`min-h-[36px] rounded-xl text-[11px] font-semibold ${
+                      className={`min-h-[34px] rounded-full text-[11px] font-semibold transition-all ${
                         active
-                          ? ''
-                          : 'border border-slate-200 dark:border-white/[0.08] text-slate-600 dark:text-zinc-300'
+                          ? 'vesper-ios-segmented-active text-slate-900 dark:text-white'
+                          : 'text-slate-600 dark:text-zinc-300'
                       }`}
                     >
                       {m.label}
@@ -1075,13 +1150,14 @@ export function DeveloperOptionsPage({
                     <button
                       key={f.id}
                       type="button"
+                      data-active={active}
                       onClick={() => onUpdateDac(activeDac.id, { digitalFilter: f.id })}
-                      style={active ? { backgroundColor: accentColor, color: accentInkColor } : undefined}
-                      className={`min-h-[34px] rounded-xl px-2 text-[11px] font-semibold ${
+                      style={
                         active
-                          ? ''
-                          : 'border border-slate-200 dark:border-white/[0.08] text-slate-600 dark:text-zinc-300'
-                      }`}
+                          ? { ['--vesper-btn-tint' as string]: accentColor }
+                          : undefined
+                      }
+                      className="vesper-liquid-btn min-h-[34px] rounded-xl px-2 text-[11px] font-semibold text-slate-600 dark:text-zinc-200"
                     >
                       {f.label}
                     </button>
@@ -1095,7 +1171,7 @@ export function DeveloperOptionsPage({
                 <div className="text-xs font-semibold text-slate-700 dark:text-zinc-300">
                   Amp Gain Stage
                 </div>
-                <div className="grid grid-cols-2 gap-1.5">
+                <div className="vesper-ios-segmented grid grid-cols-2 gap-1 rounded-full p-1">
                   {(['low', 'high'] as DacGainMode[]).map((g) => {
                     const active = activeDac.gainMode === g;
                     return (
@@ -1103,11 +1179,10 @@ export function DeveloperOptionsPage({
                         key={g}
                         type="button"
                         onClick={() => onUpdateDac(activeDac.id, { gainMode: g })}
-                        style={active ? { backgroundColor: accentColor, color: accentInkColor } : undefined}
-                        className={`min-h-[34px] rounded-xl text-xs font-semibold uppercase ${
+                        className={`min-h-[34px] rounded-full text-xs font-semibold uppercase transition-all ${
                           active
-                            ? ''
-                            : 'border border-slate-200 dark:border-white/[0.08] text-slate-600 dark:text-zinc-300'
+                            ? 'vesper-ios-segmented-active text-slate-900 dark:text-white'
+                            : 'text-slate-600 dark:text-zinc-300'
                         }`}
                       >
                         {g} Gain
@@ -1150,7 +1225,7 @@ export function DeveloperOptionsPage({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-slate-200/70 dark:border-white/[0.06]">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-slate-200/70 dark:border-white/[0.07]">
             {[
               {
                 label: 'USB Exclusive',
@@ -1175,12 +1250,12 @@ export function DeveloperOptionsPage({
             ].map((item) => (
               <div
                 key={item.label}
-                className="flex items-center justify-between gap-2 rounded-2xl border border-slate-200/70 dark:border-white/[0.07] px-3 py-2.5"
+                className="vesper-glass-inset flex items-center justify-between gap-2 rounded-2xl px-3 py-2.5"
               >
                 <span className="text-xs font-semibold text-slate-800 dark:text-zinc-200">
                   {item.label}
                 </span>
-                <DevSwitch checked={item.checked} label={item.label} onToggle={item.onToggle} />
+                <IosSwitch checked={item.checked} label={item.label} onToggle={item.onToggle} />
               </div>
             ))}
           </div>
@@ -1188,11 +1263,13 @@ export function DeveloperOptionsPage({
       </div>
 
       {/* 5. Audio Lab, Calibration & Telemetry Diagnostics */}
-      <div className="space-y-2.5">
-        <div className="flex items-center gap-1.5 px-1.5 text-xs font-semibold text-slate-500 dark:text-zinc-400">
-          <FlaskConical className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
-          <span>Audio Lab, Calibration &amp; Diagnostics</span>
-        </div>
+      <div className="space-y-1.5">
+        <IosSectionTitle>
+          <span className="inline-flex items-center gap-1.5">
+            <FlaskConical className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
+            <span>Audio Lab, Calibration &amp; Diagnostics</span>
+          </span>
+        </IosSectionTitle>
 
         <SignalChainMeter
           track={currentTrack}
@@ -1215,13 +1292,13 @@ export function DeveloperOptionsPage({
           accentColor={accentColor}
         />
 
-        <div className="vesper-glass rounded-3xl p-5 space-y-4">
+        <div className="vesper-glass rounded-[26px] p-5 space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <button
               type="button"
               onClick={onOpenAbxTest}
-              style={{ backgroundColor: accentColor, color: accentInkColor }}
-              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-2xl px-4 text-xs font-semibold hover:opacity-90"
+              style={{ ['--vesper-btn-tint' as string]: accentColor, color: accentInkColor }}
+              className="vesper-liquid-btn-accent inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full px-4 text-xs font-semibold"
             >
               <Gauge className="h-4 w-4" aria-hidden="true" />
               <span>Launch ABX Lossless Blind Test</span>
@@ -1230,7 +1307,7 @@ export function DeveloperOptionsPage({
               type="button"
               disabled={tracks.length === 0}
               onClick={() => onOpenDrScanner(tracks, 'Full Library DR & True-Peak')}
-              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-2xl border border-slate-200 dark:border-white/[0.12] bg-slate-100/70 dark:bg-white/[0.06] px-4 text-xs font-semibold text-slate-800 dark:text-zinc-100 hover:opacity-90 disabled:opacity-45"
+              className="vesper-liquid-btn inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full px-4 text-xs font-semibold text-slate-800 dark:text-zinc-100 disabled:opacity-45"
             >
               <Activity className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
               <span>DR &amp; True-Peak Scanner ({tracks.length})</span>
@@ -1239,7 +1316,7 @@ export function DeveloperOptionsPage({
               <button
                 type="button"
                 onClick={onOpenEarBalanceTest}
-                className="sm:col-span-2 inline-flex min-h-[44px] items-center justify-center gap-2 rounded-2xl border border-slate-200 dark:border-white/[0.12] bg-slate-100/70 dark:bg-white/[0.06] px-4 text-xs font-semibold text-slate-800 dark:text-zinc-100 hover:opacity-90"
+                className="vesper-liquid-btn sm:col-span-2 inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full px-4 text-xs font-semibold text-slate-800 dark:text-zinc-100"
               >
                 <Headphones className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
                 <span>20s Ear Balance &amp; Treble Hearing Test</span>
@@ -1252,12 +1329,12 @@ export function DeveloperOptionsPage({
             </div>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-200/70 dark:border-white/[0.06]">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-200/70 dark:border-white/[0.07]">
             <div className="space-y-1.5">
               <div className="text-xs font-semibold text-slate-700 dark:text-zinc-300">
                 Other App Audio Focus Policy
               </div>
-              <div className="grid grid-cols-3 gap-1.5">
+              <div className="vesper-ios-segmented grid grid-cols-3 gap-1 rounded-full p-1">
                 {AUDIO_FOCUS_OPTIONS.map((opt) => {
                   const active = focusMode === opt.id;
                   return (
@@ -1270,11 +1347,10 @@ export function DeveloperOptionsPage({
                           ignoreAudioFocus: opt.id === 'ignore',
                         })
                       }
-                      style={active ? { backgroundColor: accentColor, color: accentInkColor } : undefined}
-                      className={`min-h-[36px] rounded-xl px-2 text-[11px] font-semibold ${
+                      className={`min-h-[34px] rounded-full px-2 text-[11px] font-semibold transition-all ${
                         active
-                          ? ''
-                          : 'border border-slate-200 dark:border-white/[0.08] text-slate-600 dark:text-zinc-300'
+                          ? 'vesper-ios-segmented-active text-slate-900 dark:text-white'
+                          : 'text-slate-600 dark:text-zinc-300'
                       }`}
                     >
                       {opt.label}
@@ -1312,7 +1388,7 @@ export function DeveloperOptionsPage({
           </div>
 
           {/* Diagnostic Logs */}
-          <div className="pt-2 border-t border-slate-200/70 dark:border-white/[0.06] space-y-2.5">
+          <div className="pt-2 border-t border-slate-200/70 dark:border-white/[0.07] space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <button
                 type="button"
@@ -1329,7 +1405,7 @@ export function DeveloperOptionsPage({
               <button
                 type="button"
                 onClick={onExportDiagnostics}
-                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-slate-200 dark:border-white/[0.1] px-3 text-xs font-medium text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-white/[0.08]"
+                className="vesper-liquid-pill inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-3 text-xs font-medium text-slate-700 dark:text-zinc-200"
               >
                 <Download className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Export Log</span>
@@ -1339,14 +1415,14 @@ export function DeveloperOptionsPage({
             {diagnosticsStatusMessage && (
               <div
                 role="status"
-                className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-[11px] font-medium text-emerald-800 dark:text-emerald-300"
+                className="vesper-glass-inset rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-[11px] font-medium text-emerald-800 dark:text-emerald-300"
               >
                 {diagnosticsStatusMessage}
               </div>
             )}
 
             {logsExpanded && (
-              <div className="max-h-60 overflow-y-auto rounded-2xl border border-slate-200 dark:border-white/[0.08] bg-slate-50 dark:bg-black/40 p-3 space-y-1 font-mono text-[11px] text-slate-600 dark:text-zinc-400">
+              <div className="vesper-glass-inset max-h-60 overflow-y-auto rounded-2xl p-3 space-y-1 font-mono text-[11px] text-slate-600 dark:text-zinc-400">
                 {diagnosticLogs.length === 0 ? (
                   <div className="text-slate-500 dark:text-zinc-500">
                     No audio engine diagnostic events recorded yet.

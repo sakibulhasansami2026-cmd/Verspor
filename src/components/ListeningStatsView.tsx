@@ -32,8 +32,7 @@ export function ListeningStatsView({
         <button
           type="button"
           onClick={onBack}
-          className="inline-flex min-h-[42px] items-center gap-2 rounded-full px-3 text-sm font-medium text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-white/[0.08]"
-          style={{ color: accentColor }}
+          className="vesper-liquid-btn inline-flex min-h-[42px] items-center gap-2 rounded-full px-4 text-sm font-medium text-slate-800 dark:text-white"
         >
           <ArrowLeft className="h-4 w-4" aria-hidden="true" />
           <span>Back</span>
@@ -44,7 +43,7 @@ export function ListeningStatsView({
             <button
               type="button"
               onClick={() => setRecapOpen(true)}
-              className="vesper-glass-subtle inline-flex min-h-[40px] items-center gap-2 rounded-full px-4 text-xs font-semibold text-slate-800 dark:text-zinc-100 hover:opacity-90"
+              className="vesper-liquid-pill inline-flex min-h-[40px] items-center gap-2 rounded-full px-4 text-xs font-semibold text-slate-800 dark:text-white hover:brightness-105"
             >
               <Share2 className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
               <span>2026 Recap Card</span>
@@ -55,8 +54,8 @@ export function ListeningStatsView({
             <button
               type="button"
               onClick={() => onPlayTrack(topTracks[0], topTracks)}
-              style={{ backgroundColor: accentColor, color: accentInkColor }}
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-full px-4 text-xs font-semibold hover:opacity-90"
+              style={{ ['--vesper-btn-tint' as string]: accentColor, color: accentInkColor }}
+              className="vesper-liquid-btn-accent inline-flex min-h-[40px] items-center gap-2 rounded-full px-4 text-xs font-semibold"
             >
               <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
               <span>Play Top Mix</span>
@@ -67,25 +66,28 @@ export function ListeningStatsView({
 
       {/* Hero Rewind Card */}
       <div
-        className="relative overflow-hidden rounded-3xl p-6 sm:p-8 text-slate-950"
+        className="vesper-ios-group relative overflow-hidden rounded-[28px] p-6 sm:p-8"
         style={{
-          background: 'linear-gradient(135deg, #3b82f6 0%, #93c5fd 48%, #ddd6fe 100%)',
+          backgroundImage: `radial-gradient(circle at 12% 10%, ${accentColor}30, transparent 58%), radial-gradient(circle at 88% 92%, ${accentColor}1c, transparent 54%)`,
         }}
       >
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-6">
           <div className="space-y-2 max-w-lg">
-            <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-900/80">
+            <div className="inline-flex items-center gap-1.5 text-xs font-semibold" style={{ color: accentColor }}>
               <Sparkles className="h-4 w-4" aria-hidden="true" />
               <span>Your 2026 in Music</span>
             </div>
-            <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-slate-950">
+            <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 dark:text-white">
               Listening Statistics
             </h1>
-            <p className="text-sm text-slate-900/80">
+            <p className="text-sm text-slate-600 dark:text-white/65">
               Stored locally on your device. Counts lossless playback time, bit-perfect ratio, top artists, and most-played masters.
             </p>
           </div>
-          <div className="font-mono text-2xl sm:text-3xl font-bold tabular-nums text-slate-950/85">
+          <div
+            className="font-mono text-2xl sm:text-3xl font-bold tabular-nums"
+            style={{ color: accentColor }}
+          >
             {stats.totalMinutes} min
           </div>
         </div>
@@ -93,27 +95,27 @@ export function ListeningStatsView({
 
       {/* Key Metrics */}
       <dl className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
-        <div className="vesper-glass rounded-2xl p-4">
-          <dt className="text-xs text-slate-500 dark:text-zinc-400">Total Plays</dt>
-          <dd className="mt-1 font-display text-2xl font-bold tabular-nums text-slate-900 dark:text-zinc-50">
+        <div className="vesper-glass rounded-[22px] p-4">
+          <dt className="text-xs text-slate-500 dark:text-[#8e8e93]">Total Plays</dt>
+          <dd className="mt-1 font-display text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
             {stats.totalPlays}
           </dd>
         </div>
-        <div className="vesper-glass rounded-2xl p-4">
-          <dt className="text-xs text-slate-500 dark:text-zinc-400">Lossless Ratio</dt>
+        <div className="vesper-glass rounded-[22px] p-4">
+          <dt className="text-xs text-slate-500 dark:text-[#8e8e93]">Lossless Ratio</dt>
           <dd className="mt-1 font-display text-2xl font-bold tabular-nums" style={{ color: accentColor }}>
             {stats.flacRatioPct}%
           </dd>
         </div>
-        <div className="vesper-glass rounded-2xl p-4">
-          <dt className="text-xs text-slate-500 dark:text-zinc-400">Hi-Res 24-bit+</dt>
-          <dd className="mt-1 font-display text-2xl font-bold tabular-nums text-slate-900 dark:text-zinc-50">
+        <div className="vesper-glass rounded-[22px] p-4">
+          <dt className="text-xs text-slate-500 dark:text-[#8e8e93]">Hi-Res 24-bit+</dt>
+          <dd className="mt-1 font-display text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
             {stats.hiResCount} tracks
           </dd>
         </div>
-        <div className="vesper-glass rounded-2xl p-4">
-          <dt className="text-xs text-slate-500 dark:text-zinc-400">Top Genre</dt>
-          <dd className="mt-1 font-display text-lg font-semibold truncate text-slate-900 dark:text-zinc-50">
+        <div className="vesper-glass rounded-[22px] p-4">
+          <dt className="text-xs text-slate-500 dark:text-[#8e8e93]">Top Genre</dt>
+          <dd className="mt-1 font-display text-lg font-semibold truncate text-slate-900 dark:text-white">
             {stats.topGenre ?? 'Lossless'}
           </dd>
         </div>
@@ -123,19 +125,19 @@ export function ListeningStatsView({
       {(stats.topArtist || stats.topTrack) && (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {stats.topArtist && (
-            <div className="vesper-glass rounded-2xl p-5 flex items-center gap-4">
+            <div className="vesper-glass rounded-[24px] p-5 flex items-center gap-4">
               <div
-                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl"
-                style={{ backgroundColor: `${accentColor}22`, color: accentColor }}
+                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl ring-1 ring-white/15"
+                style={{ backgroundColor: `${accentColor}26`, color: accentColor }}
               >
                 <Mic2 className="h-6 w-6" aria-hidden="true" />
               </div>
               <div className="min-w-0">
-                <div className="text-xs text-slate-500 dark:text-zinc-400">Most Played Artist</div>
-                <div className="font-display text-lg font-semibold text-slate-900 dark:text-zinc-100 truncate">
+                <div className="text-xs text-slate-500 dark:text-[#8e8e93]">Most Played Artist</div>
+                <div className="font-display text-lg font-semibold text-slate-900 dark:text-white truncate">
                   {stats.topArtist.name}
                 </div>
-                <div className="text-xs text-slate-500 dark:text-zinc-400 tabular-nums">
+                <div className="text-xs text-slate-500 dark:text-[#8e8e93] tabular-nums">
                   {stats.topArtist.plays} plays · {stats.topArtist.tracksCount} tracks
                 </div>
               </div>
@@ -146,7 +148,7 @@ export function ListeningStatsView({
             <button
               type="button"
               onClick={() => onPlayTrack(stats.topTrack!, topTracks)}
-              className="vesper-glass rounded-2xl p-5 flex items-center gap-4 text-left hover:bg-white/90 dark:hover:bg-white/[0.08] transition-colors"
+              className="vesper-glass rounded-[24px] p-5 flex items-center gap-4 text-left hover:bg-white/90 dark:hover:bg-white/[0.08] transition-colors"
             >
               <AlbumCover
                 artUrl={stats.topTrack.artUrl}
@@ -156,11 +158,11 @@ export function ListeningStatsView({
                 className="h-12 w-12 shrink-0 rounded-xl"
               />
               <div className="min-w-0 flex-1">
-                <div className="text-xs text-slate-500 dark:text-zinc-400">Top Played Master</div>
-                <div className="font-display text-lg font-semibold text-slate-900 dark:text-zinc-100 truncate">
+                <div className="text-xs text-slate-500 dark:text-[#8e8e93]">Top Played Master</div>
+                <div className="font-display text-lg font-semibold text-slate-900 dark:text-white truncate">
                   {stats.topTrack.title}
                 </div>
-                <div className="text-xs text-slate-500 dark:text-zinc-400 truncate tabular-nums">
+                <div className="text-xs text-slate-500 dark:text-[#8e8e93] truncate tabular-nums">
                   {stats.topTrack.artist} · {stats.topTrack.playCount} plays
                 </div>
               </div>
@@ -171,12 +173,12 @@ export function ListeningStatsView({
       )}
 
       {/* Top Rotation Tracks */}
-      <div className="vesper-glass rounded-3xl p-4 sm:p-5 space-y-3">
-        <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-zinc-100">
+      <div className="vesper-ios-group rounded-[26px] p-4 sm:p-5 space-y-3">
+        <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
           <Disc3 className="h-4 w-4" style={{ color: accentColor }} aria-hidden="true" />
           <span>Top Rotation</span>
         </div>
-        <div className="divide-y divide-slate-200/70 dark:divide-white/[0.06]">
+        <div className="divide-y divide-slate-200/70 dark:divide-white/[0.07]">
           {topTracks.map((t, index) => (
             <button
               key={t.id}

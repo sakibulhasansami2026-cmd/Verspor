@@ -169,5 +169,46 @@
         <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
       </intent-filter>
     </receiver>
+
+    <service
+      android:name="com.vesper.hifi.lock.VesperScreenLockAccessibilityService"
+      android:exported="true"
+      android:label="@string/pocket_guard_accessibility_label"
+      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+      <intent-filter>
+        <action android:name="android.accessibilityservice.AccessibilityService" />
+      </intent-filter>
+      <meta-data
+        android:name="android.accessibilityservice"
+        android:resource="@xml/screen_lock_accessibility" />
+    </service>
+
+    <service
+      android:name="com.vesper.hifi.tile.VesperPlaybackTileService"
+      android:exported="true"
+      android:icon="@drawable/ic_notification_music"
+      android:label="@string/qs_playback_tile_label"
+      android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+      <intent-filter>
+        <action android:name="android.service.quicksettings.action.QS_TILE" />
+      </intent-filter>
+      <meta-data
+        android:name="android.service.quicksettings.ACTIVE_TILE"
+        android:value="true" />
+    </service>
+
+    <service
+      android:name="com.vesper.hifi.tile.VesperEqTileService"
+      android:exported="true"
+      android:icon="@drawable/ic_qs_eq"
+      android:label="@string/qs_eq_tile_label"
+      android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+      <intent-filter>
+        <action android:name="android.service.quicksettings.action.QS_TILE" />
+      </intent-filter>
+      <meta-data
+        android:name="android.service.quicksettings.ACTIVE_TILE"
+        android:value="true" />
+    </service>
   </application>
 </manifest>

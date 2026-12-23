@@ -3,9 +3,11 @@ package com.vesper.hifi
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.KeyguardManager
 import android.app.PendingIntent
 import android.app.RecoverableSecurityException
 import android.app.admin.DevicePolicyManager
+import com.vesper.hifi.lock.VesperScreenLockAccessibilityService
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ComponentName
@@ -64,6 +66,7 @@ import com.vesper.hifi.bridge.VesperAndroidBridge
 import com.vesper.hifi.lock.VesperDeviceAdminReceiver
 import com.vesper.hifi.media.AudioTagWriter
 import com.vesper.hifi.media.VesperMediaService
+import com.vesper.hifi.tile.VesperTilePrefs
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
@@ -97,6 +100,8 @@ class MainActivity : AppCompatActivity() {
   @Volatile private var pendingMediaWrite: PendingMediaWrite? = null
   @Volatile private var pendingBatchPermissionReqId: String? = null
   @Volatile private var pocketGuardActive: Boolean = false
+  @Volatile private var pendingWidgetAction: String? = null
+  @Volatile private var webPageLoaded: Boolean = false
   private val nativeHttpExecutor = Executors.newFixedThreadPool(3)
   private val volumeKeyHandler = Handler(Looper.getMainLooper())
   private var pendingVolumeLongPressKeyCode: Int = 0
@@ -184,8 +189,8 @@ class MainActivity : AppCompatActivity() {
   private val deviceAdminLauncher =
     registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
       // Check actual admin state directly in case OEM settings returns a non-OK result code
-      if (isDeviceAdminActive() && pocketGuardActive) {
-        lockDeviceNowIfPermitted()
+      if (pocketGuardActive) {
+        lockScreenNowViaPreferredMethod()
       }
     }
 
@@ -316,6 +321,7 @@ class MainActivity : AppCompatActivity() {
   @SuppressLint("SetJavaScriptEnabled")
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    capturePendingWidgetAction(intent)
     window.setFlags(
       WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
       WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
@@ -511,11 +517,27 @@ class MainActivity : AppCompatActivity() {
       onReleasePocketGuardLock = {
         releasePocketGuardLock()
       },
+      onGetPocketGuardLockStatus = {
+        getPocketGuardLockStatusJson()
+      },
+      onOpenFingerprintLockSettings = {
+        openFingerprintLockSettings()
+      },
+      onLockScreenNowOnly = {
+        sleepScreenWithGuardPrepared()
+      },
       onEmbedMetadataInAudioFileAsync = { requestId, trackIdOrUri, payloadJson ->
         embedMetadataInAudioFileAsync(requestId, trackIdOrUri, payloadJson)
       },
       onRequestBatchMediaWriteAsync = { requestId, trackIdsJson ->
         requestBatchMediaWriteAsync(requestId, trackIdsJson)
+      },
+      onSyncTileState = { payload ->
+        runOnUiThread {
+          VesperTilePrefs.updateFromJson(this, payload)
+          VesperTilePrefs.requestTilesRefresh(this)
+          mediaService?.syncLiveOverlayFromWeb(payload)
+        }
       }
     )
     webView.addJavascriptInterface(bridge, "VesperAndroidBridge")
@@ -548,8 +570,10 @@ class MainActivity : AppCompatActivity() {
     webView.webViewClient = object : WebViewClient() {
       override fun onPageFinished(view: WebView?, url: String?) {
         super.onPageFinished(view, url)
+        webPageLoaded = true
         syncActiveServiceSnapshotToWeb()
         notifyHardwareVolumeChanged()
+        flushPendingWidgetAction()
       }
 
       override fun shouldInterceptRequest(
@@ -625,6 +649,32 @@ class MainActivity : AppCompatActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
+    capturePendingWidgetAction(intent)
+    if (webPageLoaded) {
+      flushPendingWidgetAction()
+    }
+  }
+
+  private fun capturePendingWidgetAction(incoming: Intent?) {
+    val action = incoming?.getStringExtra("vesper_pending_widget_action") ?: return
+    incoming.removeExtra("vesper_pending_widget_action")
+    pendingWidgetAction = action
+  }
+
+  private fun flushPendingWidgetAction() {
+    val action = pendingWidgetAction ?: return
+    pendingWidgetAction = null
+    val mapped = when (action) {
+      VesperMediaService.ACTION_PLAY_PAUSE -> "toggle"
+      VesperMediaService.ACTION_NEXT -> "next"
+      VesperMediaService.ACTION_PREV -> "prev"
+      VesperMediaService.ACTION_CYCLE_EQ_PRESET -> "cycle_eq"
+      VesperMediaService.ACTION_STOP -> "pause"
+      else -> null
+    } ?: return
+    webView.postDelayed({
+      webView.evaluateJavascript(VesperAndroidBridge.dispatchMediaActionScript(mapped, null), null)
+    }, 180L)
   }
 
   override fun onResume() {
@@ -1667,35 +1717,115 @@ class MainActivity : AppCompatActivity() {
     }
   }
 
-  private fun engagePocketGuardLock(): Boolean {
-    pocketGuardActive = true
+  private fun getPocketGuardLockStatusJson(): String {
+    val supportsFp = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+    val accessibilityReady =
+      supportsFp && VesperScreenLockAccessibilityService.canPerformFingerprintSafeLock()
+    val accessibilityEnabled =
+      supportsFp && VesperScreenLockAccessibilityService.isServiceEnabled(this)
+    val adminActive = isDeviceAdminActive()
+    val mode = when {
+      accessibilityReady -> "fingerprint"
+      !supportsFp && adminActive -> "admin-legacy"
+      else -> "overlay"
+    }
+    return JSONObject()
+      .put("mode", mode)
+      .put("accessibilityEnabled", accessibilityEnabled)
+      .put("accessibilityReady", accessibilityReady)
+      .put("deviceAdminActive", adminActive)
+      .put("supportsFingerprintLock", supportsFp)
+      .toString()
+  }
+
+  private fun openFingerprintLockSettings(): Boolean {
+    return try {
+      val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      startActivity(intent)
+      true
+    } catch (_: Exception) {
+      try {
+        startActivity(
+          Intent(Settings.ACTION_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          }
+        )
+        true
+      } catch (_: Exception) {
+        false
+      }
+    }
+  }
+
+  private fun lockScreenNowViaPreferredMethod(): Boolean {
+    // Priority 1 (Android 9+): GLOBAL_ACTION_LOCK_SCREEN behaves like the Power button,
+    // keeping Fingerprint, Face Unlock, and Smart Lock working 100% natively!
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      if (VesperScreenLockAccessibilityService.lockScreenNow()) {
+        return true
+      }
+      // Do NOT fall back to DevicePolicyManager.lockNow() on Android 9+ because Device Admin
+      // hard-blocks Fingerprint and Face Unlock by Android OS security policy.
+      return false
+    }
+    // Legacy Android 8 fallback (GLOBAL_ACTION_LOCK_SCREEN did not exist prior to API 28)
+    return lockDeviceNowIfPermitted()
+  }
+
+  private fun canSleepScreenSafely(): Boolean {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      VesperScreenLockAccessibilityService.canPerformFingerprintSafeLock()
+    } else {
+      isDeviceAdminActive()
+    }
+  }
+
+  private fun sleepScreenWithGuardPrepared(): Boolean {
+    val canLock = canSleepScreenSafely()
     runOnUiThread {
-      // Keep showWhenLocked false so DevicePolicyManager.lockNow() goes straight to the
-      // native Android lock screen without the WebView fighting the system keyguard.
-      applyShowWhenLocked(false)
+      applyShowWhenLocked(true)
       try {
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val lp = window.attributes
-        lp.screenBrightness = 0.01f
+        lp.screenBrightness = if (canLock) 0.01f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
         window.attributes = lp
       } catch (_: Exception) {
       }
+      if (canLock) {
+        window.decorView.postDelayed({
+          if (!pocketGuardActive) return@postDelayed
+          lockScreenNowViaPreferredMethod()
+        }, 120L)
+      }
+    }
+    return canLock
+  }
+
+  private fun engagePocketGuardLock(): Boolean {
+    pocketGuardActive = true
+    val canLock = canSleepScreenSafely()
+    runOnUiThread {
+      // CRITICAL: Keep showWhenLocked = true so Pocket Touch Guard renders ON the Lock Screen
+      // (user must pass through it when waking up — it no longer hides behind keyguard and pops up AFTER unlock!).
+      applyShowWhenLocked(true)
       try {
-        val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
-        val admin = ComponentName(this, VesperDeviceAdminReceiver::class.java)
-        if (dpm != null && dpm.isAdminActive(admin)) {
-          dpm.lockNow()
-        } else if (dpm != null) {
-          val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
-            putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, admin)
-            putExtra(
-              DevicePolicyManager.EXTRA_ADD_EXPLANATION,
-              getString(R.string.pocket_guard_admin_desc)
-            )
-          }
-          deviceAdminLauncher.launch(intent)
-        }
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val lp = window.attributes
+        // Only dim to 1% when we can actually sleep the screen; otherwise keep it readable
+        // so the user can clearly see and tap "Enable Fingerprint-Safe Lock".
+        lp.screenBrightness = if (canLock) 0.01f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        window.attributes = lp
       } catch (_: Exception) {
+      }
+      if (canLock) {
+        // Give WebView ~180ms to paint the OLED black Pocket Guard overlay before sleeping the display,
+        // preventing any bright Now Playing flash right before lock.
+        window.decorView.postDelayed({
+          if (!pocketGuardActive) return@postDelayed
+          lockScreenNowViaPreferredMethod()
+        }, 180L)
       }
     }
     return true
@@ -1709,6 +1839,14 @@ class MainActivity : AppCompatActivity() {
         val lp = window.attributes
         lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
         window.attributes = lp
+      } catch (_: Exception) {
+      }
+      // Passing Pocket Touch Guard cleanly dismisses keyguard or prompts Fingerprint/Face immediately.
+      try {
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        if (km != null && km.isKeyguardLocked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+          km.requestDismissKeyguard(this, null)
+        }
       } catch (_: Exception) {
       }
     }

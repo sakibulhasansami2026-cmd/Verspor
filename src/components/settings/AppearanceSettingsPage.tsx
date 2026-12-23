@@ -14,7 +14,6 @@ import {
   Palette,
   Play,
   Plus,
-  Search,
   Settings,
   SkipBack,
   SkipForward,
@@ -23,6 +22,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { GlassNavIcon } from '../glass/GlassNavIcons';
 import { ACCENT_PRESETS, MATERIAL_PALETTES, PLAYER_LAYOUT_OPTIONS } from '../../core/seedLibrary';
 import { getAppStyleDescriptor, OTHER_APP_STYLES } from '../../core/themeStyles';
 import type {
@@ -41,6 +41,7 @@ import {
   IosGroup,
   IosPageHeader,
   IosSectionTitle,
+  IosSegmented,
   IosSwitch,
 } from './IosSettingsPrimitives';
 
@@ -69,34 +70,7 @@ const SECTION_LABELS: Record<HomeSectionId, string> = {
   recommended: 'Recommended for you',
 };
 
-function GreenSwitch({
-  checked,
-  label,
-  onToggle,
-}: {
-  checked: boolean;
-  label: string;
-  onToggle: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      onClick={onToggle}
-      className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full p-0.5 transition-colors duration-200 ${
-        checked ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-zinc-700'
-      }`}
-    >
-      <span
-        className={`inline-block h-6 w-6 rounded-full bg-white shadow transition-transform duration-200 ${
-          checked ? 'translate-x-5' : 'translate-x-0'
-        }`}
-      />
-    </button>
-  );
-}
+
 
 export function AppearanceSettingsPage({
   settings,
@@ -254,16 +228,19 @@ export function AppearanceSettingsPage({
               onClick={() => setSectionTab(tab.id)}
               style={
                 active
-                  ? {
-                      backgroundColor: isMaterial ? 'var(--mat-container)' : accentColor,
-                      color: isMaterial ? 'var(--mat-on-container)' : '#ffffff',
-                    }
+                  ? isMaterial
+                    ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
+                    : { ['--vesper-btn-tint' as string]: accentColor, color: '#ffffff' }
                   : undefined
               }
-              className={`min-h-[40px] shrink-0 whitespace-nowrap rounded-full px-4 text-xs font-semibold transition-colors ${
+              className={`min-h-[40px] shrink-0 whitespace-nowrap rounded-full px-3.5 text-[11.5px] font-semibold transition-colors ${
                 active
-                  ? 'shadow-sm'
-                  : 'vesper-glass text-slate-600 dark:text-zinc-300 hover:bg-white/80 dark:hover:bg-white/[0.08]'
+                  ? isMaterial
+                    ? 'shadow-sm'
+                    : 'vesper-liquid-btn-accent'
+                  : isMaterial
+                  ? 'vesper-glass text-slate-600 dark:text-zinc-300 hover:bg-white/80 dark:hover:bg-white/[0.08]'
+                  : 'vesper-liquid-pill text-slate-700 dark:text-zinc-200'
               }`}
             >
               {tab.label}
@@ -276,11 +253,19 @@ export function AppearanceSettingsPage({
       {showStyle && (
         <div className="space-y-5">
           {/* App Style + Live Preview */}
-          <div className="space-y-2.5">
-            <div className="px-1.5 text-xs font-semibold text-slate-500 dark:text-zinc-400">
-              App Style
-            </div>
-            <div className="vesper-glass overflow-hidden rounded-3xl divide-y divide-slate-200/70 dark:divide-white/[0.06]">
+          <div className={isMaterial ? 'space-y-2.5' : 'space-y-1.5'}>
+            {isMaterial ? (
+              <div className="px-1.5 text-xs font-semibold text-slate-500 dark:text-zinc-400">
+                App Style
+              </div>
+            ) : (
+              <IosSectionTitle>App Style</IosSectionTitle>
+            )}
+            <div
+              className={`overflow-hidden divide-y divide-slate-200/70 dark:divide-white/[0.07] ${
+                isMaterial ? 'vesper-glass rounded-3xl' : 'vesper-ios-group rounded-[26px]'
+              }`}
+            >
               {(
                 [
                   {
@@ -561,10 +546,14 @@ export function AppearanceSettingsPage({
           </div>
 
           {/* Theme Mode (System / Light / Dark / AMOLED) */}
-          <div className="space-y-2.5">
-            <div className="px-1.5 text-xs font-semibold text-slate-500 dark:text-zinc-400">
-              Theme Mode
-            </div>
+          <div className={isMaterial ? 'space-y-2.5' : 'space-y-1.5'}>
+            {isMaterial ? (
+              <div className="px-1.5 text-xs font-semibold text-slate-500 dark:text-zinc-400">
+                Theme Mode
+              </div>
+            ) : (
+              <IosSectionTitle>Theme Mode</IosSectionTitle>
+            )}
             {isMaterial ? (
               <div className="space-y-2.5">
                 <div className="vesper-glass overflow-hidden rounded-full p-1">
@@ -612,7 +601,7 @@ export function AppearanceSettingsPage({
                       Pure #000000 black background for OLED screens
                     </div>
                   </div>
-                  <GreenSwitch
+                  <IosSwitch
                     checked={theme.mode === 'amoled'}
                     label="AMOLED Dark"
                     onToggle={() =>
@@ -622,75 +611,46 @@ export function AppearanceSettingsPage({
                 </div>
               </div>
             ) : supportsGlass ? (
-              <div className="vesper-glass rounded-3xl p-2 space-y-2">
-                <div className="grid grid-cols-2 gap-1">
-                  {(
-                    [
-                      { id: 'dark', label: 'Dark' },
-                      { id: 'amoled', label: 'AMOLED' },
-                    ] as { id: ThemeMode; label: string }[]
-                  ).map((m) => {
-                    const active =
-                      m.id === 'amoled'
-                        ? theme.mode !== 'dark'
-                        : theme.mode === 'dark';
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => onUpdateTheme({ mode: m.id })}
-                        className={`min-h-[44px] rounded-full text-xs font-semibold transition-colors ${
-                          active
-                            ? 'bg-white/[0.16] text-white'
-                            : 'text-zinc-300 hover:bg-white/[0.06]'
-                        }`}
-                      >
-                        {m.label}
-                      </button>
-                    );
-                  })}
-                </div>
-                <p className="px-2.5 pb-1 text-[11px] text-zinc-400">
+              <IosGroup className="p-3 space-y-2">
+                <IosSegmented<'dark' | 'amoled'>
+                  ariaLabel="Glass theme mode"
+                  value={theme.mode === 'dark' ? 'dark' : 'amoled'}
+                  onChange={(next) => onUpdateTheme({ mode: next })}
+                  options={[
+                    { id: 'dark', label: 'Dark' },
+                    { id: 'amoled', label: 'AMOLED' },
+                  ]}
+                />
+                <p className="px-2 pb-0.5 text-[11px] text-slate-500 dark:text-[#8e8e93]">
                   Glass theme is locked to dark mode for optical contrast and legibility.
                 </p>
-              </div>
+              </IosGroup>
             ) : (
-              <div className="vesper-glass rounded-3xl p-2">
-                <div className="grid grid-cols-4 gap-1">
-                  {(
-                    [
-                      { id: 'system', label: 'System' },
-                      { id: 'light', label: 'Light' },
-                      { id: 'dark', label: 'Dark' },
-                      { id: 'amoled', label: 'AMOLED' },
-                    ] as { id: ThemeMode; label: string }[]
-                  ).map((m) => {
-                    const active = theme.mode === m.id;
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => onUpdateTheme({ mode: m.id })}
-                        className={`min-h-[44px] rounded-full text-xs font-semibold transition-colors ${
-                          active
-                            ? 'bg-slate-900 text-white dark:bg-white/[0.16] dark:text-white'
-                            : 'text-slate-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-white/[0.06]'
-                        }`}
-                      >
-                        {m.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+              <IosGroup className="p-2">
+                <IosSegmented<ThemeMode>
+                  ariaLabel="Theme mode"
+                  value={theme.mode}
+                  onChange={(next) => onUpdateTheme({ mode: next })}
+                  options={[
+                    { id: 'system', label: 'System' },
+                    { id: 'light', label: 'Light' },
+                    { id: 'dark', label: 'Dark' },
+                    { id: 'amoled', label: 'AMOLED' },
+                  ]}
+                />
+              </IosGroup>
             )}
           </div>
 
           {/* Color & Accent */}
-          <div className="space-y-2.5">
-            <div className="px-1.5 text-xs font-semibold text-slate-500 dark:text-zinc-400">
-              Color &amp; Accent
-            </div>
+          <div className={isMaterial ? 'space-y-2.5' : 'space-y-1.5'}>
+            {isMaterial ? (
+              <div className="px-1.5 text-xs font-semibold text-slate-500 dark:text-zinc-400">
+                Color &amp; Accent
+              </div>
+            ) : (
+              <IosSectionTitle>Color &amp; Accent</IosSectionTitle>
+            )}
             {isMaterial ? (
               <div className="vesper-glass rounded-3xl p-5 space-y-4">
                 <div className="flex items-center justify-between gap-3">
@@ -700,7 +660,7 @@ export function AppearanceSettingsPage({
                       Adapt accent color automatically from active album artwork
                     </div>
                   </div>
-                  <GreenSwitch
+                  <IosSwitch
                     checked={theme.dynamicFromArt}
                     label="Dynamic Color"
                     onToggle={() => onUpdateTheme({ dynamicFromArt: !theme.dynamicFromArt })}
@@ -750,7 +710,7 @@ export function AppearanceSettingsPage({
                 </div>
               </div>
             ) : (
-              <div className="vesper-glass rounded-3xl p-5 space-y-4">
+              <div className="vesper-glass rounded-[26px] p-5 space-y-4">
                 <div className="flex flex-wrap items-center gap-3">
                   {ACCENT_PRESETS.slice(0, 7).map((preset) => {
                     const selected =
@@ -773,7 +733,7 @@ export function AppearanceSettingsPage({
                   })}
                   <label
                     title="Custom hex accent color"
-                    className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-full border border-slate-200 dark:border-white/[0.14] bg-slate-100 dark:bg-white/[0.06] px-3.5 text-xs font-medium text-slate-700 dark:text-zinc-200"
+                    className="vesper-liquid-pill inline-flex h-11 cursor-pointer items-center gap-2 rounded-full px-3.5 text-xs font-medium text-slate-700 dark:text-zinc-200"
                   >
                     <input
                       type="color"
@@ -786,14 +746,14 @@ export function AppearanceSettingsPage({
                   </label>
                 </div>
 
-                <div className="flex items-center justify-between gap-3 border-t border-slate-200/70 dark:border-white/[0.06] pt-4">
+                <div className="flex items-center justify-between gap-3 border-t border-slate-200/70 dark:border-white/[0.07] pt-4">
                   <div className="min-w-0">
                     <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">Dynamic Art Accent</div>
                     <div className="text-xs text-slate-500 dark:text-zinc-400">
                       Adapt accent color to active album artwork
                     </div>
                   </div>
-                  <GreenSwitch
+                  <IosSwitch
                     checked={theme.dynamicFromArt}
                     label="Dynamic art accent"
                     onToggle={() => onUpdateTheme({ dynamicFromArt: !theme.dynamicFromArt })}
@@ -881,32 +841,33 @@ export function AppearanceSettingsPage({
                       </div>
                       {(
                         [
-                          { id: 'home', label: 'Home', icon: Home, active: true },
-                          { id: 'library', label: 'Library', icon: Library, active: false },
-                          { id: 'search', label: 'Search', icon: Search, active: false },
-                          { id: 'settings', label: 'Settings', icon: Settings, active: false },
+                          { id: 'home', label: 'Home', active: true },
+                          { id: 'library', label: 'Library', active: false },
+                          { id: 'search', label: 'Search', active: false },
+                          { id: 'settings', label: 'Settings', active: false },
                         ] as const
-                      ).map((tab) => {
-                        const TabIcon = tab.icon;
-                        return (
-                          <div
-                            key={tab.id}
-                            style={
-                              tab.active
-                                ? { color: `var(--lg-accent, ${accentColor})` }
-                                : undefined
-                            }
-                            className={`relative z-10 flex h-full flex-col items-center justify-center gap-0.5 rounded-full text-[9.5px] drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)] ${
-                              tab.active
-                                ? 'font-semibold'
-                                : 'font-medium text-white/95'
-                            }`}
-                          >
-                            <TabIcon className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span className="leading-none">{tab.label}</span>
-                          </div>
-                        );
-                      })}
+                      ).map((tab) => (
+                        <div
+                          key={tab.id}
+                          style={
+                            tab.active
+                              ? { color: `var(--lg-accent, ${accentColor})` }
+                              : undefined
+                          }
+                          className={`relative z-10 flex h-full flex-col items-center justify-center gap-0.5 rounded-full text-[9.5px] drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)] ${
+                            tab.active
+                              ? 'font-semibold'
+                              : 'font-medium text-white/95'
+                          }`}
+                        >
+                          <GlassNavIcon
+                            section={tab.id}
+                            active={tab.active}
+                            className="h-[15px] w-[15px]"
+                          />
+                          <span className="leading-none">{tab.label}</span>
+                        </div>
+                      ))}
                     </div>
                   </div>
                 </div>
@@ -969,7 +930,7 @@ export function AppearanceSettingsPage({
                       <div className="text-[16px] font-medium text-slate-900 dark:text-white">
                         Glass clarity
                       </div>
-                      <p className="mt-0.5 text-[13px] text-slate-500 dark:text-[#8e8e93]">
+                      <p className="vesper-minimal-hide mt-0.5 text-[13px] text-slate-500 dark:text-[#8e8e93]">
                         Adjust transparency in Verspor menus and navigation. Text contrast is preserved.
                       </p>
                     </div>
@@ -993,7 +954,7 @@ export function AppearanceSettingsPage({
                       rightLabel="Clear"
                       onChange={(val) => onUpdateTheme({ glassClarityPct: val })}
                     />
-                    <p className="pt-1 text-[12px] text-slate-500 dark:text-[#8e8e93]">
+                    <p className="vesper-minimal-hide pt-1 text-[12px] text-slate-500 dark:text-[#8e8e93]">
                       Very clear glass may use more power and feel less smooth on older devices. Lower clarity if needed.
                     </p>
                   </div>
@@ -1004,7 +965,7 @@ export function AppearanceSettingsPage({
                     <div className="text-[16px] font-medium text-slate-900 dark:text-white">
                       Full Liquid Glass
                     </div>
-                    <div className="mt-0.5 text-[13px] text-slate-500 dark:text-[#8e8e93]">
+                    <div className="vesper-minimal-hide mt-0.5 text-[13px] text-slate-500 dark:text-[#8e8e93]">
                       Refract the backdrop behind the navigation bar and mini player on supported renderers.
                     </div>
                   </div>
@@ -1020,7 +981,7 @@ export function AppearanceSettingsPage({
                     <div className="text-[16px] font-medium text-slate-900 dark:text-white">
                       Glass outlines
                     </div>
-                    <div className="mt-0.5 text-[13px] text-slate-500 dark:text-[#8e8e93]">
+                    <div className="vesper-minimal-hide mt-0.5 text-[13px] text-slate-500 dark:text-[#8e8e93]">
                       Show decorative edges around Verspor glass. Turning this off keeps blur and refraction.
                     </div>
                   </div>
@@ -1035,47 +996,74 @@ export function AppearanceSettingsPage({
           )}
 
           {/* Backdrop & Custom Wallpaper */}
-          <div className="space-y-2.5">
-            <div className="px-1.5 text-xs font-semibold text-slate-500 dark:text-zinc-400">
-              Backdrop &amp; Wallpaper
-            </div>
-            <div className="vesper-glass rounded-3xl p-5 space-y-4">
-              <div className="grid grid-cols-3 gap-1.5">
-                {(
-                  [
-                    { id: 'ambient', label: 'Ambient Glow' },
-                    { id: 'mesh-wave', label: 'Live Mesh' },
-                    { id: 'wallpaper', label: 'Wallpaper' },
-                  ] as { id: BackgroundStyle; label: string }[]
-                ).map((bg) => {
-                  const effectiveBg: BackgroundStyle =
+          <div className={isMaterial ? 'space-y-2.5' : 'space-y-1.5'}>
+            {isMaterial ? (
+              <div className="px-1.5 text-xs font-semibold text-slate-500 dark:text-zinc-400">
+                Backdrop &amp; Wallpaper
+              </div>
+            ) : (
+              <IosSectionTitle>Backdrop &amp; Wallpaper</IosSectionTitle>
+            )}
+            <div
+              className={`${
+                isMaterial ? 'vesper-glass rounded-3xl' : 'vesper-ios-group rounded-[26px]'
+              } p-5 space-y-4`}
+            >
+              {isMaterial ? (
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      { id: 'ambient', label: 'Ambient Glow' },
+                      { id: 'mesh-wave', label: 'Live Mesh' },
+                      { id: 'wallpaper', label: 'Wallpaper' },
+                    ] as { id: BackgroundStyle; label: string }[]
+                  ).map((bg) => {
+                    const effectiveBg: BackgroundStyle =
+                      theme.backgroundStyle === 'wallpaper'
+                        ? 'wallpaper'
+                        : theme.backgroundStyle === 'mesh-wave'
+                        ? 'mesh-wave'
+                        : 'ambient';
+                    const active = effectiveBg === bg.id;
+                    return (
+                      <button
+                        key={bg.id}
+                        type="button"
+                        onClick={() => onUpdateTheme({ backgroundStyle: bg.id })}
+                        style={
+                          active
+                            ? { backgroundColor: `${accentColor}26`, borderColor: accentColor, color: accentColor }
+                            : undefined
+                        }
+                        className={`min-h-[44px] rounded-2xl border px-2 text-xs font-semibold transition-colors ${
+                          active
+                            ? ''
+                            : 'border-slate-200 dark:border-white/[0.1] text-slate-600 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-white/[0.06]'
+                        }`}
+                      >
+                        {bg.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <IosSegmented<BackgroundStyle>
+                  ariaLabel="Backdrop style"
+                  value={
                     theme.backgroundStyle === 'wallpaper'
                       ? 'wallpaper'
                       : theme.backgroundStyle === 'mesh-wave'
                       ? 'mesh-wave'
-                      : 'ambient';
-                  const active = effectiveBg === bg.id;
-                  return (
-                    <button
-                      key={bg.id}
-                      type="button"
-                      onClick={() => onUpdateTheme({ backgroundStyle: bg.id })}
-                      style={
-                        active
-                          ? { backgroundColor: `${accentColor}26`, borderColor: accentColor, color: accentColor }
-                          : undefined
-                      }
-                      className={`min-h-[44px] rounded-2xl border px-2 text-xs font-semibold transition-colors ${
-                        active
-                          ? ''
-                          : 'border-slate-200 dark:border-white/[0.1] text-slate-600 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-white/[0.06]'
-                      }`}
-                    >
-                      {bg.label}
-                    </button>
-                  );
-                })}
-              </div>
+                      : 'ambient'
+                  }
+                  onChange={(next) => onUpdateTheme({ backgroundStyle: next })}
+                  options={[
+                    { id: 'ambient', label: 'Ambient Glow' },
+                    { id: 'mesh-wave', label: 'Live Mesh' },
+                    { id: 'wallpaper', label: 'Wallpaper' },
+                  ]}
+                />
+              )}
 
               <p className="text-xs text-slate-500 dark:text-zinc-400">
                 {theme.backgroundStyle === 'wallpaper'
@@ -1086,7 +1074,7 @@ export function AppearanceSettingsPage({
               </p>
 
               {theme.backgroundStyle === 'mesh-wave' && (
-                <div className="space-y-4 border-t border-slate-200/70 dark:border-white/[0.06] pt-3.5">
+                <div className="space-y-4 border-t border-slate-200/70 dark:border-white/[0.07] pt-3.5">
                   <div className="flex items-center justify-between gap-3">
                     <div className="min-w-0">
                       <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
@@ -1096,7 +1084,7 @@ export function AppearanceSettingsPage({
                         React smoothly to drum kicks &amp; sustained vocals (passive tap)
                       </div>
                     </div>
-                    <GreenSwitch
+                    <IosSwitch
                       checked={theme.meshBeatPulse !== false}
                       label="Beat & Vocal Pulse"
                       onToggle={() => onUpdateTheme({ meshBeatPulse: theme.meshBeatPulse === false })}
@@ -1112,7 +1100,7 @@ export function AppearanceSettingsPage({
                         Boost rich aurora color saturation while keeping monochrome covers clean
                       </div>
                     </div>
-                    <GreenSwitch
+                    <IosSwitch
                       checked={theme.meshVividColors !== false}
                       label="Vivid Mesh Palette"
                       onToggle={() => onUpdateTheme({ meshVividColors: theme.meshVividColors === false })}
@@ -1126,16 +1114,28 @@ export function AppearanceSettingsPage({
                         {theme.meshBrightnessPct ?? 100}%
                       </span>
                     </div>
-                    <input
-                      type="range"
-                      aria-label="Live Mesh brightness"
-                      min={20}
-                      max={160}
-                      step={5}
-                      value={theme.meshBrightnessPct ?? 100}
-                      onChange={(e) => onUpdateTheme({ meshBrightnessPct: Number(e.target.value) })}
-                      className="vesper-slider w-full"
-                    />
+                    {isMaterial ? (
+                      <input
+                        type="range"
+                        aria-label="Live Mesh brightness"
+                        min={20}
+                        max={160}
+                        step={5}
+                        value={theme.meshBrightnessPct ?? 100}
+                        onChange={(e) => onUpdateTheme({ meshBrightnessPct: Number(e.target.value) })}
+                        className="vesper-slider w-full"
+                      />
+                    ) : (
+                      <IosDottedSlider
+                        ariaLabel="Live Mesh brightness"
+                        min={20}
+                        max={160}
+                        step={5}
+                        dots={15}
+                        value={theme.meshBrightnessPct ?? 100}
+                        onChange={(val) => onUpdateTheme({ meshBrightnessPct: val })}
+                      />
+                    )}
                   </div>
 
                   <div className="space-y-1.5">
@@ -1145,16 +1145,28 @@ export function AppearanceSettingsPage({
                         {theme.meshSensitivityPct ?? 55}%
                       </span>
                     </div>
-                    <input
-                      type="range"
-                      aria-label="Live Mesh sensitivity"
-                      min={10}
-                      max={100}
-                      step={5}
-                      value={theme.meshSensitivityPct ?? 55}
-                      onChange={(e) => onUpdateTheme({ meshSensitivityPct: Number(e.target.value) })}
-                      className="vesper-slider w-full"
-                    />
+                    {isMaterial ? (
+                      <input
+                        type="range"
+                        aria-label="Live Mesh sensitivity"
+                        min={10}
+                        max={100}
+                        step={5}
+                        value={theme.meshSensitivityPct ?? 55}
+                        onChange={(e) => onUpdateTheme({ meshSensitivityPct: Number(e.target.value) })}
+                        className="vesper-slider w-full"
+                      />
+                    ) : (
+                      <IosDottedSlider
+                        ariaLabel="Live Mesh sensitivity"
+                        min={10}
+                        max={100}
+                        step={5}
+                        dots={13}
+                        value={theme.meshSensitivityPct ?? 55}
+                        onChange={(val) => onUpdateTheme({ meshSensitivityPct: val })}
+                      />
+                    )}
                   </div>
 
                   <div className="space-y-1.5">
@@ -1164,58 +1176,70 @@ export function AppearanceSettingsPage({
                         {(theme.meshSyncOffsetMs ?? 0) >= 0 ? `+${theme.meshSyncOffsetMs ?? 0}` : theme.meshSyncOffsetMs} ms
                       </span>
                     </div>
-                    <input
-                      type="range"
-                      aria-label="Live Mesh sync timing offset"
-                      min={-150}
-                      max={350}
-                      step={10}
-                      value={theme.meshSyncOffsetMs ?? 0}
-                      onChange={(e) => onUpdateTheme({ meshSyncOffsetMs: Number(e.target.value) })}
-                      className="vesper-slider w-full"
-                    />
+                    {isMaterial ? (
+                      <input
+                        type="range"
+                        aria-label="Live Mesh sync timing offset"
+                        min={-150}
+                        max={350}
+                        step={10}
+                        value={theme.meshSyncOffsetMs ?? 0}
+                        onChange={(e) => onUpdateTheme({ meshSyncOffsetMs: Number(e.target.value) })}
+                        className="vesper-slider w-full"
+                      />
+                    ) : (
+                      <IosDottedSlider
+                        ariaLabel="Live Mesh sync timing offset"
+                        min={-150}
+                        max={350}
+                        step={10}
+                        dots={15}
+                        value={theme.meshSyncOffsetMs ?? 0}
+                        onChange={(val) => onUpdateTheme({ meshSyncOffsetMs: val })}
+                      />
+                    )}
                   </div>
                 </div>
               )}
 
-              <div className="flex items-center justify-between gap-3 border-t border-slate-200/70 dark:border-white/[0.06] pt-3.5">
+              <div className="flex items-center justify-between gap-3 border-t border-slate-200/70 dark:border-white/[0.07] pt-3.5">
                 <div className="min-w-0">
                   <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
                     Minimal UI mode
                   </div>
-                  <div className="text-xs text-slate-500 dark:text-zinc-400">
+                  <div className="vesper-minimal-hide text-xs text-slate-500 dark:text-zinc-400">
                     Streamline Home &amp; Player into a calmer flat minimalist layout
                   </div>
                 </div>
-                <GreenSwitch
+                <IosSwitch
                   checked={Boolean(theme.minimalUi)}
                   label="Minimal UI mode"
                   onToggle={() => onUpdateTheme({ minimalUi: !theme.minimalUi })}
                 />
               </div>
 
-              <div className="flex items-center justify-between gap-3 border-t border-slate-200/70 dark:border-white/[0.06] pt-3.5">
+              <div className="flex items-center justify-between gap-3 border-t border-slate-200/70 dark:border-white/[0.07] pt-3.5">
                 <div className="min-w-0">
                   <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
                     Flat borderless layout
                   </div>
-                  <div className="text-xs text-slate-500 dark:text-zinc-400">
+                  <div className="vesper-minimal-hide text-xs text-slate-500 dark:text-zinc-400">
                     Remove outer box cards around settings &amp; lists for a clean flat look
                   </div>
                 </div>
-                <GreenSwitch
+                <IosSwitch
                   checked={Boolean(theme.flatLayout)}
                   label="Flat borderless layout"
                   onToggle={() => onUpdateTheme({ flatLayout: !theme.flatLayout })}
                 />
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200/70 dark:border-white/[0.06] pt-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200/70 dark:border-white/[0.07] pt-3.5">
                 <div className="min-w-0">
                   <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
                     Custom Background Wallpaper
                   </div>
-                  <div className="text-xs text-slate-500 dark:text-zinc-400">
+                  <div className="vesper-minimal-hide text-xs text-slate-500 dark:text-zinc-400">
                     {theme.customWallpaperDataUrl
                       ? 'Saved offline in app storage'
                       : 'Upload a custom image behind your glass UI'}
@@ -1231,15 +1255,27 @@ export function AppearanceSettingsPage({
                       onClick={() =>
                         onUpdateTheme({ customWallpaperDataUrl: null, backgroundStyle: 'ambient' })
                       }
-                      className="inline-flex min-h-[40px] items-center gap-1 rounded-full border border-slate-200 dark:border-white/[0.1] px-3 text-xs font-medium text-red-500 hover:bg-red-500/10"
+                      className={
+                        isMaterial
+                          ? 'inline-flex min-h-[40px] items-center gap-1 rounded-full border border-slate-200 dark:border-white/[0.1] px-3 text-xs font-medium text-red-500 hover:bg-red-500/10'
+                          : 'vesper-liquid-btn inline-flex min-h-[40px] items-center gap-1 rounded-full px-3 text-xs font-medium text-red-500'
+                      }
                     >
                       <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>Remove</span>
                     </button>
                   )}
                   <label
-                    style={{ backgroundColor: `${accentColor}20`, color: accentColor }}
-                    className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold hover:opacity-90"
+                    style={
+                      isMaterial
+                        ? { backgroundColor: `${accentColor}20`, color: accentColor }
+                        : { ['--vesper-btn-tint' as string]: accentColor, color: accentColor }
+                    }
+                    className={
+                      isMaterial
+                        ? 'inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold hover:opacity-90'
+                        : 'vesper-liquid-pill inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold'
+                    }
                   >
                     <ImageIcon className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>{theme.customWallpaperDataUrl ? 'Change Image' : 'Choose Image'}</span>
@@ -1254,23 +1290,35 @@ export function AppearanceSettingsPage({
               </div>
 
               {(theme.backgroundStyle === 'wallpaper' || Boolean(theme.customWallpaperDataUrl)) && (
-                <div className="space-y-2 border-t border-slate-200/70 dark:border-white/[0.06] pt-3.5">
+                <div className="space-y-2 border-t border-slate-200/70 dark:border-white/[0.07] pt-3.5">
                   <div className="flex items-center justify-between text-sm">
                     <span className="font-medium text-slate-900 dark:text-zinc-100">Wallpaper Dimmer</span>
                     <span className="font-mono text-xs tabular-nums text-slate-500 dark:text-zinc-400">
                       {theme.wallpaperDimPct ?? 45}%
                     </span>
                   </div>
-                  <input
-                    type="range"
-                    aria-label="Wallpaper dimmer"
-                    min={0}
-                    max={85}
-                    step={5}
-                    value={theme.wallpaperDimPct ?? 45}
-                    onChange={(e) => onUpdateTheme({ wallpaperDimPct: Number(e.target.value) })}
-                    className="vesper-slider w-full"
-                  />
+                  {isMaterial ? (
+                    <input
+                      type="range"
+                      aria-label="Wallpaper dimmer"
+                      min={0}
+                      max={85}
+                      step={5}
+                      value={theme.wallpaperDimPct ?? 45}
+                      onChange={(e) => onUpdateTheme({ wallpaperDimPct: Number(e.target.value) })}
+                      className="vesper-slider w-full"
+                    />
+                  ) : (
+                    <IosDottedSlider
+                      ariaLabel="Wallpaper dimmer"
+                      min={0}
+                      max={85}
+                      step={5}
+                      dots={17}
+                      value={theme.wallpaperDimPct ?? 45}
+                      onChange={(val) => onUpdateTheme({ wallpaperDimPct: val })}
+                    />
+                  )}
                 </div>
               )}
             </div>
@@ -1282,11 +1330,19 @@ export function AppearanceSettingsPage({
       {showLayout && (
         <div className="space-y-5">
           {/* Now Playing Interface & Visualizer */}
-          <div className="space-y-2.5">
-            <div className="px-1.5 text-xs font-semibold text-slate-500 dark:text-zinc-400">
-              Now Playing Screen
-            </div>
-            <div className="vesper-glass rounded-3xl p-5 space-y-5">
+          <div className={isMaterial ? 'space-y-2.5' : 'space-y-1.5'}>
+            {isMaterial ? (
+              <div className="px-1.5 text-xs font-semibold text-slate-500 dark:text-zinc-400">
+                Now Playing Screen
+              </div>
+            ) : (
+              <IosSectionTitle>Now Playing Screen</IosSectionTitle>
+            )}
+            <div
+              className={`${
+                isMaterial ? 'vesper-glass rounded-3xl' : 'vesper-ios-group rounded-[26px]'
+              } p-5 space-y-5`}
+            >
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
@@ -1325,26 +1381,30 @@ export function AppearanceSettingsPage({
                         className={`flex min-h-[56px] items-center justify-between gap-2.5 rounded-2xl border px-3.5 py-2.5 text-left transition-colors ${
                           active
                             ? ''
-                            : 'border-slate-200/80 dark:border-white/[0.08] bg-white/50 dark:bg-white/[0.03] hover:bg-slate-50 dark:hover:bg-white/[0.06]'
+                            : isMaterial
+                            ? 'border-slate-200/80 dark:border-white/[0.08] bg-white/50 dark:bg-white/[0.03] hover:bg-slate-50 dark:hover:bg-white/[0.06]'
+                            : 'vesper-glass-inset border-transparent hover:brightness-110'
                         }`}
                       >
                         <div className="min-w-0">
                           <div
-                            className="text-xs font-semibold truncate"
+                            className="text-xs font-semibold truncate text-slate-900 dark:text-white"
                             style={active && !isMaterial ? { color: accentColor } : undefined}
                           >
                             {opt.name}
                           </div>
-                          <div className="text-[11px] opacity-75 truncate">{opt.tagline}</div>
+                          <div className="text-[11px] opacity-75 truncate text-slate-600 dark:text-zinc-300">
+                            {opt.tagline}
+                          </div>
                         </div>
-                        {active && <Check className="h-4 w-4 shrink-0" aria-hidden="true" />}
+                        {active && <Check className="h-4 w-4 shrink-0" style={!isMaterial ? { color: accentColor } : undefined} aria-hidden="true" />}
                       </button>
                     );
                   })}
                 </div>
               </div>
 
-              <div className="flex items-center justify-between gap-3 border-t border-slate-200/70 dark:border-white/[0.06] pt-4">
+              <div className="flex items-center justify-between gap-3 border-t border-slate-200/70 dark:border-white/[0.07] pt-4">
                 <div className="min-w-0">
                   <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
                     Show quick layout button on player
@@ -1353,7 +1413,7 @@ export function AppearanceSettingsPage({
                     Show the 4-dot layout switcher inside the Now Playing header
                   </div>
                 </div>
-                <GreenSwitch
+                <IosSwitch
                   checked={Boolean(settings.showPlayerLayoutButton)}
                   label="Show quick layout button on player"
                   onToggle={() =>
@@ -1362,7 +1422,7 @@ export function AppearanceSettingsPage({
                 />
               </div>
 
-              <div className="space-y-2.5 border-t border-slate-200/70 dark:border-white/[0.06] pt-4">
+              <div className="space-y-2.5 border-t border-slate-200/70 dark:border-white/[0.07] pt-4">
                 <div className="min-w-0">
                   <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">
                     Visualizer style
@@ -1371,44 +1431,66 @@ export function AppearanceSettingsPage({
                     Audio spectrum overlay shown when DSP visualizer is active
                   </div>
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 rounded-2xl bg-slate-100 dark:bg-black/35 p-1.5">
-                  {(
-                    [
+                {isMaterial ? (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 rounded-2xl bg-slate-100 dark:bg-black/35 p-1.5">
+                    {(
+                      [
+                        { id: 'bars', label: 'Bars' },
+                        { id: 'waveform', label: 'Waveform' },
+                        { id: 'halo', label: 'Wave Halo' },
+                        { id: 'vu', label: 'VU Meter' },
+                      ] as { id: VisualizerMode; label: string }[]
+                    ).map((viz) => {
+                      const active = settings.visualizerMode === viz.id;
+                      return (
+                        <button
+                          key={viz.id}
+                          type="button"
+                          onClick={() => onUpdateSettings({ visualizerMode: viz.id })}
+                          aria-pressed={active}
+                          className={`min-h-[44px] rounded-xl px-2 text-xs font-semibold transition-colors ${
+                            active
+                              ? 'bg-slate-900/10 dark:bg-white/[0.16] text-slate-900 dark:text-white shadow-sm'
+                              : 'text-slate-500 dark:text-zinc-400 hover:text-slate-800 dark:hover:text-zinc-200'
+                          }`}
+                          style={active ? { color: accentColor } : undefined}
+                        >
+                          {viz.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <IosSegmented<VisualizerMode>
+                    ariaLabel="Visualizer style"
+                    value={settings.visualizerMode}
+                    onChange={(next) => onUpdateSettings({ visualizerMode: next })}
+                    options={[
                       { id: 'bars', label: 'Bars' },
                       { id: 'waveform', label: 'Waveform' },
                       { id: 'halo', label: 'Wave Halo' },
                       { id: 'vu', label: 'VU Meter' },
-                    ] as { id: VisualizerMode; label: string }[]
-                  ).map((viz) => {
-                    const active = settings.visualizerMode === viz.id;
-                    return (
-                      <button
-                        key={viz.id}
-                        type="button"
-                        onClick={() => onUpdateSettings({ visualizerMode: viz.id })}
-                        aria-pressed={active}
-                        className={`min-h-[44px] rounded-xl px-2 text-xs font-semibold transition-colors ${
-                          active
-                            ? 'bg-slate-900/10 dark:bg-white/[0.16] text-slate-900 dark:text-white shadow-sm'
-                            : 'text-slate-500 dark:text-zinc-400 hover:text-slate-800 dark:hover:text-zinc-200'
-                        }`}
-                        style={active ? { color: accentColor } : undefined}
-                      >
-                        {viz.label}
-                      </button>
-                    );
-                  })}
-                </div>
+                    ]}
+                  />
+                )}
               </div>
             </div>
           </div>
 
           {/* Interface Size, Home Sections & History View */}
-          <div className="space-y-2.5">
-            <div className="px-1.5 text-xs font-semibold text-slate-500 dark:text-zinc-400">
-              Home &amp; Display Scale
-            </div>
-            <div className="vesper-glass rounded-3xl p-5 space-y-5 divide-y divide-slate-200/70 dark:divide-white/[0.06]">
+          <div className={isMaterial ? 'space-y-2.5' : 'space-y-1.5'}>
+            {isMaterial ? (
+              <div className="px-1.5 text-xs font-semibold text-slate-500 dark:text-zinc-400">
+                Home &amp; Display Scale
+              </div>
+            ) : (
+              <IosSectionTitle>Home &amp; Display Scale</IosSectionTitle>
+            )}
+            <div
+              className={`${
+                isMaterial ? 'vesper-glass rounded-3xl' : 'vesper-ios-group rounded-[26px]'
+              } p-5 space-y-5 divide-y divide-slate-200/70 dark:divide-white/[0.07]`}
+            >
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-sm">
                   <span className="font-medium text-slate-900 dark:text-zinc-100">Interface size</span>
@@ -1416,52 +1498,97 @@ export function AppearanceSettingsPage({
                     {theme.interfaceScalePct}%
                   </span>
                 </div>
-                <input
-                  type="range"
-                  aria-label="Interface size"
-                  min={85}
-                  max={110}
-                  step={5}
-                  value={theme.interfaceScalePct}
-                  onChange={(e) => onUpdateTheme({ interfaceScalePct: Number(e.target.value) })}
-                  className="vesper-slider w-full"
-                />
-                <div className="flex justify-between text-[11px] text-slate-500 dark:text-zinc-400">
-                  <span>Smaller</span>
-                  <span>Larger</span>
-                </div>
+                {isMaterial ? (
+                  <>
+                    <input
+                      type="range"
+                      aria-label="Interface size"
+                      min={85}
+                      max={110}
+                      step={5}
+                      value={theme.interfaceScalePct}
+                      onChange={(e) => onUpdateTheme({ interfaceScalePct: Number(e.target.value) })}
+                      className="vesper-slider w-full"
+                    />
+                    <div className="flex justify-between text-[11px] text-slate-500 dark:text-zinc-400">
+                      <span>Smaller</span>
+                      <span>Larger</span>
+                    </div>
+                  </>
+                ) : (
+                  <IosDottedSlider
+                    ariaLabel="Interface size"
+                    min={85}
+                    max={110}
+                    step={5}
+                    dots={6}
+                    leftLabel="Smaller"
+                    rightLabel="Larger"
+                    value={theme.interfaceScalePct}
+                    onChange={(val) => onUpdateTheme({ interfaceScalePct: val })}
+                  />
+                )}
               </div>
 
               <div className="space-y-2 pt-4">
                 <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">History View</div>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => onUpdateSettings({ historyViewMode: 'list' })}
-                    className={`flex min-h-[56px] flex-col items-center justify-center gap-1 rounded-2xl border text-xs font-medium transition-colors ${
-                      settings.historyViewMode === 'list'
-                        ? 'bg-slate-900/10 dark:bg-white/[0.12] border-white/25'
-                        : 'border-slate-200 dark:border-white/[0.08] text-slate-600 dark:text-zinc-400'
-                    }`}
-                    style={settings.historyViewMode === 'list' ? { color: accentColor } : undefined}
-                  >
-                    <List className="h-4 w-4" aria-hidden="true" />
-                    <span>List</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onUpdateSettings({ historyViewMode: 'grid' })}
-                    className={`flex min-h-[56px] flex-col items-center justify-center gap-1 rounded-2xl border text-xs font-medium transition-colors ${
-                      settings.historyViewMode === 'grid'
-                        ? 'bg-slate-900/10 dark:bg-white/[0.12] border-white/25'
-                        : 'border-slate-200 dark:border-white/[0.08] text-slate-600 dark:text-zinc-400'
-                    }`}
-                    style={settings.historyViewMode === 'grid' ? { color: accentColor } : undefined}
-                  >
-                    <LayoutGrid className="h-4 w-4" aria-hidden="true" />
-                    <span>Grid</span>
-                  </button>
-                </div>
+                {isMaterial ? (
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onUpdateSettings({ historyViewMode: 'list' })}
+                      className={`flex min-h-[56px] flex-col items-center justify-center gap-1 rounded-2xl border text-xs font-medium transition-colors ${
+                        settings.historyViewMode === 'list'
+                          ? 'bg-slate-900/10 dark:bg-white/[0.12] border-white/25'
+                          : 'border-slate-200 dark:border-white/[0.08] text-slate-600 dark:text-zinc-400'
+                      }`}
+                      style={settings.historyViewMode === 'list' ? { color: accentColor } : undefined}
+                    >
+                      <List className="h-4 w-4" aria-hidden="true" />
+                      <span>List</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onUpdateSettings({ historyViewMode: 'grid' })}
+                      className={`flex min-h-[56px] flex-col items-center justify-center gap-1 rounded-2xl border text-xs font-medium transition-colors ${
+                        settings.historyViewMode === 'grid'
+                          ? 'bg-slate-900/10 dark:bg-white/[0.12] border-white/25'
+                          : 'border-slate-200 dark:border-white/[0.08] text-slate-600 dark:text-zinc-400'
+                      }`}
+                      style={settings.historyViewMode === 'grid' ? { color: accentColor } : undefined}
+                    >
+                      <LayoutGrid className="h-4 w-4" aria-hidden="true" />
+                      <span>Grid</span>
+                    </button>
+                  </div>
+                ) : (
+                  <div className="vesper-ios-segmented grid grid-cols-2 gap-1 rounded-2xl p-1">
+                    <button
+                      type="button"
+                      onClick={() => onUpdateSettings({ historyViewMode: 'list' })}
+                      className={`flex min-h-[46px] items-center justify-center gap-2 rounded-[14px] text-xs font-semibold transition-all ${
+                        settings.historyViewMode === 'list'
+                          ? 'vesper-ios-segmented-active text-slate-900 dark:text-white'
+                          : 'text-slate-600 dark:text-zinc-300'
+                      }`}
+                    >
+                      <List className="h-4 w-4" aria-hidden="true" />
+                      <span>List</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onUpdateSettings({ historyViewMode: 'grid' })}
+                      className={`flex min-h-[46px] items-center justify-center gap-2 rounded-[14px] text-xs font-semibold transition-all ${
+                        settings.historyViewMode === 'grid'
+                          ? 'vesper-ios-segmented-active text-slate-900 dark:text-white'
+                          : 'text-slate-600 dark:text-zinc-300'
+                      }`}
+                    >
+                      <LayoutGrid className="h-4 w-4" aria-hidden="true" />
+                      <span>Grid</span>
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div className="flex items-center justify-between gap-3 pt-4">
@@ -1471,7 +1598,7 @@ export function AppearanceSettingsPage({
                     Show the active track card on Home
                   </div>
                 </div>
-                <GreenSwitch
+                <IosSwitch
                   checked={settings.showContinueListening}
                   label="Show Continue listening"
                   onToggle={() =>
@@ -1487,7 +1614,7 @@ export function AppearanceSettingsPage({
                     Show lossless picks similar to tracks you play on Home
                   </div>
                 </div>
-                <GreenSwitch
+                <IosSwitch
                   checked={settings.showRecommended}
                   label="Show Recommended for you"
                   onToggle={() => onUpdateSettings({ showRecommended: !settings.showRecommended })}
@@ -1514,13 +1641,23 @@ export function AppearanceSettingsPage({
                 </button>
 
                 {editHomeOpen && (
-                  <div className="mt-3 space-y-2 rounded-2xl border border-slate-200/70 dark:border-white/[0.08] bg-slate-50/70 dark:bg-black/30 p-3">
+                  <div
+                    className={
+                      isMaterial
+                        ? 'mt-3 space-y-2 rounded-2xl border border-slate-200/70 dark:border-white/[0.08] bg-slate-50/70 dark:bg-black/30 p-3'
+                        : 'vesper-glass-inset mt-3 space-y-2 rounded-2xl p-3'
+                    }
+                  >
                     {settings.homeSectionOrder.map((secId, idx) => {
                       const visible = isSectionVisible(secId);
                       return (
                         <div
                           key={secId}
-                          className="flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 bg-white/80 dark:bg-white/[0.04]"
+                          className={
+                            isMaterial
+                              ? 'flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 bg-white/80 dark:bg-white/[0.04]'
+                              : 'vesper-glass-inset flex items-center justify-between gap-2 rounded-xl px-2.5 py-2'
+                          }
                         >
                           <label className="flex min-w-0 flex-1 items-center gap-2.5 cursor-pointer text-xs font-medium text-slate-800 dark:text-zinc-100">
                             <input
@@ -1538,7 +1675,11 @@ export function AppearanceSettingsPage({
                               disabled={idx === 0}
                               onClick={() => moveHomeSection(idx, -1)}
                               aria-label={`Move ${SECTION_LABELS[secId]} up`}
-                              className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-white/[0.08] disabled:opacity-30"
+                              className={
+                                isMaterial
+                                  ? 'flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-white/[0.08] disabled:opacity-30'
+                                  : 'vesper-liquid-btn flex h-9 w-9 items-center justify-center rounded-full text-slate-600 dark:text-zinc-200 disabled:opacity-30'
+                              }
                             >
                               <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
                             </button>
@@ -1547,7 +1688,11 @@ export function AppearanceSettingsPage({
                               disabled={idx === settings.homeSectionOrder.length - 1}
                               onClick={() => moveHomeSection(idx, 1)}
                               aria-label={`Move ${SECTION_LABELS[secId]} down`}
-                              className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-white/[0.08] disabled:opacity-30"
+                              className={
+                                isMaterial
+                                  ? 'flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-white/[0.08] disabled:opacity-30'
+                                  : 'vesper-liquid-btn flex h-9 w-9 items-center justify-center rounded-full text-slate-600 dark:text-zinc-200 disabled:opacity-30'
+                              }
                             >
                               <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
                             </button>
@@ -1566,11 +1711,19 @@ export function AppearanceSettingsPage({
       {/* 4. FONT & LANGUAGE */}
       {showFont && (
         <div className="space-y-5">
-          <div className="space-y-2.5">
-            <div className="px-1.5 text-xs font-semibold text-slate-500 dark:text-zinc-400">
-              Typography &amp; Motion
-            </div>
-            <div className="vesper-glass rounded-3xl p-5 space-y-4 divide-y divide-slate-200/70 dark:divide-white/[0.06]">
+          <div className={isMaterial ? 'space-y-2.5' : 'space-y-1.5'}>
+            {isMaterial ? (
+              <div className="px-1.5 text-xs font-semibold text-slate-500 dark:text-zinc-400">
+                Typography &amp; Motion
+              </div>
+            ) : (
+              <IosSectionTitle>Typography &amp; Motion</IosSectionTitle>
+            )}
+            <div
+              className={`${
+                isMaterial ? 'vesper-glass rounded-3xl' : 'vesper-ios-group rounded-[26px]'
+              } p-5 space-y-4 divide-y divide-slate-200/70 dark:divide-white/[0.07]`}
+            >
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
                   <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">Use system font</div>
@@ -1578,7 +1731,7 @@ export function AppearanceSettingsPage({
                     Use your device’s default typeface for app text
                   </div>
                 </div>
-                <GreenSwitch
+                <IosSwitch
                   checked={theme.useSystemFont}
                   label="Use system font"
                   onToggle={() => onUpdateTheme({ useSystemFont: !theme.useSystemFont })}
@@ -1601,14 +1754,22 @@ export function AppearanceSettingsPage({
                       type="button"
                       aria-label="Remove custom font"
                       onClick={() => onUpdateTheme({ customFontName: null, customFontDataUrl: null })}
-                      className="flex h-10 w-10 items-center justify-center rounded-full bg-slate-100 dark:bg-white/[0.08] text-slate-500 hover:text-red-500"
+                      className={
+                        isMaterial
+                          ? 'flex h-10 w-10 items-center justify-center rounded-full bg-slate-100 dark:bg-white/[0.08] text-slate-500 hover:text-red-500'
+                          : 'vesper-liquid-btn flex h-10 w-10 items-center justify-center rounded-full text-slate-500 dark:text-zinc-300 hover:text-red-500'
+                      }
                     >
                       <X className="h-4 w-4" aria-hidden="true" />
                     </button>
                   )}
                   <label
                     aria-label="Import custom TTF or OTF font"
-                    className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full bg-slate-100 dark:bg-white/[0.08] hover:opacity-80"
+                    className={
+                      isMaterial
+                        ? 'flex h-10 w-10 cursor-pointer items-center justify-center rounded-full bg-slate-100 dark:bg-white/[0.08] hover:opacity-80'
+                        : 'vesper-liquid-btn flex h-10 w-10 cursor-pointer items-center justify-center rounded-full'
+                    }
                     style={{ color: accentColor }}
                   >
                     <Plus className="h-5 w-5" aria-hidden="true" />
@@ -1629,7 +1790,7 @@ export function AppearanceSettingsPage({
                     Smoothly animate covers and player surfaces when opening Now Playing
                   </div>
                 </div>
-                <GreenSwitch
+                <IosSwitch
                   checked={theme.heroAnimations}
                   label="Hero animations"
                   onToggle={() => onUpdateTheme({ heroAnimations: !theme.heroAnimations })}
@@ -1643,29 +1804,53 @@ export function AppearanceSettingsPage({
                     {theme.animationSpeedPct}%
                   </span>
                 </div>
-                <input
-                  type="range"
-                  aria-label="Animation speed"
-                  min={50}
-                  max={150}
-                  step={10}
-                  value={theme.animationSpeedPct}
-                  onChange={(e) => onUpdateTheme({ animationSpeedPct: Number(e.target.value) })}
-                  className="vesper-slider w-full"
-                />
-                <div className="flex justify-between text-[11px] text-slate-500 dark:text-zinc-400">
-                  <span>Slower</span>
-                  <span>Faster</span>
-                </div>
+                {isMaterial ? (
+                  <>
+                    <input
+                      type="range"
+                      aria-label="Animation speed"
+                      min={50}
+                      max={150}
+                      step={10}
+                      value={theme.animationSpeedPct}
+                      onChange={(e) => onUpdateTheme({ animationSpeedPct: Number(e.target.value) })}
+                      className="vesper-slider w-full"
+                    />
+                    <div className="flex justify-between text-[11px] text-slate-500 dark:text-zinc-400">
+                      <span>Slower</span>
+                      <span>Faster</span>
+                    </div>
+                  </>
+                ) : (
+                  <IosDottedSlider
+                    ariaLabel="Animation speed"
+                    min={50}
+                    max={150}
+                    step={10}
+                    dots={11}
+                    leftLabel="Slower"
+                    rightLabel="Faster"
+                    value={theme.animationSpeedPct}
+                    onChange={(val) => onUpdateTheme({ animationSpeedPct: val })}
+                  />
+                )}
               </div>
             </div>
           </div>
 
-          <div className="space-y-2.5">
-            <div className="px-1.5 text-xs font-semibold text-slate-500 dark:text-zinc-400">
-              Language
-            </div>
-            <div className="vesper-glass rounded-3xl p-5 flex items-center justify-between gap-3">
+          <div className={isMaterial ? 'space-y-2.5' : 'space-y-1.5'}>
+            {isMaterial ? (
+              <div className="px-1.5 text-xs font-semibold text-slate-500 dark:text-zinc-400">
+                Language
+              </div>
+            ) : (
+              <IosSectionTitle>Language</IosSectionTitle>
+            )}
+            <div
+              className={`${
+                isMaterial ? 'vesper-glass rounded-3xl' : 'vesper-ios-group rounded-[26px]'
+              } p-5 flex items-center justify-between gap-3`}
+            >
               <div className="min-w-0">
                 <div className="text-sm font-medium text-slate-900 dark:text-zinc-100">App Language</div>
                 <div className="text-xs text-slate-500 dark:text-zinc-400">
@@ -1680,7 +1865,11 @@ export function AppearanceSettingsPage({
                 aria-label="App Language"
                 value={settings.language}
                 onChange={(e) => onUpdateSettings({ language: e.target.value as AppLanguage })}
-                className="h-11 rounded-full border border-slate-200 dark:border-white/[0.12] bg-slate-50 dark:bg-zinc-900 px-4 text-xs font-medium text-slate-900 dark:text-zinc-100"
+                className={
+                  isMaterial
+                    ? 'h-11 rounded-full border border-slate-200 dark:border-white/[0.12] bg-slate-50 dark:bg-zinc-900 px-4 text-xs font-medium text-slate-900 dark:text-zinc-100'
+                    : 'vesper-glass-input h-11 rounded-full px-4 text-xs font-medium text-slate-900 dark:text-zinc-100'
+                }
               >
                 <option value="system">System Default</option>
                 <option value="en">English</option>

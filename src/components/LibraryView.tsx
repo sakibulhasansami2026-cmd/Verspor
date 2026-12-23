@@ -394,7 +394,11 @@ export const LibraryView = memo(function LibraryView({
   if (tracks.length === 0 && localTrackCount === 0) {
     return (
       <section className="mx-auto max-w-2xl py-10 px-4 text-center">
-        <div className="vesper-glass rounded-3xl p-7 sm:p-8 space-y-5">
+        <div
+          className={`${
+            isMaterial ? 'vesper-glass rounded-3xl' : 'vesper-ios-group rounded-[26px]'
+          } p-7 sm:p-8 space-y-5`}
+        >
           <ShieldAlert className="mx-auto h-12 w-12" style={{ color: accentColor }} aria-hidden="true" />
           <h1 className="font-display text-2xl font-semibold text-slate-900 dark:text-zinc-50">
             {storagePermissionGranted ? 'No Local Music Found Yet' : 'Load Your Device Music'}
@@ -411,15 +415,27 @@ export const LibraryView = memo(function LibraryView({
             <button
               type="button"
               onClick={onGrantAndAutoScan}
-              style={{ backgroundColor: accentColor, color: accentInkColor }}
-              className="min-h-[44px] rounded-full px-5 py-2.5 text-sm font-semibold transition-opacity hover:opacity-90"
+              style={
+                isMaterial
+                  ? { backgroundColor: accentColor, color: accentInkColor }
+                  : { ['--vesper-btn-tint' as string]: accentColor, color: accentInkColor }
+              }
+              className={
+                isMaterial
+                  ? 'min-h-[44px] rounded-full px-5 py-2.5 text-sm font-semibold transition-opacity hover:opacity-90'
+                  : 'vesper-liquid-btn-accent min-h-[44px] rounded-full px-5 py-2.5 text-sm font-semibold'
+              }
             >
               Allow & Auto-Scan Storage
             </button>
             <button
               type="button"
               onClick={onPickAudioFiles}
-              className="min-h-[44px] rounded-full border border-slate-200 dark:border-white/[0.12] bg-white/80 dark:bg-white/[0.06] px-5 py-2.5 text-sm font-semibold text-slate-800 dark:text-zinc-100 hover:bg-white dark:hover:bg-white/[0.1]"
+              className={
+                isMaterial
+                  ? 'min-h-[44px] rounded-full border border-slate-200 dark:border-white/[0.12] bg-white/80 dark:bg-white/[0.06] px-5 py-2.5 text-sm font-semibold text-slate-800 dark:text-zinc-100 hover:bg-white dark:hover:bg-white/[0.1]'
+                  : 'vesper-liquid-btn min-h-[44px] rounded-full px-5 py-2.5 text-sm font-semibold text-slate-800 dark:text-zinc-100'
+              }
             >
               Select Audio Files
             </button>
@@ -1151,6 +1167,7 @@ export const LibraryView = memo(function LibraryView({
                 activeTrackId={activeTrackId}
                 isPlaying={isPlaying}
                 accentColor={accentColor}
+                isMaterial={isMaterial}
                 onPlayTrack={(t) => onPlayTrack(t, filteredSongs)}
                 onAddToQueueNext={onAddToQueueNext}
                 onEditTags={onEditTags}
@@ -1172,7 +1189,7 @@ export const LibraryView = memo(function LibraryView({
                   aria-label="Filter audio format"
                   value={codecFilter}
                   onChange={(e) => setCodecFilter(e.target.value as CodecFilter)}
-                  className="min-h-[44px] rounded-full border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-zinc-900 px-3.5 text-xs font-medium text-slate-900 dark:text-zinc-100"
+                  className="vesper-glass-input min-h-[44px] rounded-full px-3.5 text-xs font-medium text-slate-900 dark:text-zinc-100"
                 >
                   {CODEC_FILTERS.map((f) => (
                     <option key={f.id} value={f.id}>
@@ -1185,7 +1202,7 @@ export const LibraryView = memo(function LibraryView({
                   <button
                     type="button"
                     onClick={() => setDuplicateCleanerOpen(true)}
-                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-amber-500/35 bg-amber-500/10 px-3.5 text-xs font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-500/20"
+                    className="vesper-liquid-pill inline-flex min-h-[40px] items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold text-amber-700 dark:text-amber-300"
                   >
                     <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Clean {duplicates.length} Duplicates</span>
@@ -1197,7 +1214,7 @@ export const LibraryView = memo(function LibraryView({
                 aria-label="Sort songs"
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value as SortField)}
-                className="min-h-[44px] rounded-full border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-zinc-900 px-3.5 text-xs text-slate-900 dark:text-zinc-100"
+                className="vesper-glass-input min-h-[44px] rounded-full px-3.5 text-xs font-medium text-slate-900 dark:text-zinc-100"
               >
                 <option value="title">Sort: Title</option>
                 <option value="artist">Sort: Artist</option>
@@ -1211,6 +1228,7 @@ export const LibraryView = memo(function LibraryView({
               activeTrackId={activeTrackId}
               isPlaying={isPlaying}
               accentColor={accentColor}
+              isMaterial={isMaterial}
               onPlayTrack={(t) => onPlayTrack(t, filteredSongs)}
               onAddToQueueNext={onAddToQueueNext}
               onEditTags={onEditTags}
@@ -1229,7 +1247,11 @@ export const LibraryView = memo(function LibraryView({
       {/* SUB-VIEW 2: TRUE HIERARCHICAL NESTED FOLDERS */}
       {effectiveTab === 'folders' && (
         <div className="space-y-4">
-          <div className="vesper-glass rounded-2xl p-4 space-y-3">
+          <div
+            className={`${
+              isMaterial ? 'vesper-glass rounded-2xl' : 'vesper-ios-group rounded-[26px]'
+            } p-4 space-y-3`}
+          >
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
               <div className="flex min-w-0 flex-1 items-center gap-2">
                 {activeFolderNode.parentPath !== null && (
@@ -1237,7 +1259,11 @@ export const LibraryView = memo(function LibraryView({
                     type="button"
                     onClick={() => onChangeFolderPath(activeFolderNode.parentPath ?? '/')}
                     aria-label="Go up one folder"
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-white/[0.06] text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-white/[0.1]"
+                    className={
+                      isMaterial
+                        ? 'flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-white/[0.06] text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-white/[0.1]'
+                        : 'vesper-liquid-btn flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-slate-700 dark:text-zinc-100'
+                    }
                   >
                     <ArrowLeft className="h-4 w-4" aria-hidden="true" />
                   </button>
@@ -1257,7 +1283,9 @@ export const LibraryView = memo(function LibraryView({
                           style={isLast ? { color: accentColor } : undefined}
                           className={`min-h-[32px] rounded-full px-2.5 py-1 truncate max-w-[160px] ${
                             isLast
-                              ? 'font-semibold bg-slate-100 dark:bg-white/[0.08]'
+                              ? isMaterial
+                                ? 'font-semibold bg-slate-100 dark:bg-white/[0.08]'
+                                : 'vesper-liquid-pill font-semibold'
                               : 'text-slate-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-white/[0.06]'
                           }`}
                         >
@@ -1274,8 +1302,16 @@ export const LibraryView = memo(function LibraryView({
                   <button
                     type="button"
                     onClick={() => onPlayFolder(activeFolderNode.directTracks, true)}
-                    style={{ backgroundColor: accentColor, color: accentInkColor }}
-                    className="inline-flex min-h-[40px] items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold whitespace-nowrap hover:opacity-90"
+                    style={
+                      isMaterial
+                        ? { backgroundColor: accentColor, color: accentInkColor }
+                        : { ['--vesper-btn-tint' as string]: accentColor, color: accentInkColor }
+                    }
+                    className={
+                      isMaterial
+                        ? 'inline-flex min-h-[40px] items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold whitespace-nowrap hover:opacity-90'
+                        : 'vesper-liquid-btn-accent inline-flex min-h-[40px] items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold whitespace-nowrap'
+                    }
                   >
                     <FolderSync className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Play Folder (Auto-Next)</span>
@@ -1286,8 +1322,16 @@ export const LibraryView = memo(function LibraryView({
                   <button
                     type="button"
                     onClick={() => onPlayFolder(subtreeTracks, true)}
-                    style={{ backgroundColor: accentColor, color: accentInkColor }}
-                    className="inline-flex min-h-[40px] items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold whitespace-nowrap hover:opacity-90"
+                    style={
+                      isMaterial
+                        ? { backgroundColor: accentColor, color: accentInkColor }
+                        : { ['--vesper-btn-tint' as string]: accentColor, color: accentInkColor }
+                    }
+                    className={
+                      isMaterial
+                        ? 'inline-flex min-h-[40px] items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold whitespace-nowrap hover:opacity-90'
+                        : 'vesper-liquid-btn-accent inline-flex min-h-[40px] items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold whitespace-nowrap'
+                    }
                   >
                     <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
                     <span>Play All Inside ({subtreeTracks.length})</span>
@@ -1298,7 +1342,11 @@ export const LibraryView = memo(function LibraryView({
                   <button
                     type="button"
                     onClick={() => onOpenDrScanner(subtreeTracks, activeFolderNode.name || activeFolderNode.path)}
-                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-slate-200 dark:border-white/[0.12] bg-white/75 dark:bg-white/[0.06] px-3.5 text-xs font-semibold text-slate-800 dark:text-zinc-100 hover:opacity-90"
+                    className={
+                      isMaterial
+                        ? 'inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-slate-200 dark:border-white/[0.12] bg-white/75 dark:bg-white/[0.06] px-3.5 text-xs font-semibold text-slate-800 dark:text-zinc-100 hover:opacity-90'
+                        : 'vesper-liquid-btn inline-flex min-h-[40px] items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold text-slate-800 dark:text-zinc-100'
+                    }
                   >
                     <Activity className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
                     <span>Scan DR</span>
@@ -1310,7 +1358,11 @@ export const LibraryView = memo(function LibraryView({
                     <button
                       type="button"
                       onClick={() => onSaveFolderPreset(activeFolderNode.path)}
-                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-slate-200 dark:border-white/[0.12] bg-white/75 dark:bg-white/[0.06] px-3.5 text-xs font-semibold text-slate-800 dark:text-zinc-100 hover:opacity-90"
+                      className={
+                        isMaterial
+                          ? 'inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-slate-200 dark:border-white/[0.12] bg-white/75 dark:bg-white/[0.06] px-3.5 text-xs font-semibold text-slate-800 dark:text-zinc-100 hover:opacity-90'
+                          : 'vesper-liquid-btn inline-flex min-h-[40px] items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold text-slate-800 dark:text-zinc-100'
+                      }
                     >
                       <BookmarkPlus className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
                       <span>{savedFolderPresets[activeFolderNode.path] ? 'Update Folder EQ' : 'Save Folder EQ'}</span>
@@ -1320,7 +1372,11 @@ export const LibraryView = memo(function LibraryView({
                         type="button"
                         onClick={() => onClearFolderPreset(activeFolderNode.path)}
                         title="Clear saved folder EQ preset"
-                        className="flex h-10 w-10 items-center justify-center rounded-full border border-rose-500/30 bg-rose-500/10 text-rose-500"
+                        className={
+                          isMaterial
+                            ? 'flex h-10 w-10 items-center justify-center rounded-full border border-rose-500/30 bg-rose-500/10 text-rose-500'
+                            : 'vesper-liquid-btn flex h-10 w-10 items-center justify-center rounded-full text-rose-500'
+                        }
                       >
                         <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                       </button>
@@ -1348,7 +1404,13 @@ export const LibraryView = memo(function LibraryView({
           </div>
 
           {activeFolderNode.subfolders.length > 0 && (
-            <div className="vesper-glass overflow-hidden rounded-2xl divide-y divide-slate-200/70 dark:divide-white/[0.06]">
+            <div
+              className={
+                isMaterial
+                  ? 'vesper-glass overflow-hidden rounded-2xl divide-y divide-slate-200/70 dark:divide-white/[0.06]'
+                  : 'vesper-ios-group overflow-hidden rounded-[26px] divide-y divide-black/[0.06] dark:divide-white/[0.07]'
+              }
+            >
               {activeFolderNode.subfolders.map((sub) => {
                 const subTracks = collectSubtreeTracks(sub);
                 return (
@@ -1381,7 +1443,11 @@ export const LibraryView = memo(function LibraryView({
                             onPlayFolder(sub.directTracks.length > 0 ? sub.directTracks : subTracks, true)
                           }
                           aria-label={`Play folder ${sub.name}`}
-                          className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 dark:border-white/[0.08] bg-slate-100 dark:bg-white/[0.05] text-slate-700 dark:text-zinc-200 hover:bg-slate-200 dark:hover:bg-white/[0.12]"
+                          className={
+                            isMaterial
+                              ? 'flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 dark:border-white/[0.08] bg-slate-100 dark:bg-white/[0.05] text-slate-700 dark:text-zinc-200 hover:bg-slate-200 dark:hover:bg-white/[0.12]'
+                              : 'vesper-liquid-btn flex h-10 w-10 items-center justify-center rounded-full text-slate-700 dark:text-zinc-100'
+                          }
                         >
                           <Play className="h-4 w-4 fill-current" aria-hidden="true" />
                         </button>
@@ -1407,6 +1473,7 @@ export const LibraryView = memo(function LibraryView({
               activeTrackId={activeTrackId}
               isPlaying={isPlaying}
               accentColor={accentColor}
+              isMaterial={isMaterial}
               onPlayTrack={(t) => {
                 onPlayFolder(activeFolderNode.directTracks, true);
                 onPlayTrack(t, activeFolderNode.directTracks);
@@ -1423,7 +1490,11 @@ export const LibraryView = memo(function LibraryView({
             />
           ) : (
             activeFolderNode.subfolders.length === 0 && (
-              <div className="vesper-glass rounded-2xl p-10 text-center text-sm text-slate-500 dark:text-zinc-400">
+              <div
+                className={`${
+                  isMaterial ? 'vesper-glass rounded-2xl' : 'vesper-ios-group rounded-[26px]'
+                } p-10 text-center text-sm text-slate-500 dark:text-zinc-400`}
+              >
                 This folder has no audio files matching your include/exclude rules.
               </div>
             )
@@ -1434,7 +1505,13 @@ export const LibraryView = memo(function LibraryView({
       {/* SUB-VIEW 3: GENRES */}
       {effectiveTab === 'genres' && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          <div className="vesper-glass min-w-0 lg:col-span-4 rounded-2xl p-3 divide-y divide-slate-200/70 dark:divide-white/[0.06]">
+          <div
+            className={
+              isMaterial
+                ? 'vesper-glass min-w-0 lg:col-span-4 rounded-2xl p-3 divide-y divide-slate-200/70 dark:divide-white/[0.06]'
+                : 'vesper-ios-group min-w-0 lg:col-span-4 rounded-[26px] p-2.5 divide-y divide-black/[0.06] dark:divide-white/[0.07]'
+            }
+          >
             {genreGroups.map((g) => {
               const active = (selectedGenre ?? genreGroups[0]?.genre) === g.genre;
               return (
@@ -1444,7 +1521,9 @@ export const LibraryView = memo(function LibraryView({
                   onClick={() => setSelectedGenre(g.genre)}
                   className={`flex w-full min-h-[52px] items-center justify-between px-3 py-2.5 text-left rounded-xl transition-colors ${
                     active
-                      ? 'bg-slate-100 dark:bg-white/[0.09] text-slate-900 dark:text-zinc-50'
+                      ? isMaterial
+                        ? 'bg-slate-100 dark:bg-white/[0.09] text-slate-900 dark:text-zinc-50'
+                        : 'vesper-glass-inset text-slate-900 dark:text-white'
                       : 'text-slate-600 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-white/[0.04]'
                   }`}
                 >
@@ -1467,6 +1546,7 @@ export const LibraryView = memo(function LibraryView({
               activeTrackId={activeTrackId}
               isPlaying={isPlaying}
               accentColor={accentColor}
+              isMaterial={isMaterial}
               onPlayTrack={(t) =>
                 onPlayTrack(
                   t,
@@ -1497,13 +1577,21 @@ export const LibraryView = memo(function LibraryView({
             <button
               type="button"
               onClick={() => setSelectedAlbum(null)}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl px-3 text-sm font-semibold text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-white/[0.08] transition-colors"
+              className={
+                isMaterial
+                  ? 'inline-flex min-h-[44px] items-center gap-2 rounded-xl px-3 text-sm font-semibold text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-white/[0.08] transition-colors'
+                  : 'vesper-liquid-btn inline-flex min-h-[42px] items-center gap-2 rounded-full px-4 text-sm font-semibold text-slate-700 dark:text-zinc-100'
+              }
             >
               <ArrowLeft className="h-4 w-4" aria-hidden="true" />
               <span>Back to Albums</span>
             </button>
 
-            <div className="vesper-glass rounded-2xl p-4 sm:p-6 flex flex-col sm:flex-row items-center sm:items-start gap-4 sm:gap-6">
+            <div
+              className={`${
+                isMaterial ? 'vesper-glass rounded-2xl' : 'vesper-ios-group rounded-[26px]'
+              } p-4 sm:p-6 flex flex-col sm:flex-row items-center sm:items-start gap-4 sm:gap-6`}
+            >
               <div className="relative aspect-square w-36 sm:w-44 shrink-0 overflow-hidden rounded-xl shadow-xl">
                 <AlbumCover
                   artUrl={activeAlbumObj.artUrl}
@@ -1537,9 +1625,13 @@ export const LibraryView = memo(function LibraryView({
                     style={
                       isMaterial
                         ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
-                        : { backgroundColor: accentColor, color: accentInkColor }
+                        : { ['--vesper-btn-tint' as string]: accentColor, color: accentInkColor }
                     }
-                    className="inline-flex min-h-[44px] items-center gap-2 rounded-full px-5 text-sm font-semibold shadow-md hover:opacity-90 active:scale-95 transition-transform"
+                    className={
+                      isMaterial
+                        ? 'inline-flex min-h-[44px] items-center gap-2 rounded-full px-5 text-sm font-semibold shadow-md hover:opacity-90 active:scale-95 transition-transform'
+                        : 'vesper-liquid-btn-accent inline-flex min-h-[44px] items-center gap-2 rounded-full px-5 text-sm font-semibold'
+                    }
                   >
                     <Play className="h-4 w-4 fill-current ml-0.5" aria-hidden="true" />
                     <span>Play Album</span>
@@ -1550,7 +1642,11 @@ export const LibraryView = memo(function LibraryView({
                       const shuffled = [...activeAlbumObj.tracks].sort(() => Math.random() - 0.5);
                       onPlayTrack(shuffled[0], shuffled);
                     }}
-                    className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-white/[0.05] px-4 text-sm font-medium text-slate-800 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.1] transition-colors"
+                    className={
+                      isMaterial
+                        ? 'inline-flex min-h-[44px] items-center gap-2 rounded-full border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-white/[0.05] px-4 text-sm font-medium text-slate-800 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.1] transition-colors'
+                        : 'vesper-liquid-btn inline-flex min-h-[44px] items-center gap-2 rounded-full px-4 text-sm font-medium text-slate-800 dark:text-zinc-100'
+                    }
                   >
                     <Shuffle className="h-4 w-4" aria-hidden="true" />
                     <span>Shuffle</span>
@@ -1564,6 +1660,7 @@ export const LibraryView = memo(function LibraryView({
               activeTrackId={activeTrackId}
               isPlaying={isPlaying}
               accentColor={accentColor}
+              isMaterial={isMaterial}
               onPlayTrack={(t) => onPlayTrack(t, activeAlbumObj.tracks)}
               onAddToQueueNext={onAddToQueueNext}
               onEditTags={onEditTags}
@@ -1589,7 +1686,9 @@ export const LibraryView = memo(function LibraryView({
             {albums.map((alb) => (
               <div
                 key={alb.album}
-                className="vesper-glass group relative flex flex-col rounded-2xl p-2.5 sm:p-3 transition-transform hover:-translate-y-0.5"
+                className={`${
+                  isMaterial ? 'vesper-glass rounded-2xl' : 'vesper-ios-group rounded-[22px]'
+                } group relative flex flex-col p-2.5 sm:p-3 transition-transform hover:-translate-y-0.5`}
               >
                 <div className="relative aspect-square w-full overflow-hidden rounded-xl">
                   <button
@@ -1616,10 +1715,14 @@ export const LibraryView = memo(function LibraryView({
                     style={
                       isMaterial
                         ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
-                        : { backgroundColor: accentColor, color: accentInkColor }
+                        : { ['--vesper-btn-tint' as string]: accentColor, color: accentInkColor }
                     }
                     aria-label={`Play album ${alb.album}`}
-                    className="absolute bottom-2 right-2 flex h-9 w-9 items-center justify-center rounded-full shadow-md transition-transform hover:scale-105 active:scale-95"
+                    className={
+                      isMaterial
+                        ? 'absolute bottom-2 right-2 flex h-9 w-9 items-center justify-center rounded-full shadow-md transition-transform hover:scale-105 active:scale-95'
+                        : 'vesper-liquid-btn-accent absolute bottom-2 right-2 flex h-9 w-9 items-center justify-center rounded-full shadow-md'
+                    }
                   >
                     <Play className="h-4 w-4 fill-current ml-0.5" aria-hidden="true" />
                   </button>
@@ -1652,13 +1755,21 @@ export const LibraryView = memo(function LibraryView({
             <button
               type="button"
               onClick={() => setSelectedArtist(null)}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl px-3 text-sm font-semibold text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-white/[0.08] transition-colors"
+              className={
+                isMaterial
+                  ? 'inline-flex min-h-[44px] items-center gap-2 rounded-xl px-3 text-sm font-semibold text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-white/[0.08] transition-colors'
+                  : 'vesper-liquid-btn inline-flex min-h-[42px] items-center gap-2 rounded-full px-4 text-sm font-semibold text-slate-700 dark:text-zinc-100'
+              }
             >
               <ArrowLeft className="h-4 w-4" aria-hidden="true" />
               <span>Back to Artists</span>
             </button>
 
-            <div className="vesper-glass rounded-2xl p-4 sm:p-6 flex flex-col sm:flex-row items-center sm:items-start gap-4 sm:gap-6">
+            <div
+              className={`${
+                isMaterial ? 'vesper-glass rounded-2xl' : 'vesper-ios-group rounded-[26px]'
+              } p-4 sm:p-6 flex flex-col sm:flex-row items-center sm:items-start gap-4 sm:gap-6`}
+            >
               <div className="flex h-28 w-28 sm:h-36 sm:w-36 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500/20 via-purple-500/20 to-pink-500/20 shadow-xl overflow-hidden border border-white/10">
                 <Mic2 className="h-12 w-12 text-slate-500 dark:text-zinc-300" aria-hidden="true" />
               </div>
@@ -1681,9 +1792,13 @@ export const LibraryView = memo(function LibraryView({
                     style={
                       isMaterial
                         ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
-                        : { backgroundColor: accentColor, color: accentInkColor }
+                        : { ['--vesper-btn-tint' as string]: accentColor, color: accentInkColor }
                     }
-                    className="inline-flex min-h-[44px] items-center gap-2 rounded-full px-5 text-sm font-semibold shadow-md hover:opacity-90 active:scale-95 transition-transform"
+                    className={
+                      isMaterial
+                        ? 'inline-flex min-h-[44px] items-center gap-2 rounded-full px-5 text-sm font-semibold shadow-md hover:opacity-90 active:scale-95 transition-transform'
+                        : 'vesper-liquid-btn-accent inline-flex min-h-[44px] items-center gap-2 rounded-full px-5 text-sm font-semibold'
+                    }
                   >
                     <Play className="h-4 w-4 fill-current ml-0.5" aria-hidden="true" />
                     <span>Play Artist</span>
@@ -1694,7 +1809,11 @@ export const LibraryView = memo(function LibraryView({
                       const shuffled = [...activeArtistObj.tracks].sort(() => Math.random() - 0.5);
                       onPlayTrack(shuffled[0], shuffled);
                     }}
-                    className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-white/[0.05] px-4 text-sm font-medium text-slate-800 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.1] transition-colors"
+                    className={
+                      isMaterial
+                        ? 'inline-flex min-h-[44px] items-center gap-2 rounded-full border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-white/[0.05] px-4 text-sm font-medium text-slate-800 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.1] transition-colors'
+                        : 'vesper-liquid-btn inline-flex min-h-[44px] items-center gap-2 rounded-full px-4 text-sm font-medium text-slate-800 dark:text-zinc-100'
+                    }
                   >
                     <Shuffle className="h-4 w-4" aria-hidden="true" />
                     <span>Shuffle</span>
@@ -1708,6 +1827,7 @@ export const LibraryView = memo(function LibraryView({
               activeTrackId={activeTrackId}
               isPlaying={isPlaying}
               accentColor={accentColor}
+              isMaterial={isMaterial}
               onPlayTrack={(t) => onPlayTrack(t, activeArtistObj.tracks)}
               onAddToQueueNext={onAddToQueueNext}
               onEditTags={onEditTags}
@@ -1730,7 +1850,9 @@ export const LibraryView = memo(function LibraryView({
               key={ar.artist}
               type="button"
               onClick={() => setSelectedArtist(ar.artist)}
-              className="vesper-glass flex min-h-[58px] items-center justify-between p-3.5 text-left rounded-2xl hover:scale-[1.01] transition-all"
+              className={`${
+                isMaterial ? 'vesper-glass rounded-2xl' : 'vesper-ios-group rounded-[22px]'
+              } flex min-h-[58px] items-center justify-between p-3.5 text-left hover:scale-[1.01] transition-all`}
             >
               <div className="min-w-0 pr-2">
                 <div className="truncate text-sm font-semibold text-slate-900 dark:text-zinc-100">{ar.artist}</div>
@@ -1748,8 +1870,12 @@ export const LibraryView = memo(function LibraryView({
       {effectiveTab === 'playlists' && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           <div className="min-w-0 lg:col-span-4 space-y-4">
-            <div className="vesper-glass rounded-2xl p-4 space-y-3">
-              <div className="flex items-center justify-between pb-1 border-b border-slate-200/60 dark:border-white/[0.06]">
+            <div
+              className={`${
+                isMaterial ? 'vesper-glass rounded-2xl' : 'vesper-ios-group rounded-[26px]'
+              } p-4 space-y-3`}
+            >
+              <div className="flex items-center justify-between pb-2 border-b border-slate-200/60 dark:border-white/[0.07]">
                 <div className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-zinc-400">
                   Playlists
                 </div>
@@ -1761,8 +1887,16 @@ export const LibraryView = memo(function LibraryView({
                     setPlaylistSearchQuery('');
                     setIsCreatePlaylistOpen(true);
                   }}
-                  style={{ backgroundColor: accentColor, color: accentInkColor }}
-                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-3 text-xs font-semibold shadow hover:opacity-90 active:scale-95 transition-transform"
+                  style={
+                    isMaterial
+                      ? { backgroundColor: accentColor, color: accentInkColor }
+                      : { ['--vesper-btn-tint' as string]: accentColor, color: accentInkColor }
+                  }
+                  className={
+                    isMaterial
+                      ? 'inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-3 text-xs font-semibold shadow hover:opacity-90 active:scale-95 transition-transform'
+                      : 'vesper-liquid-btn-accent inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-3 text-xs font-semibold shadow'
+                  }
                 >
                   <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>New Playlist</span>
@@ -1777,7 +1911,9 @@ export const LibraryView = memo(function LibraryView({
                     onClick={() => setSelectedPlaylistId(sp.id)}
                     className={`flex w-full min-h-[50px] items-center justify-between rounded-xl px-3 py-2 text-left transition-colors ${
                       selectedPlaylistId === sp.id
-                        ? 'bg-slate-100 dark:bg-white/[0.09] text-slate-900 dark:text-zinc-50'
+                        ? isMaterial
+                          ? 'bg-slate-100 dark:bg-white/[0.09] text-slate-900 dark:text-zinc-50'
+                          : 'vesper-glass-inset text-slate-900 dark:text-white'
                         : 'text-slate-600 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-white/[0.04]'
                     }`}
                   >
@@ -1796,7 +1932,9 @@ export const LibraryView = memo(function LibraryView({
                     key={cp.id}
                     className={`flex w-full min-h-[48px] items-center justify-between rounded-xl px-3 py-1.5 transition-colors ${
                       selectedPlaylistId === cp.id
-                        ? 'bg-slate-100 dark:bg-white/[0.09] text-slate-900 dark:text-zinc-50'
+                        ? isMaterial
+                          ? 'bg-slate-100 dark:bg-white/[0.09] text-slate-900 dark:text-zinc-50'
+                          : 'vesper-glass-inset text-slate-900 dark:text-white'
                         : 'text-slate-600 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-white/[0.04]'
                     }`}
                   >
@@ -1832,19 +1970,33 @@ export const LibraryView = memo(function LibraryView({
               </div>
             </div>
 
-            <div className="vesper-glass rounded-2xl p-4 space-y-3">
+            <div
+              className={`${
+                isMaterial ? 'vesper-glass rounded-2xl' : 'vesper-ios-group rounded-[26px]'
+              } p-4 space-y-3`}
+            >
               <div className="text-xs font-medium text-slate-500 dark:text-zinc-400">M3U Playlist Tools</div>
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
                   onClick={handleExportM3u}
-                  className="inline-flex min-h-[40px] items-center gap-2 rounded-full border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-white/[0.05] px-3.5 py-2 text-xs font-medium text-slate-800 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.1]"
+                  className={
+                    isMaterial
+                      ? 'inline-flex min-h-[40px] items-center gap-2 rounded-full border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-white/[0.05] px-3.5 py-2 text-xs font-medium text-slate-800 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.1]'
+                      : 'vesper-liquid-btn inline-flex min-h-[40px] items-center gap-2 rounded-full px-3.5 py-2 text-xs font-medium text-slate-800 dark:text-zinc-100'
+                  }
                 >
                   <Download className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Export M3U</span>
                 </button>
 
-                <label className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-full border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-white/[0.05] px-3.5 py-2 text-xs font-medium text-slate-800 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.1]">
+                <label
+                  className={
+                    isMaterial
+                      ? 'inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-full border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-white/[0.05] px-3.5 py-2 text-xs font-medium text-slate-800 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.1]'
+                      : 'vesper-liquid-btn inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-full px-3.5 py-2 text-xs font-medium text-slate-800 dark:text-zinc-100'
+                  }
+                >
                   <Upload className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Import M3U</span>
                   <input
@@ -1858,7 +2010,11 @@ export const LibraryView = memo(function LibraryView({
             </div>
 
             {duplicates.length > 0 && (
-              <div className="vesper-glass rounded-2xl p-4 space-y-2.5">
+              <div
+                className={`${
+                  isMaterial ? 'vesper-glass rounded-2xl' : 'vesper-ios-group rounded-[26px]'
+                } p-4 space-y-2.5`}
+              >
                 <div className="flex items-center justify-between gap-2">
                   <div className="text-xs font-medium text-slate-700 dark:text-zinc-300">
                     Duplicate Finder ({duplicates.length} groups)
@@ -1875,7 +2031,7 @@ export const LibraryView = memo(function LibraryView({
                   )}
                 </div>
                 {duplicates.map((group) => (
-                  <div key={group.key} className="space-y-1 border-t border-slate-200/70 dark:border-white/[0.06] pt-2">
+                  <div key={group.key} className="space-y-1 border-t border-slate-200/70 dark:border-white/[0.07] pt-2">
                     {group.tracks.map((dt) => (
                       <div key={dt.id} className="flex items-center justify-between text-xs">
                         <span className="truncate text-slate-700 dark:text-zinc-300">{dt.fileName}</span>
@@ -1891,7 +2047,11 @@ export const LibraryView = memo(function LibraryView({
           </div>
 
           <div className="min-w-0 lg:col-span-8 space-y-3">
-            <div className="vesper-glass rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+            <div
+              className={`${
+                isMaterial ? 'vesper-glass rounded-2xl' : 'vesper-ios-group rounded-[26px]'
+              } p-4 flex flex-wrap items-center justify-between gap-3`}
+            >
               <div className="min-w-0">
                 <h2 className="text-base sm:text-lg font-bold truncate text-slate-900 dark:text-zinc-100">
                   {selectedPlaylistTitle}
@@ -1909,9 +2069,13 @@ export const LibraryView = memo(function LibraryView({
                       style={
                         isMaterial
                           ? { backgroundColor: 'var(--mat-container)', color: 'var(--mat-on-container)' }
-                          : { backgroundColor: accentColor, color: accentInkColor }
+                          : { ['--vesper-btn-tint' as string]: accentColor, color: accentInkColor }
                       }
-                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-4 text-xs font-semibold shadow hover:opacity-90 active:scale-95 transition-transform"
+                      className={
+                        isMaterial
+                          ? 'inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-4 text-xs font-semibold shadow hover:opacity-90 active:scale-95 transition-transform'
+                          : 'vesper-liquid-btn-accent inline-flex min-h-[38px] items-center gap-1.5 rounded-full px-4 text-xs font-semibold shadow'
+                      }
                     >
                       <Play className="h-3.5 w-3.5 fill-current ml-0.5" aria-hidden="true" />
                       <span>Play All</span>
@@ -1922,7 +2086,11 @@ export const LibraryView = memo(function LibraryView({
                         const shuffled = [...activePlaylistTracks].sort(() => Math.random() - 0.5);
                         onPlayTrack(shuffled[0], shuffled);
                       }}
-                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-white/[0.05] px-3.5 text-xs font-medium text-slate-800 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.1] transition-colors"
+                      className={
+                        isMaterial
+                          ? 'inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-slate-200 dark:border-white/[0.1] bg-slate-50 dark:bg-white/[0.05] px-3.5 text-xs font-medium text-slate-800 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.1] transition-colors'
+                          : 'vesper-liquid-btn inline-flex min-h-[38px] items-center gap-1.5 rounded-full px-3.5 text-xs font-medium text-slate-800 dark:text-zinc-100'
+                      }
                     >
                       <Shuffle className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>Shuffle</span>
@@ -1937,6 +2105,7 @@ export const LibraryView = memo(function LibraryView({
               activeTrackId={activeTrackId}
               isPlaying={isPlaying}
               accentColor={accentColor}
+              isMaterial={isMaterial}
               onPlayTrack={(t) => onPlayTrack(t, activePlaylistTracks)}
               onAddToQueueNext={onAddToQueueNext}
               onEditTags={onEditTags}
@@ -2069,7 +2238,11 @@ export const LibraryView = memo(function LibraryView({
               <button
                 type="button"
                 onClick={() => setIsCreatePlaylistOpen(false)}
-                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-zinc-400 hover:bg-slate-100 dark:hover:bg-white/[0.05]"
+                className={
+                  isMaterial
+                    ? 'px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-zinc-400 hover:bg-slate-100 dark:hover:bg-white/[0.05]'
+                    : 'vesper-liquid-btn px-4 py-2 rounded-full text-xs font-semibold text-slate-700 dark:text-zinc-200'
+                }
               >
                 Cancel
               </button>
@@ -2085,8 +2258,18 @@ export const LibraryView = memo(function LibraryView({
                   setNewPlaylistName('');
                   setNewPlaylistSelectedTrackIds([]);
                 }}
-                style={newPlaylistName.trim() ? { backgroundColor: accentColor, color: accentInkColor } : undefined}
-                className="px-5 py-2 rounded-xl text-xs font-semibold shadow disabled:opacity-50 disabled:cursor-not-allowed"
+                style={
+                  newPlaylistName.trim()
+                    ? isMaterial
+                      ? { backgroundColor: accentColor, color: accentInkColor }
+                      : { ['--vesper-btn-tint' as string]: accentColor, color: accentInkColor }
+                    : undefined
+                }
+                className={
+                  isMaterial
+                    ? 'px-5 py-2 rounded-xl text-xs font-semibold shadow disabled:opacity-50 disabled:cursor-not-allowed'
+                    : 'vesper-liquid-btn-accent px-5 py-2 rounded-full text-xs font-semibold shadow disabled:opacity-50 disabled:cursor-not-allowed'
+                }
               >
                 Create Playlist
               </button>
@@ -2111,9 +2294,13 @@ export const LibraryView = memo(function LibraryView({
               <button
                 type="button"
                 onClick={() => setTrackToAddToPlaylist(null)}
-                className="p-1 rounded-full text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200"
+                className={
+                  isMaterial
+                    ? 'p-1 rounded-full text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200'
+                    : 'vesper-liquid-btn flex h-8 w-8 items-center justify-center rounded-full text-slate-400 dark:text-zinc-200'
+                }
               >
-                <X className="h-5 w-5" aria-hidden="true" />
+                <X className="h-4 w-4" aria-hidden="true" />
               </button>
             </div>
 
@@ -2161,7 +2348,11 @@ export const LibraryView = memo(function LibraryView({
               <button
                 type="button"
                 onClick={() => setTrackToAddToPlaylist(null)}
-                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-zinc-400 hover:bg-slate-100 dark:hover:bg-white/[0.05]"
+                className={
+                  isMaterial
+                    ? 'px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-zinc-400 hover:bg-slate-100 dark:hover:bg-white/[0.05]'
+                    : 'vesper-liquid-btn px-4 py-2 rounded-full text-xs font-semibold text-slate-700 dark:text-zinc-200'
+                }
               >
                 Close
               </button>
@@ -2192,7 +2383,11 @@ export const LibraryView = memo(function LibraryView({
                 type="button"
                 onClick={() => setDuplicateCleanerOpen(false)}
                 aria-label="Close duplicate cleaner"
-                className="flex h-9 w-9 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 dark:hover:bg-white/[0.08]"
+                className={
+                  isMaterial
+                    ? 'flex h-9 w-9 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 dark:hover:bg-white/[0.08]'
+                    : 'vesper-liquid-btn flex h-9 w-9 items-center justify-center rounded-full text-slate-400 dark:text-zinc-200'
+                }
               >
                 <X className="h-5 w-5" aria-hidden="true" />
               </button>
@@ -2204,7 +2399,11 @@ export const LibraryView = memo(function LibraryView({
                 return (
                   <div
                     key={group.key}
-                    className="rounded-2xl border border-slate-200/80 dark:border-white/[0.08] bg-slate-50/70 dark:bg-black/25 p-3 space-y-1.5"
+                    className={
+                      isMaterial
+                        ? 'rounded-2xl border border-slate-200/80 dark:border-white/[0.08] bg-slate-50/70 dark:bg-black/25 p-3 space-y-1.5'
+                        : 'vesper-glass-inset rounded-2xl p-3 space-y-1.5'
+                    }
                   >
                     {group.tracks.map((dt) => {
                       const isKeeper = keep.id === dt.id;
@@ -2239,7 +2438,11 @@ export const LibraryView = memo(function LibraryView({
               <button
                 type="button"
                 onClick={() => setDuplicateCleanerOpen(false)}
-                className="min-h-[40px] rounded-xl px-4 text-xs font-semibold text-slate-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-white/[0.06]"
+                className={
+                  isMaterial
+                    ? 'min-h-[40px] rounded-xl px-4 text-xs font-semibold text-slate-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-white/[0.06]'
+                    : 'vesper-liquid-btn min-h-[40px] rounded-full px-4 text-xs font-semibold text-slate-600 dark:text-zinc-200'
+                }
               >
                 Cancel
               </button>
@@ -2253,8 +2456,16 @@ export const LibraryView = memo(function LibraryView({
                   );
                   setDuplicateCleanerOpen(false);
                 }}
-                style={{ backgroundColor: accentColor, color: accentInkColor }}
-                className="min-h-[40px] rounded-xl px-5 text-xs font-semibold shadow hover:opacity-90 disabled:opacity-50"
+                style={
+                  isMaterial
+                    ? { backgroundColor: accentColor, color: accentInkColor }
+                    : { ['--vesper-btn-tint' as string]: accentColor, color: accentInkColor }
+                }
+                className={
+                  isMaterial
+                    ? 'min-h-[40px] rounded-xl px-5 text-xs font-semibold shadow hover:opacity-90 disabled:opacity-50'
+                    : 'vesper-liquid-btn-accent min-h-[40px] rounded-full px-5 text-xs font-semibold shadow disabled:opacity-50'
+                }
               >
                 Hide {redundantDuplicateIds.length} Lower-Quality Copies
               </button>
@@ -2282,6 +2493,7 @@ interface TrackListTableProps {
   activeTrackId: string | null;
   isPlaying: boolean;
   accentColor: string;
+  isMaterial?: boolean;
   onPlayTrack: (track: Track) => void;
   onAddToQueueNext: (track: Track) => void;
   onEditTags: (track: Track) => void;
@@ -2299,6 +2511,7 @@ function TrackListTable({
   activeTrackId,
   isPlaying,
   accentColor,
+  isMaterial = false,
   onPlayTrack,
   onAddToQueueNext,
   onEditTags,
@@ -2316,7 +2529,11 @@ function TrackListTable({
 
   if (tracks.length === 0) {
     return (
-      <div className="vesper-glass rounded-2xl p-10 text-center text-sm text-slate-500 dark:text-zinc-400">
+      <div
+        className={`${
+          isMaterial ? 'vesper-glass rounded-2xl' : 'vesper-ios-group rounded-[26px]'
+        } p-10 text-center text-sm text-slate-500 dark:text-zinc-400`}
+      >
         {emptyMessage}
       </div>
     );
@@ -2324,7 +2541,13 @@ function TrackListTable({
 
   return (
     <>
-      <div className="vesper-glass overflow-hidden rounded-2xl divide-y divide-slate-200/70 dark:divide-white/[0.06]">
+      <div
+        className={
+          isMaterial
+            ? 'vesper-glass overflow-hidden rounded-2xl divide-y divide-slate-200/70 dark:divide-white/[0.06]'
+            : 'vesper-ios-group overflow-hidden rounded-[26px] divide-y divide-black/[0.06] dark:divide-white/[0.07]'
+        }
+      >
         {tracks.map((track) => {
           const isCurrent = track.id === activeTrackId;
           return (
@@ -2430,7 +2653,11 @@ function TrackListTable({
                 type="button"
                 onClick={() => setMenuTrack(null)}
                 aria-label="Close track options"
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-slate-400 hover:bg-slate-200/60 dark:hover:bg-white/[0.08]"
+                className={
+                  isMaterial
+                    ? 'flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-slate-400 hover:bg-slate-200/60 dark:hover:bg-white/[0.08]'
+                    : 'vesper-liquid-btn flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-slate-400 dark:text-zinc-200'
+                }
               >
                 <X className="h-4 w-4" aria-hidden="true" />
               </button>

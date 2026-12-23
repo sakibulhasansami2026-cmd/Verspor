@@ -1,68 +1,110 @@
+import { useEffect, useMemo } from 'react';
+import {
+  createCapsuleDisplacementDataUrl,
+  supportsSvgBackdropFilterUrl,
+} from './glass/liquidGlassMap';
+
+interface LiquidGlassFilterProps {
+  /** Developer Options Liquid Glass strength: 0 (frosted only) .. 50 (default balanced) .. 100 (max water glass). */
+  strengthPct?: number;
+}
+
 /**
- * Global hidden SVG optical lens filters that provide real convex bezel refraction
- * (Apple iOS 26 / Liquid Glass style) for floating navigation capsules, mini players,
- * and glass controls on Chromium / Android WebView. Falls back gracefully to high-saturation
- * backdrop blur on engines without SVG backdrop-filter url() support.
+ * Global hidden SVG optical lens filters providing silky Apple iOS 26 / iOS 27
+ * Liquid Glass SDF capsule refraction across the bottom dock, mini player, and
+ * floating header/back pills.
+ *
+ * Uses heavily smoothed unified displacement maps so underlying text melts into
+ * liquid light along curved water-glass rims instead of doubling or glitching.
  */
-const BAR_DISPLACEMENT_SVG = encodeURIComponent(
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 64" preserveAspectRatio="none">
-    <defs>
-      <linearGradient id="rx" x1="0%" y1="0%" x2="100%" y2="0%">
-        <stop offset="0%" stop-color="rgb(255,128,128)"/>
-        <stop offset="14%" stop-color="rgb(138,128,128)"/>
-        <stop offset="50%" stop-color="rgb(128,128,128)"/>
-        <stop offset="86%" stop-color="rgb(118,128,128)"/>
-        <stop offset="100%" stop-color="rgb(0,128,128)"/>
-      </linearGradient>
-      <linearGradient id="ry" x1="0%" y1="0%" x2="0%" y2="100%">
-        <stop offset="0%" stop-color="rgb(128,255,128)"/>
-        <stop offset="28%" stop-color="rgb(128,136,128)"/>
-        <stop offset="50%" stop-color="rgb(128,128,128)"/>
-        <stop offset="72%" stop-color="rgb(128,120,128)"/>
-        <stop offset="100%" stop-color="rgb(128,0,128)"/>
-      </linearGradient>
-    </defs>
-    <rect width="256" height="64" fill="rgb(128,128,128)"/>
-    <rect width="256" height="64" fill="url(#rx)" style="mix-blend-mode:screen;opacity:0.5"/>
-    <rect width="256" height="64" fill="url(#ry)" style="mix-blend-mode:overlay"/>
-  </svg>`
-);
+export function LiquidGlassFilter({ strengthPct = 50 }: LiquidGlassFilterProps) {
+  const canRefract = useMemo(() => supportsSvgBackdropFilterUrl(), []);
+  const clampedPct = Number.isFinite(strengthPct)
+    ? Math.max(0, Math.min(100, Math.round(strengthPct)))
+    : 50;
+  // 50% => 1.0 baseline, 100% => 2.0 lush water glass, 0% => pure frosted glass (no warp)
+  const factor = clampedPct / 50;
+  const refractActive = canRefract && clampedPct > 0;
 
-const LENS_DISPLACEMENT_SVG = encodeURIComponent(
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" preserveAspectRatio="none">
-    <defs>
-      <radialGradient id="dome" cx="50%" cy="50%" r="50%">
-        <stop offset="0%" stop-color="rgb(128,128,128)"/>
-        <stop offset="68%" stop-color="rgb(128,128,128)"/>
-        <stop offset="88%" stop-color="rgb(176,176,128)"/>
-        <stop offset="100%" stop-color="rgb(245,245,128)"/>
-      </radialGradient>
-    </defs>
-    <rect width="128" height="128" fill="rgb(128,128,128)"/>
-    <circle cx="64" cy="64" r="64" fill="url(#dome)"/>
-  </svg>`
-);
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.liquidRefract = refractActive ? 'true' : 'false';
+    return () => {
+      delete root.dataset.liquidRefract;
+    };
+  }, [refractActive]);
 
-export function LiquidGlassFilter() {
+  const maps = useMemo(() => {
+    if (!canRefract) return null;
+    return {
+      dock: createCapsuleDisplacementDataUrl({
+        width: 396,
+        height: 54,
+        bevelPx: 20,
+        centerDome: 0.04,
+      }),
+      circle: createCapsuleDisplacementDataUrl({
+        width: 52,
+        height: 52,
+        bevelPx: 22,
+        centerDome: 0.04,
+      }),
+      mini: createCapsuleDisplacementDataUrl({
+        width: 396,
+        height: 46,
+        bevelPx: 18,
+        centerDome: 0.03,
+      }),
+      pill: createCapsuleDisplacementDataUrl({
+        width: 140,
+        height: 44,
+        bevelPx: 18,
+        centerDome: 0.04,
+      }),
+    };
+  }, [canRefract]);
+
+  if (!canRefract || !maps || !maps.dock) {
+    return null;
+  }
+
+  // Smooth, silky lens scales: balanced at 50%, unmistakably lush water-glass at 100%
+  const dockScale = Number((18 * factor).toFixed(2));
+  const circleScale = Number((16 * factor).toFixed(2));
+  const miniScale = Number((14 * factor).toFixed(2));
+  const pillScale = Number((12 * factor).toFixed(2));
+  const dockSat = Number((1.12 + 0.14 * Math.min(2, factor)).toFixed(2));
+  const circleSat = Number((1.14 + 0.14 * Math.min(2, factor)).toFixed(2));
+  const miniSat = Number((1.10 + 0.12 * Math.min(2, factor)).toFixed(2));
+  const pillSat = Number((1.08 + 0.10 * Math.min(2, factor)).toFixed(2));
+
   return (
     <svg
       aria-hidden="true"
       width="0"
       height="0"
-      className="pointer-events-none fixed left-0 top-0 h-0 w-0 overflow-hidden"
-      style={{ position: 'fixed', width: 0, height: 0, overflow: 'hidden' }}
+      style={{
+        position: 'fixed',
+        left: 0,
+        top: 0,
+        width: 0,
+        height: 0,
+        overflow: 'hidden',
+        pointerEvents: 'none',
+      }}
     >
       <defs>
+        {/* Primary Bottom Navigation Dock: silky convex water-glass meniscus */}
         <filter
-          id="vesper-liquid-refract-bar"
-          x="-6%"
-          y="-10%"
-          width="112%"
-          height="120%"
+          id="vesper-liquid-refract-dock"
+          x="0%"
+          y="0%"
+          width="100%"
+          height="100%"
           colorInterpolationFilters="sRGB"
         >
           <feImage
-            href={`data:image/svg+xml;utf8,${BAR_DISPLACEMENT_SVG}`}
+            href={maps.dock}
             x="0"
             y="0"
             width="100%"
@@ -70,47 +112,106 @@ export function LiquidGlassFilter() {
             preserveAspectRatio="none"
             result="dispMap"
           />
-          <feGaussianBlur in="dispMap" stdDeviation="1.6" result="softMap" />
+          <feGaussianBlur in="dispMap" stdDeviation="4.2" result="smoothMap" />
           <feDisplacementMap
             in="SourceGraphic"
-            in2="softMap"
-            scale="24"
+            in2="smoothMap"
+            scale={dockScale}
             xChannelSelector="R"
             yChannelSelector="G"
             result="refracted"
           />
-          <feColorMatrix
-            in="refracted"
-            type="saturate"
-            values="1.35"
-            result="vivid"
-          />
+          <feColorMatrix in="refracted" type="saturate" values={String(dockSat)} />
         </filter>
 
+        {/* Collapsed Circular Dock Buttons (Active Tab + Search): 360° curved water-glass droplet */}
         <filter
-          id="vesper-liquid-refract-lens"
-          x="-8%"
-          y="-8%"
-          width="116%"
-          height="116%"
+          id="vesper-liquid-refract-circle"
+          x="0%"
+          y="0%"
+          width="100%"
+          height="100%"
           colorInterpolationFilters="sRGB"
         >
           <feImage
-            href={`data:image/svg+xml;utf8,${LENS_DISPLACEMENT_SVG}`}
+            href={maps.circle}
             x="0"
             y="0"
             width="100%"
             height="100%"
             preserveAspectRatio="none"
-            result="lensMap"
+            result="circleMap"
           />
+          <feGaussianBlur in="circleMap" stdDeviation="3.4" result="smoothCircle" />
           <feDisplacementMap
             in="SourceGraphic"
-            in2="lensMap"
-            scale="14"
+            in2="smoothCircle"
+            scale={circleScale}
             xChannelSelector="R"
             yChannelSelector="G"
+            result="cRefracted"
           />
+          <feColorMatrix in="cRefracted" type="saturate" values={String(circleSat)} />
+        </filter>
+
+        {/* Floating Mini Player Capsule: smooth optical edge curl */}
+        <filter
+          id="vesper-liquid-refract-mini"
+          x="0%"
+          y="0%"
+          width="100%"
+          height="100%"
+          colorInterpolationFilters="sRGB"
+        >
+          <feImage
+            href={maps.mini}
+            x="0"
+            y="0"
+            width="100%"
+            height="100%"
+            preserveAspectRatio="none"
+            result="miniMap"
+          />
+          <feGaussianBlur in="miniMap" stdDeviation="3.8" result="smoothMini" />
+          <feDisplacementMap
+            in="SourceGraphic"
+            in2="smoothMini"
+            scale={miniScale}
+            xChannelSelector="R"
+            yChannelSelector="G"
+            result="mRefracted"
+          />
+          <feColorMatrix in="mRefracted" type="saturate" values={String(miniSat)} />
+        </filter>
+
+        {/* Floating Header Title Pill & Circular Back Button */}
+        <filter
+          id="vesper-liquid-refract-pill"
+          x="0%"
+          y="0%"
+          width="100%"
+          height="100%"
+          colorInterpolationFilters="sRGB"
+        >
+          <feImage
+            href={maps.pill}
+            x="0"
+            y="0"
+            width="100%"
+            height="100%"
+            preserveAspectRatio="none"
+            result="pillMap"
+          />
+          <feGaussianBlur in="pillMap" stdDeviation="3.2" result="smoothPill" />
+          <feDisplacementMap
+            in="SourceGraphic"
+            in2="smoothPill"
+            scale={pillScale}
+            xChannelSelector="R"
+            yChannelSelector="G"
+            result="pRefracted"
+          />
+          <feColorMatrix in="pRefracted" type="saturate" values={String(pillSat)} />
         </filter>
       </defs>
     </svg>

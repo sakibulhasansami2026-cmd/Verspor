@@ -1,5 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { Lock, Music2, Pause, Play, SkipBack, SkipForward, Unlock } from 'lucide-react';
+import { Fingerprint, Lock, Music2, Pause, Play, SkipBack, SkipForward, Unlock } from 'lucide-react';
+import {
+  getNativePocketGuardLockStatus,
+  lockScreenNowViaNative,
+  openNativeFingerprintLockSettings,
+  type PocketGuardLockStatus,
+} from '../core/androidBridge';
 import { formatDuration } from '../core/libraryEngine';
 import type { Track } from '../core/types';
 
@@ -29,6 +35,7 @@ export function PocketGuardOverlay({
   const [holdProgress, setHoldProgress] = useState(0);
   const [slidePct, setSlidePct] = useState(0);
   const [slidePx, setSlidePx] = useState(0);
+  const [lockStatus, setLockStatus] = useState<PocketGuardLockStatus | null>(null);
   const [clockText, setClockText] = useState(() =>
     new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
   );
@@ -51,9 +58,20 @@ export function PocketGuardOverlay({
     const updateClock = () => {
       setClockText(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
     };
+    const refreshStatus = () => {
+      setLockStatus(getNativePocketGuardLockStatus());
+    };
     updateClock();
+    refreshStatus();
     const timer = window.setInterval(updateClock, 15000);
-    return () => window.clearInterval(timer);
+    const onFocus = () => refreshStatus();
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onFocus);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onFocus);
+    };
   }, [open]);
 
   if (!open) return null;
@@ -97,6 +115,15 @@ export function PocketGuardOverlay({
     }
   };
 
+  const statusLine =
+    lockStatus?.mode === 'fingerprint'
+      ? 'Fingerprint & Face Unlock stay active · Pass this guard to open the app or unlock screen'
+      : lockStatus?.mode === 'admin-legacy'
+      ? 'Android 8 Device Admin lock · PIN/password required after screen off'
+      : lockStatus?.supportsFingerprintLock
+      ? 'Enable Verspor Screen Lock in Accessibility so locking keeps Fingerprint & Face Unlock working.'
+      : 'Lock-screen touch guard active · Slide or hold below to pass through';
+
   return (
     <div
       role="dialog"
@@ -106,17 +133,47 @@ export function PocketGuardOverlay({
       className="fixed inset-0 z-[95] flex flex-col items-center justify-between bg-black px-6 py-10 text-white select-none touch-none"
     >
       {/* Top Minimal Battery-Safe Clock & Guard Status */}
-      <div className="flex flex-col items-center gap-2 pt-4">
+      <div className="flex flex-col items-center gap-2.5 pt-4">
         <div className="font-mono text-4xl font-semibold tracking-tight tabular-nums text-white/90">
           {clockText}
         </div>
-        <div className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-400">
+        <div className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-300">
           <Lock className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
           <span>Pocket Touch Guard Active</span>
         </div>
-        <div className="text-[11px] text-zinc-500 text-center max-w-[270px]">
-          Screen locked via Android Device Admin · Android requires PIN/password (not fingerprint/face) after admin lock
+        <div className="text-[11px] text-zinc-400 text-center max-w-[290px] leading-relaxed">
+          {statusLine}
         </div>
+
+        {/* One-tap Fingerprint-Safe Lock setup (Android 9+ APK only) */}
+        {lockStatus?.supportsFingerprintLock && lockStatus.mode !== 'fingerprint' && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              openNativeFingerprintLockSettings();
+            }}
+            style={{ borderColor: accentColor, color: accentColor }}
+            className="mt-1 inline-flex items-center gap-1.5 rounded-full border bg-white/[0.06] px-3.5 py-1.5 text-[11px] font-semibold active:scale-95 transition-transform"
+          >
+            <Fingerprint className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Enable Fingerprint-Safe Lock</span>
+          </button>
+        )}
+
+        {lockStatus?.mode === 'fingerprint' && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              lockScreenNowViaNative();
+            }}
+            className="mt-1 inline-flex items-center gap-1.5 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-3.5 py-1.5 text-[11px] font-semibold text-emerald-300 active:scale-95 transition-transform"
+          >
+            <Fingerprint className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Sleep Screen (Fingerprint Ready)</span>
+          </button>
+        )}
       </div>
 
       {/* Center Minimal Track Telemetry + Quick Transport */}
@@ -224,7 +281,7 @@ export function PocketGuardOverlay({
             <Unlock className="h-5 w-5" aria-hidden="true" />
           </div>
           <span className="pointer-events-none flex-1 text-center text-xs font-semibold tracking-wide text-zinc-300">
-            Slide right to unlock
+            Slide right to pass guard &amp; unlock
           </span>
         </div>
 
