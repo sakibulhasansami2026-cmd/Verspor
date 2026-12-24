@@ -437,7 +437,7 @@ export function DeveloperOptionsPage({
           </span>
         </IosSectionTitle>
 
-        <div className="vesper-glass rounded-[26px] p-5 space-y-3.5">
+        <div className="vesper-glass rounded-[26px] p-5 space-y-5">
           {(() => {
             const strengthPct = Math.max(
               0,
@@ -459,67 +459,154 @@ export function DeveloperOptionsPage({
               { pct: 75, label: '75%' },
               { pct: 100, label: '100%' },
             ];
+            const colorDistortionPct = Math.max(
+              0,
+              Math.min(100, Math.round(theme.liquidGlassColorDistortionPct ?? 50))
+            );
+            const colorLabel =
+              colorDistortionPct === 0
+                ? 'Neutral'
+                : colorDistortionPct < 35
+                ? 'Subtle'
+                : colorDistortionPct <= 60
+                ? 'Balanced'
+                : colorDistortionPct < 85
+                ? 'Rich'
+                : 'Vivid Prism';
+            const colorPresets = [
+              { pct: 0, label: '0% Neutral' },
+              { pct: 25, label: '25% Subtle' },
+              { pct: 50, label: '50% Balanced' },
+              { pct: 100, label: '100% Vivid' },
+            ];
             return (
               <>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold text-slate-900 dark:text-zinc-100">
-                      Liquid Glass Effect Strength
+                <div className="space-y-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-slate-900 dark:text-zinc-100">
+                        Liquid Glass Effect Strength
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-zinc-400">
+                        50% matches the balanced baseline; slide up to 100% for deeper water-glass lens refraction &amp; specular depth across every bar, button, and card.
+                      </div>
                     </div>
-                    <div className="text-[11px] text-slate-500 dark:text-zinc-400">
-                      50% matches the balanced baseline; slide up to 100% for deeper water-glass lens refraction &amp; specular depth across every bar, button, and card.
+                    <span
+                      className="vesper-liquid-pill shrink-0 rounded-full px-2.5 py-1 font-mono text-[11px] font-semibold tabular-nums"
+                      style={{ color: accentColor }}
+                    >
+                      {strengthPct}% · {strengthLabel}
+                    </span>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <input
+                      type="range"
+                      aria-label="Liquid Glass Effect Strength"
+                      data-testid="liquid-glass-strength-slider"
+                      min={0}
+                      max={100}
+                      step={2}
+                      value={strengthPct}
+                      onChange={(e) =>
+                        onUpdateTheme({ liquidGlassStrengthPct: Number(e.target.value) })
+                      }
+                      className="vesper-slider w-full"
+                      style={{ color: accentColor }}
+                    />
+                    <div className="flex items-center justify-between text-[10px] text-slate-400 dark:text-zinc-500">
+                      <span>0% Frosted</span>
+                      <span>50% Balanced</span>
+                      <span>100% Max Water Glass</span>
                     </div>
                   </div>
-                  <span
-                    className="vesper-liquid-pill shrink-0 rounded-full px-2.5 py-1 font-mono text-[11px] font-semibold tabular-nums"
-                    style={{ color: accentColor }}
-                  >
-                    {strengthPct}% · {strengthLabel}
-                  </span>
-                </div>
 
-                <div className="space-y-1.5">
-                  <input
-                    type="range"
-                    aria-label="Liquid Glass Effect Strength"
-                    data-testid="liquid-glass-strength-slider"
-                    min={0}
-                    max={100}
-                    step={2}
-                    value={strengthPct}
-                    onChange={(e) =>
-                      onUpdateTheme({ liquidGlassStrengthPct: Number(e.target.value) })
-                    }
-                    className="vesper-slider w-full"
-                    style={{ color: accentColor }}
-                  />
-                  <div className="flex items-center justify-between text-[10px] text-slate-400 dark:text-zinc-500">
-                    <span>0% Frosted</span>
-                    <span>50% Balanced</span>
-                    <span>100% Max Water Glass</span>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {presets.map((p) => {
+                      const active = strengthPct === p.pct;
+                      return (
+                        <button
+                          key={p.pct}
+                          type="button"
+                          data-active={active}
+                          onClick={() => onUpdateTheme({ liquidGlassStrengthPct: p.pct })}
+                          style={
+                            active
+                              ? { ['--vesper-btn-tint' as string]: accentColor }
+                              : undefined
+                          }
+                          className="vesper-liquid-btn min-h-[34px] rounded-xl px-1.5 text-[11px] font-semibold whitespace-nowrap text-slate-600 dark:text-zinc-200"
+                        >
+                          {p.label}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
-                <div className="grid grid-cols-4 gap-1.5">
-                  {presets.map((p) => {
-                    const active = strengthPct === p.pct;
-                    return (
-                      <button
-                        key={p.pct}
-                        type="button"
-                        data-active={active}
-                        onClick={() => onUpdateTheme({ liquidGlassStrengthPct: p.pct })}
-                        style={
-                          active
-                            ? { ['--vesper-btn-tint' as string]: accentColor }
-                            : undefined
-                        }
-                        className="vesper-liquid-btn min-h-[34px] rounded-xl px-1.5 text-[11px] font-semibold whitespace-nowrap text-slate-600 dark:text-zinc-200"
-                      >
-                        {p.label}
-                      </button>
-                    );
-                  })}
+                <div className="border-t border-slate-200/70 dark:border-white/10 pt-4 space-y-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-slate-900 dark:text-zinc-100">
+                        Glass Color Distortion (Saturation)
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-zinc-400">
+                        Controls chromatic boost &amp; cool rim tinting under the water glass. Set 0% Neutral to stop color oversaturation while keeping water refraction intact.
+                      </div>
+                    </div>
+                    <span
+                      className="vesper-liquid-pill shrink-0 rounded-full px-2.5 py-1 font-mono text-[11px] font-semibold tabular-nums"
+                      style={{ color: accentColor }}
+                    >
+                      {colorDistortionPct}% · {colorLabel}
+                    </span>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <input
+                      type="range"
+                      aria-label="Glass Color Distortion"
+                      data-testid="liquid-glass-color-distortion-slider"
+                      min={0}
+                      max={100}
+                      step={2}
+                      value={colorDistortionPct}
+                      onChange={(e) =>
+                        onUpdateTheme({ liquidGlassColorDistortionPct: Number(e.target.value) })
+                      }
+                      className="vesper-slider w-full"
+                      style={{ color: accentColor }}
+                    />
+                    <div className="flex items-center justify-between text-[10px] text-slate-400 dark:text-zinc-500">
+                      <span>0% Neutral</span>
+                      <span>50% Balanced</span>
+                      <span>100% Vivid Prism</span>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {colorPresets.map((p) => {
+                      const active = colorDistortionPct === p.pct;
+                      return (
+                        <button
+                          key={p.pct}
+                          type="button"
+                          data-active={active}
+                          onClick={() =>
+                            onUpdateTheme({ liquidGlassColorDistortionPct: p.pct })
+                          }
+                          style={
+                            active
+                              ? { ['--vesper-btn-tint' as string]: accentColor }
+                              : undefined
+                          }
+                          className="vesper-liquid-btn min-h-[34px] rounded-xl px-1.5 text-[11px] font-semibold whitespace-nowrap text-slate-600 dark:text-zinc-200"
+                        >
+                          {p.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </>
             );

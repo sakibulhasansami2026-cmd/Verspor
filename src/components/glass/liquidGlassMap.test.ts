@@ -53,3 +53,25 @@ test('rim displacement is strictly stronger than interior center displacement', 
   const mid = sampleRG(buf, w, 100, 31);
   assert.ok(Math.abs(topRim.g - 128) > Math.abs(mid.g - 128) + 40);
 });
+
+test('full-body dock water lens refracts across interior upper/lower halves with exact symmetry', () => {
+  const w = 400;
+  const h = 62;
+  const buf = buildCapsuleDisplacementPixels({
+    width: w,
+    height: h,
+    bevelPx: 29,
+    centerDome: 0.36,
+    rippleAmp: 0.14,
+  });
+
+  const upperQuarter = sampleRG(buf, w, 140, 16);
+  const lowerQuarter = sampleRG(buf, w, 140, h - 17);
+  assert.ok(Math.abs(upperQuarter.g - 128) >= 12, `expected active interior Y refraction, got ${upperQuarter.g}`);
+  assert.equal(upperQuarter.g + lowerQuarter.g, 256);
+
+  const leftBody = sampleRG(buf, w, 90, 22);
+  const rightBody = sampleRG(buf, w, w - 91, 22);
+  assert.ok(Math.abs(leftBody.r - 128) >= 4, `expected active interior X refraction, got ${leftBody.r}`);
+  assert.equal(leftBody.r + rightBody.r, 256);
+});

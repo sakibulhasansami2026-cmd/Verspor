@@ -2,12 +2,15 @@ package com.vesper.hifi.bridge
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.os.BatteryManager
 import android.os.Build
 import android.provider.MediaStore
 import android.webkit.JavascriptInterface
@@ -465,6 +468,32 @@ class VesperAndroidBridge(
     try {
       onSyncTileState(JSONObject(payloadJson))
     } catch (_: Exception) {
+    }
+  }
+
+  @JavascriptInterface
+  fun getDeviceBatteryStatus(): String {
+    return try {
+      val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+      val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+      val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+      val status = intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+      val plugged = intent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
+      val percent = if (level >= 0 && scale > 0) {
+        ((level * 100f) / scale.toFloat()).toInt().coerceIn(0, 100)
+      } else {
+        -1
+      }
+      val charging =
+        status == BatteryManager.BATTERY_STATUS_CHARGING ||
+          (status == BatteryManager.BATTERY_STATUS_FULL && plugged > 0) ||
+          plugged > 0
+      JSONObject()
+        .put("percent", percent)
+        .put("charging", charging)
+        .toString()
+    } catch (_: Exception) {
+      "{\"percent\":-1,\"charging\":false}"
     }
   }
 

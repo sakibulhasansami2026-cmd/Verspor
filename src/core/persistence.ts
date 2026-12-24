@@ -12,6 +12,7 @@ import type {
   EqPreset,
   FolderAudioPreset,
   LibrarySettings,
+  LockScreenConfig,
   OutputAudioProfile,
   PlayHistoryEntry,
   RepeatMode,
@@ -141,6 +142,7 @@ export const DEFAULT_LIBRARY_SETTINGS: LibrarySettings = {
     glassIntensityPct: 72,
     glassClarityPct: 48,
     liquidGlassStrengthPct: 50,
+    liquidGlassColorDistortionPct: 50,
     glassOutlines: true,
     alwaysUseBlur: true,
     useSystemFont: false,
@@ -229,7 +231,60 @@ export const DEFAULT_LIBRARY_SETTINGS: LibrarySettings = {
   newPlaybackEngine: true,
   liveLyricMiniBarEnabled: true,
   lockScreenLyricNotification: true,
+  lockScreenConfig: {
+    showClock: true,
+    use24HourClock: false,
+    showDate: true,
+    showBattery: true,
+    showTrackInfo: true,
+    showProgress: true,
+    showControls: true,
+    showLyrics: false,
+    unlockMode: 'slide',
+  },
 };
+
+export const DEFAULT_LOCK_SCREEN_CONFIG: LockScreenConfig = {
+  showClock: true,
+  use24HourClock: false,
+  showDate: true,
+  showBattery: true,
+  showTrackInfo: true,
+  showProgress: true,
+  showControls: true,
+  showLyrics: false,
+  unlockMode: 'slide',
+};
+
+export function sanitizeLockScreenConfig(raw: unknown): LockScreenConfig {
+  const src =
+    raw && typeof raw === 'object' ? (raw as Partial<Record<keyof LockScreenConfig, unknown>>) : {};
+  const unlockMode: LockScreenConfig['unlockMode'] =
+    src.unlockMode === 'hold' || src.unlockMode === 'both' || src.unlockMode === 'slide'
+      ? src.unlockMode
+      : DEFAULT_LOCK_SCREEN_CONFIG.unlockMode;
+  return {
+    showClock: typeof src.showClock === 'boolean' ? src.showClock : DEFAULT_LOCK_SCREEN_CONFIG.showClock,
+    use24HourClock:
+      typeof src.use24HourClock === 'boolean'
+        ? src.use24HourClock
+        : DEFAULT_LOCK_SCREEN_CONFIG.use24HourClock,
+    showDate: typeof src.showDate === 'boolean' ? src.showDate : DEFAULT_LOCK_SCREEN_CONFIG.showDate,
+    showBattery:
+      typeof src.showBattery === 'boolean' ? src.showBattery : DEFAULT_LOCK_SCREEN_CONFIG.showBattery,
+    showTrackInfo:
+      typeof src.showTrackInfo === 'boolean'
+        ? src.showTrackInfo
+        : DEFAULT_LOCK_SCREEN_CONFIG.showTrackInfo,
+    showProgress:
+      typeof src.showProgress === 'boolean' ? src.showProgress : DEFAULT_LOCK_SCREEN_CONFIG.showProgress,
+    showControls:
+      typeof src.showControls === 'boolean' ? src.showControls : DEFAULT_LOCK_SCREEN_CONFIG.showControls,
+    showLyrics:
+      typeof src.showLyrics === 'boolean' ? src.showLyrics : DEFAULT_LOCK_SCREEN_CONFIG.showLyrics,
+    unlockMode,
+  };
+}
 
 const DEFAULT_INTERNAL_DAC_ID = 'internal-ldac';
 
@@ -353,6 +408,7 @@ export function loadPersistedState(): PersistedState {
         ignoreAudioFocus: resolveOtherAppAudioMode(parsed.librarySettings) === 'ignore',
         liveLyricMiniBarEnabled: parsed.librarySettings?.liveLyricMiniBarEnabled ?? true,
         lockScreenLyricNotification: parsed.librarySettings?.lockScreenLyricNotification ?? true,
+        lockScreenConfig: sanitizeLockScreenConfig(parsed.librarySettings?.lockScreenConfig),
         shakeSensitivityPct: Math.max(
           10,
           Math.min(100, Number(parsed.librarySettings?.shakeSensitivityPct) || DEFAULT_LIBRARY_SETTINGS.shakeSensitivityPct!)
@@ -413,6 +469,10 @@ export function loadPersistedState(): PersistedState {
           meshVividColors: parsed.librarySettings?.theme?.meshVividColors ?? true,
             liquidGlassStrengthPct: (() => {
               const raw = Number(parsed.librarySettings?.theme?.liquidGlassStrengthPct);
+              return Number.isFinite(raw) ? Math.max(0, Math.min(100, Math.round(raw))) : 50;
+            })(),
+            liquidGlassColorDistortionPct: (() => {
+              const raw = Number(parsed.librarySettings?.theme?.liquidGlassColorDistortionPct);
               return Number.isFinite(raw) ? Math.max(0, Math.min(100, Math.round(raw))) : 50;
             })(),
             flatLayout: Boolean(parsed.librarySettings?.theme?.flatLayout),
@@ -536,6 +596,7 @@ export function parseLocalBackup(
               ignoreAudioFocus: resolvedFocusMode === 'ignore',
               liveLyricMiniBarEnabled: payload.librarySettings.liveLyricMiniBarEnabled ?? true,
               lockScreenLyricNotification: payload.librarySettings.lockScreenLyricNotification ?? true,
+              lockScreenConfig: sanitizeLockScreenConfig(payload.librarySettings.lockScreenConfig),
               ambientSoundVolumePct: Math.max(
                 0,
                 Math.min(
@@ -593,6 +654,10 @@ export function parseLocalBackup(
                 meshVividColors: payload.librarySettings.theme?.meshVividColors ?? true,
                   liquidGlassStrengthPct: (() => {
                     const raw = Number(payload.librarySettings.theme?.liquidGlassStrengthPct);
+                    return Number.isFinite(raw) ? Math.max(0, Math.min(100, Math.round(raw))) : 50;
+                  })(),
+                  liquidGlassColorDistortionPct: (() => {
+                    const raw = Number(payload.librarySettings.theme?.liquidGlassColorDistortionPct);
                     return Number.isFinite(raw) ? Math.max(0, Math.min(100, Math.round(raw))) : 50;
                   })(),
                   flatLayout: Boolean(payload.librarySettings.theme?.flatLayout),

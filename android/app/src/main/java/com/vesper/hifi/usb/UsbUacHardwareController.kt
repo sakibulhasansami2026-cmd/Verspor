@@ -31,10 +31,19 @@ class UsbUacHardwareController(private val context: Context) {
     val maxDb: Double
   )
 
+  data class SharedUsbHandle(
+    val fd: Int,
+    val rawDescriptors: ByteArray,
+    val controlIfaceId: Int,
+    val isUac2: Boolean,
+    val deviceName: String
+  )
+
   private val lock = Any()
   private var activeDeviceKey: String? = null
   private var activeConnection: UsbDeviceConnection? = null
   private var claimedControlInterface: UsbInterface? = null
+  private var controlInterfaceForceClaimed: Boolean = false
   private var controlInterfaceId: Int = 0
   private var featureUnitIds: List<Int> = emptyList()
   private var workingFeatureUnitId: Int? = null
@@ -43,6 +52,7 @@ class UsbUacHardwareController(private val context: Context) {
   private var cachedMaxDb: Double = 0.0
   private var uacVerified: Boolean = false
   private var currentStep100: Int = 75
+  @Volatile private var directUsbStreamingActive: Boolean = false
 
   private var savedOsStreamVol: Int? = null
 
@@ -90,13 +100,134 @@ class UsbUacHardwareController(private val context: Context) {
 
   fun getCurrentStep(): Int = synchronized(lock) { currentStep100 }
 
+  fun isDirectUsbStreamingActive(): Boolean = directUsbStreamingActive
+
+  fun setDirectUsbStreamingActive(active: Boolean) {
+    val audioMgr = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    synchronized(lock) {
+      directUsbStreamingActive = active
+      if (active) {
+        // Direct NDK usbfs bypasses Android AudioFlinger completely:
+        // restore OS STREAM_MUSIC so external volume buttons show/move Music volume normally
+        // without changing the USB DAC hardware audio output at all.
+        restoreSystemStreamIfLocked(audioMgr)
+      }
+    }
+  }
+
+  /**
+   * Opens or upgrades the shared authorized UsbDeviceConnection for the C++ NDK Direct USB engine.
+   * Both AudioControl (UAC Feature Unit volume & clock rate) and AudioStreaming URBs share this single FD.
+   */
+  fun acquireSharedConnectionForDirectUsb(vendorId: Int = 0, productId: Int = 0): SharedUsbHandle? {
+    synchronized(lock) {
+      val usbMgr = context.getSystemService(Context.USB_SERVICE) as UsbManager
+      val target = findConnectedUsbAudioDevices().firstOrNull { udev ->
+        (vendorId <= 0 && productId <= 0) || (udev.vendorId == vendorId && udev.productId == productId)
+      } ?: return null
+      if (!usbMgr.hasPermission(target)) return null
+
+      val key = "${target.deviceName}:${target.vendorId}:${target.productId}"
+      val controlIface = (0 until target.interfaceCount)
+        .map { target.getInterface(it) }
+        .firstOrNull { it.interfaceClass == UsbConstants.USB_CLASS_AUDIO && it.interfaceSubclass == 1 }
+
+      if (activeDeviceKey != key || activeConnection == null) {
+        releaseConnectionLocked()
+        val conn = usbMgr.openDevice(target) ?: return null
+        val claimedForce = if (controlIface != null) {
+          try {
+            conn.claimInterface(controlIface, true)
+          } catch (_: Exception) {
+            false
+          }
+        } else {
+          false
+        }
+        val raw = conn.rawDescriptors ?: return run {
+          try {
+            if (claimedForce && controlIface != null) conn.releaseInterface(controlIface)
+            conn.close()
+          } catch (_: Exception) {
+          }
+          null
+        }
+        activeConnection = conn
+        claimedControlInterface = if (claimedForce) controlIface else null
+        controlInterfaceForceClaimed = claimedForce
+        controlInterfaceId = controlIface?.id ?: 0
+        isUac2 = controlIface?.interfaceProtocol == 0x20
+        featureUnitIds = extractUacFeatureUnitIds(raw)
+        workingFeatureUnitId = null
+        activeDeviceKey = key
+        cachedMinDb = -60.0
+        cachedMaxDb = 0.0
+        uacVerified = false
+        if (controlIface != null) {
+          for (fid in featureUnitIds) {
+            if (probeRangeLocked(conn, controlIface.id, fid)) {
+              workingFeatureUnitId = fid
+              break
+            }
+          }
+          if (workingFeatureUnitId == null) {
+            for (fid in featureUnitIds) {
+              if (probeCurLocked(conn, controlIface.id, fid)) {
+                workingFeatureUnitId = fid
+                break
+              }
+            }
+          }
+        }
+      } else if (controlIface != null && !controlInterfaceForceClaimed) {
+        // Upgrade existing non-exclusive control claim to force-claim (detach snd_usb_audio)
+        val conn = activeConnection ?: return null
+        val reclaimed = try {
+          conn.claimInterface(controlIface, true)
+        } catch (_: Exception) {
+          false
+        }
+        if (reclaimed) {
+          claimedControlInterface = controlIface
+          controlInterfaceForceClaimed = true
+        }
+      }
+
+      val conn = activeConnection ?: return null
+      val raw = conn.rawDescriptors ?: return null
+      val fd = conn.fileDescriptor
+      if (fd < 0) return null
+      return SharedUsbHandle(
+        fd = fd,
+        rawDescriptors = raw,
+        controlIfaceId = if (controlInterfaceForceClaimed) controlInterfaceId else -1,
+        isUac2 = isUac2,
+        deviceName = target.productName ?: target.deviceName
+      )
+    }
+  }
+
+  /**
+   * Called after C++ NDK Direct USB closes its streaming interfaces so the kernel
+   * driver can safely re-attach when playback stops or falls back to AudioTrack.
+   */
+  fun releaseDirectUsbConnection() {
+    val audioMgr = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    synchronized(lock) {
+      directUsbStreamingActive = false
+      releaseConnectionLocked()
+      restoreSystemStreamIfLocked(audioMgr)
+    }
+  }
+
   fun getStatusJson(
     usbExclusive: Boolean,
     driverPath: String = "",
     bitPerfectMixerActive: Boolean = false,
     mixerModeLabel: String = "",
     activeOutputRateHz: Int = 0,
-    activeOutputBitDepth: Int = 0
+    activeOutputBitDepth: Int = 0,
+    directUsbActive: Boolean = false
   ): String {
     synchronized(lock) {
       val usbConnected = hasConnectedUsbDac()
@@ -106,12 +237,14 @@ class UsbUacHardwareController(private val context: Context) {
       for (r in getSupportedSampleRates()) {
         ratesArr.put(r)
       }
+      val directNow = (directUsbActive || directUsbStreamingActive) && usbConnected
       return org.json.JSONObject()
         .put("usbConnected", usbConnected)
         .put("usbExclusive", usbExclusive)
-        .put("uacHardwareActive", uacVerified && usbConnected)
+        .put("uacHardwareActive", (uacVerified || directNow) && usbConnected)
+        .put("directUsbActive", directNow)
         .put("hasUsbHostPermission", hasUsbHostPermission())
-        .put("bitPerfectMixerActive", bitPerfectMixerActive && usbConnected)
+        .put("bitPerfectMixerActive", (bitPerfectMixerActive || directNow) && usbConnected)
         .put("mixerModeLabel", mixerModeLabel)
         .put("driverPath", driverPath)
         .put("activeOutputRateHz", activeOutputRateHz)
@@ -166,6 +299,7 @@ class UsbUacHardwareController(private val context: Context) {
       isUac2 = controlIface.interfaceProtocol == 0x20
       activeConnection = conn
       claimedControlInterface = if (claimed) controlIface else null
+      controlInterfaceForceClaimed = false
       controlInterfaceId = controlIface.id
       featureUnitIds = fids
       workingFeatureUnitId = null
@@ -272,7 +406,11 @@ class UsbUacHardwareController(private val context: Context) {
         }
       }
 
-      if (usbExclusive && sentToUac) {
+      if (directUsbStreamingActive) {
+        // Direct NDK usbfs bypasses Android AudioFlinger completely:
+        // keep OS STREAM_MUSIC untouched so external volume presses only move the system Music slider.
+        restoreSystemStreamIfLocked(audioMgr)
+      } else if (usbExclusive && sentToUac) {
         lockSystemStreamAtUnityLocked(audioMgr)
       } else {
         // Non-UAC dongle or missing USB host permission: drive Android STREAM_MUSIC directly to match step100
@@ -285,7 +423,7 @@ class UsbUacHardwareController(private val context: Context) {
       return HardwareVolumeStatus(
         step100 = clamped,
         currentDb = outDb,
-        uacHardwareActive = sentToUac,
+        uacHardwareActive = sentToUac || directUsbStreamingActive,
         minDb = cachedMinDb,
         maxDb = cachedMaxDb
       )
@@ -295,6 +433,10 @@ class UsbUacHardwareController(private val context: Context) {
   fun syncUnityLockForPlayback(isPlaying: Boolean, usbExclusive: Boolean) {
     val audioMgr = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     synchronized(lock) {
+      if (directUsbStreamingActive) {
+        restoreSystemStreamIfLocked(audioMgr)
+        return
+      }
       if (isPlaying && hasConnectedUsbDac()) {
         val connected = ensureControlConnection()
         if (connected && usbExclusive && (uacVerified || featureUnitIds.isNotEmpty())) {
@@ -440,6 +582,7 @@ class UsbUacHardwareController(private val context: Context) {
     featureUnitIds = emptyList()
     workingFeatureUnitId = null
     uacVerified = false
+    controlInterfaceForceClaimed = false
     try {
       val iface = claimedControlInterface
       claimedControlInterface = null

@@ -57,21 +57,21 @@ export const MiniPlayer = memo(function MiniPlayer({
 
   const isGlass = !isMaterial && !isWarmTube && !isObsidian && !isNordic && !isWalkman;
 
-  const glassShiftClass = dockCollapsed ? 'translate-y-[6px]' : 'translate-y-0';
+  const glassShiftClass = dockCollapsed ? 'translate-y-[8px]' : 'translate-y-0';
 
   const containerClass = isMaterial
-    ? 'fixed bottom-[calc(74px+env(safe-area-inset-bottom,0px))] left-2.5 right-2.5 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 overflow-hidden rounded-[22px] border border-[var(--mat-border-strong)] bg-[var(--mat-card)] shadow-lg'
+    ? 'fixed bottom-[calc(76px+env(safe-area-inset-bottom,0px))] left-2.5 right-2.5 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 overflow-hidden rounded-[22px] border border-[var(--mat-border-strong)] bg-[var(--mat-card)] shadow-lg'
     : isWarmTube
-    ? 'fixed bottom-[calc(68px+env(safe-area-inset-bottom,0px))] left-0 right-0 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 overflow-hidden border-t md:border md:rounded-[18px] border-[var(--theme-border-strong)] bg-[var(--theme-surface)] shadow-xl'
+    ? 'fixed bottom-[calc(70px+env(safe-area-inset-bottom,0px))] left-0 right-0 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 overflow-hidden border-t md:border md:rounded-[18px] border-[var(--theme-border-strong)] bg-[var(--theme-surface)] shadow-xl'
     : isObsidian
-    ? 'fixed bottom-[calc(64px+env(safe-area-inset-bottom,0px))] left-0 right-0 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 overflow-hidden border-t md:border md:rounded-lg border-[var(--theme-border)] bg-[var(--theme-surface)]'
+    ? 'fixed bottom-[calc(68px+env(safe-area-inset-bottom,0px))] left-0 right-0 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 overflow-hidden border-t md:border md:rounded-lg border-[var(--theme-border)] bg-[var(--theme-surface)]'
     : isNordic
-    ? 'fixed bottom-[calc(64px+env(safe-area-inset-bottom,0px))] left-0 right-0 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 overflow-hidden border-t md:border md:rounded-xl border-[var(--theme-border)] bg-[var(--theme-surface)]'
+    ? 'fixed bottom-[calc(68px+env(safe-area-inset-bottom,0px))] left-0 right-0 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 overflow-hidden border-t md:border md:rounded-xl border-[var(--theme-border)] bg-[var(--theme-surface)]'
     : isWalkman
-    ? 'fixed bottom-[calc(66px+env(safe-area-inset-bottom,0px))] left-0 right-0 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 overflow-hidden border-t-2 md:border-2 md:rounded-lg border-[var(--theme-border)] bg-[var(--theme-surface)] shadow-lg'
+    ? 'fixed bottom-[calc(68px+env(safe-area-inset-bottom,0px))] left-0 right-0 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-4xl md:-translate-x-1/2 overflow-hidden border-t-2 md:border-2 md:rounded-lg border-[var(--theme-border)] bg-[var(--theme-surface)] shadow-lg'
     : isMatcha
-    ? `vesper-glass vesper-glass-floating vesper-glass-dock vesper-miniplayer-dock fixed bottom-[calc(70px+env(safe-area-inset-bottom,0px))] left-4 right-4 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-[440px] md:-translate-x-1/2 ${glassShiftClass} overflow-hidden rounded-full transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] will-change-transform`
-    : `vesper-glass vesper-glass-floating vesper-glass-dock vesper-miniplayer-dock fixed bottom-[calc(70px+env(safe-area-inset-bottom,0px))] left-4 right-4 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-[440px] md:-translate-x-1/2 ${glassShiftClass} overflow-hidden rounded-full transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] will-change-transform`;
+    ? `vesper-glass vesper-glass-floating vesper-glass-dock vesper-miniplayer-dock fixed bottom-[calc(78px+env(safe-area-inset-bottom,0px))] left-4 right-4 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-[440px] md:-translate-x-1/2 ${glassShiftClass} overflow-hidden rounded-full transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] will-change-transform`
+    : `vesper-glass vesper-glass-floating vesper-glass-dock vesper-miniplayer-dock fixed bottom-[calc(78px+env(safe-area-inset-bottom,0px))] left-4 right-4 md:left-1/2 md:right-auto z-30 md:w-[calc(100%-2rem)] md:max-w-[440px] md:-translate-x-1/2 ${glassShiftClass} overflow-hidden rounded-full transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] will-change-transform`;
 
   const artShapeClass =
     isObsidian || isWalkman
@@ -102,7 +102,7 @@ export const MiniPlayer = memo(function MiniPlayer({
       )}
       <div
         className={`relative z-10 flex items-center justify-between gap-2 md:gap-3 ${
-          isGlass ? 'pl-2 pr-1.5 md:pl-2.5 md:pr-2 py-[5px]' : 'px-3 md:px-4 py-2'
+          isGlass ? 'pl-2.5 pr-2 md:pl-3 md:pr-2.5 py-[7px]' : 'px-3 md:px-4 py-2.5'
         }`}
       >
         <button
@@ -115,8 +115,8 @@ export const MiniPlayer = memo(function MiniPlayer({
             title={track.album}
             dominantColor={track.dominantColor}
             size="sm"
-            className={`${isGlass ? 'h-8 w-8' : 'h-11 w-11'} shrink-0 shadow-sm shadow-black/35 ring-1 ring-white/20 ${
-              isGlass ? 'rounded-[8px]' : artShapeClass
+            className={`${isGlass ? 'h-10 w-10' : 'h-11 w-11'} shrink-0 shadow-sm shadow-black/35 ring-1 ring-white/20 ${
+              isGlass ? 'rounded-[10px]' : artShapeClass
             }`}
           />
           <div className="min-w-0 flex-1">
@@ -215,7 +215,7 @@ export const MiniPlayer = memo(function MiniPlayer({
             }
             className={`flex items-center justify-center ${
               isGlass
-                ? 'h-9 w-9 rounded-full text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.50)] hover:bg-white/[0.12] active:scale-90 transition-transform'
+                ? 'h-10 w-10 rounded-full text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.50)] hover:bg-white/[0.12] active:scale-90 transition-transform'
                 : `h-10 w-10 ${playBtnShapeClass} hover:opacity-95 vesper-press`
             } ${isMaterial ? 'border border-[var(--mat-border)]' : ''}`}
           >
@@ -234,7 +234,7 @@ export const MiniPlayer = memo(function MiniPlayer({
               isObsidian || isWalkman
                 ? 'h-10 w-10 rounded-md border border-[var(--theme-border)] bg-[var(--theme-surface-alt)] text-slate-700 dark:text-zinc-100'
                 : isGlass
-                ? 'h-9 w-9 rounded-full text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.50)] hover:bg-white/[0.12] active:scale-90 transition-transform'
+                ? 'h-10 w-10 rounded-full text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.50)] hover:bg-white/[0.12] active:scale-90 transition-transform'
                 : 'h-10 w-10 rounded-full text-slate-700 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-white/[0.08]'
             } transition-colors`}
           >

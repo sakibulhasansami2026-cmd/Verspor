@@ -11,25 +11,33 @@ export interface CapsuleDisplacementOptions {
   height: number;
   /** Width of the strong curved optical bevel inward from the outer edge (in map pixels). */
   bevelPx?: number;
-  /** Subtle vertical dome refraction inside the flat center (0..0.45). */
+  /** Continuous convex water-lens dome refraction across the entire capsule (0..0.6). */
   centerDome?: number;
+  /** Subtle full-capsule water-surface ripple wave across width and height (0..0.25). */
+  rippleAmp?: number;
 }
 
 function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
 }
 
+function symmetricRoundDelta(val: number): number {
+  const absRounded = Math.round(Math.abs(val));
+  return val < 0 ? -absRounded : absRounded;
+}
+
 /**
  * Generates an RGBA displacement buffer (R = X offset, G = Y offset, B = 128, A = 255).
  * Neutral zero-displacement encodes as (128, 128).
- * Negative vector pulls samples from inward toward the center, creating the classic
- * iOS Liquid Glass wrap-around "melt / curl" along rounded capsule rims.
+ * Negative vector pulls samples from inward toward the center, creating a full-body
+ * iOS Liquid Glass water lens that refracts across the entire capsule as well as the rims.
  */
 export function buildCapsuleDisplacementPixels({
   width,
   height,
   bevelPx = 22,
   centerDome = 0.14,
+  rippleAmp = 0,
 }: CapsuleDisplacementOptions): Uint8ClampedArray {
   const w = Math.max(2, Math.round(width));
   const h = Math.max(2, Math.round(height));
@@ -39,10 +47,18 @@ export function buildCapsuleDisplacementPixels({
   const maxBevel = clamp(bevelPx, 2, radius * 0.96);
   const spineLeft = radius;
   const spineRight = Math.max(radius, w - radius);
+  const cx = w * 0.5;
   const cy = h * 0.5;
+  const halfW = Math.max(1, w * 0.5);
+  const activeRipple = centerDome > 0 ? clamp(rippleAmp, 0, 0.28) : 0;
 
   for (let y = 0; y < h; y++) {
     const py = y + 0.5;
+    const dyNorm = (py - cy) / Math.max(1, radius);
+    const domeY = -dyNorm * (0.62 + 0.38 * Math.abs(dyNorm)) * centerDome;
+    const sinY = Math.sin(dyNorm * Math.PI * 0.85);
+    const rippleYEnvelope = 1 - 0.32 * dyNorm * dyNorm;
+
     for (let x = 0; x < w; x++) {
       const px = x + 0.5;
 
@@ -59,32 +75,30 @@ export function buildCapsuleDisplacementPixels({
       // Distance inward from outer rim (>= 0 inside the capsule)
       const depth = radius - dist;
 
-      let vx = 0;
-      let vy = 0;
+      // Full-width gentle horizontal lens + multi-lobe water ripple (odd-symmetric in X, even in Y)
+      const hx = clamp((px - cx) / halfW, -1, 1);
+      const domeX = -hx * (0.48 + 0.34 * Math.abs(hx)) * (centerDome * 0.62);
+      const waveVx = -Math.sin(hx * Math.PI * 2.0) * rippleYEnvelope * activeRipple * 0.18;
+      const waveVy = -sinY * (0.62 + 0.38 * Math.cos(hx * Math.PI * 3.0)) * activeRipple;
+
+      let vx = domeX + waveVx;
+      let vy = domeY + waveVy;
 
       if (depth <= maxBevel) {
         // Clamp depth to 0 outside the pill so edges never pull blank pixels
         const clampedDepth = Math.max(0, depth);
         // t = 0 at bevel boundary, 1 right at the curved rim
         const t = 1 - clampedDepth / maxBevel;
-        // Smooth water-droplet meniscus profile (gentle onset near inner edge, lush curve along rim)
+        // Smooth broad optical meniscus profile so refraction carries smoothly into the body
         const smoothT = t * t * (3 - 2 * t);
-        const rimCurve = smoothT * smoothT * (0.35 + 0.65 * t);
-        // Subtle inward dome continuity fading smoothly to zero before interior band
-        const domeCont = centerDome * (1 - smoothT * 0.55);
-        vx = -nx * rimCurve;
-        vy = -ny * rimCurve - (dy / Math.max(1, radius)) * domeCont;
-      } else {
-        // Very gentle optical dome curvature across the flat interior (keeps labels clean & readable)
-        const dyNorm = dy / Math.max(1, radius);
-        const eased = dyNorm * Math.abs(dyNorm);
-        vx = 0;
-        vy = -eased * centerDome;
+        const rimCurve = smoothT * (0.48 + 0.52 * t);
+        vx = -nx * rimCurve + vx * (1 - smoothT * 0.65);
+        vy = -ny * rimCurve + vy * (1 - smoothT * 0.45);
       }
 
       const idx = (y * w + x) * 4;
-      data[idx] = clamp(Math.round(128 + vx * 127), 0, 255);
-      data[idx + 1] = clamp(Math.round(128 + vy * 127), 0, 255);
+      data[idx] = clamp(128 + symmetricRoundDelta(vx * 127), 0, 255);
+      data[idx + 1] = clamp(128 + symmetricRoundDelta(vy * 127), 0, 255);
       data[idx + 2] = 128;
       data[idx + 3] = 255;
     }
@@ -106,7 +120,8 @@ export function createCapsuleDisplacementDataUrl(options: CapsuleDisplacementOpt
   const h = Math.max(2, Math.round(options.height));
   const bevel = options.bevelPx ?? 22;
   const dome = options.centerDome ?? 0.14;
-  const key = `${w}x${h}:${bevel}:${dome}`;
+  const ripple = options.rippleAmp ?? 0;
+  const key = `${w}x${h}:${bevel}:${dome}:${ripple}`;
   const cached = dataUrlCache.get(key);
   if (cached) return cached;
 
@@ -116,7 +131,13 @@ export function createCapsuleDisplacementDataUrl(options: CapsuleDisplacementOpt
   const ctx = canvas.getContext('2d');
   if (!ctx) return '';
 
-  const pixels = buildCapsuleDisplacementPixels({ width: w, height: h, bevelPx: bevel, centerDome: dome });
+  const pixels = buildCapsuleDisplacementPixels({
+    width: w,
+    height: h,
+    bevelPx: bevel,
+    centerDome: dome,
+    rippleAmp: ripple,
+  });
   const imgData = new ImageData(new Uint8ClampedArray(pixels), w, h);
   ctx.putImageData(imgData, 0, 0);
   const url = canvas.toDataURL('image/png');

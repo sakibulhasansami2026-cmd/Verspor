@@ -12,6 +12,7 @@ interface TopBarProps {
   language: AppLanguage;
   minimalUi?: boolean;
   dockCollapsed?: boolean;
+  gestureTabOffset?: number | null;
   onExpandCollapsedDock?: () => void;
   onCollapsedSearchClick?: () => void;
   onNavigate: (section: AppSection) => void;
@@ -44,6 +45,7 @@ export const TopBar = memo(function TopBar({
   accentColor,
   language,
   dockCollapsed = false,
+  gestureTabOffset = null,
   onExpandCollapsedDock,
   onCollapsedSearchClick,
   onNavigate,
@@ -179,12 +181,23 @@ export const TopBar = memo(function TopBar({
     springRef.current.rafId = window.requestAnimationFrame(tick);
   }, [applyThumbTransform, stopSpringLoop]);
 
+  const isPageGestureActive =
+    typeof gestureTabOffset === 'number' && Math.abs(gestureTabOffset) > 0.015;
+
   useEffect(() => {
-    if (!pointerSessionRef.current?.dragging) {
-      springRef.current.target = activeIndex;
+    if (pointerSessionRef.current?.dragging) return;
+    if (isPageGestureActive && typeof gestureTabOffset === 'number') {
+      const targetSlot = Math.max(
+        0,
+        Math.min(PRIMARY_TABS.length - 1, activeIndex + gestureTabOffset)
+      );
+      springRef.current.target = targetSlot;
       startSpringLoop();
+      return;
     }
-  }, [activeIndex, startSpringLoop]);
+    springRef.current.target = activeIndex;
+    startSpringLoop();
+  }, [activeIndex, gestureTabOffset, isPageGestureActive, PRIMARY_TABS.length, startSpringLoop]);
 
   useEffect(() => {
     applyThumbTransform(springRef.current.pos, 0, false);
@@ -196,7 +209,12 @@ export const TopBar = memo(function TopBar({
     };
   }, [applyThumbTransform, stopSpringLoop]);
 
-  const highlightedIndex = dragHighlightIndex ?? activeIndex;
+  const pageGestureHighlightIndex =
+    isPageGestureActive && typeof gestureTabOffset === 'number'
+      ? Math.max(0, Math.min(PRIMARY_TABS.length - 1, Math.round(activeIndex + gestureTabOffset)))
+      : null;
+  const highlightedIndex = dragHighlightIndex ?? pageGestureHighlightIndex ?? activeIndex;
+  const dropletActive = isDragging || isPageGestureActive;
 
   const computeSlotFromClientX = useCallback(
     (clientX: number, rectLeft: number, rectWidth: number) => {
@@ -299,7 +317,7 @@ export const TopBar = memo(function TopBar({
     return (
       <nav
         aria-label="Primary navigation"
-        className="fixed bottom-0 left-0 right-0 z-40 grid h-[calc(68px+env(safe-area-inset-bottom,0px))] grid-cols-4 items-center border-t border-[var(--mat-border)] bg-[var(--mat-card)] px-2 pb-[env(safe-area-inset-bottom,0px)]"
+        className="fixed bottom-0 left-0 right-0 z-40 grid h-[calc(70px+env(safe-area-inset-bottom,0px))] grid-cols-4 items-center border-t border-[var(--mat-border)] bg-[var(--mat-card)] px-2 pb-[env(safe-area-inset-bottom,0px)]"
       >
         {PRIMARY_TABS.map((item) => {
           const Icon = item.icon;
@@ -342,7 +360,7 @@ export const TopBar = memo(function TopBar({
       <nav
         aria-label="Primary navigation"
         style={{ backgroundColor: 'var(--theme-surface)', borderColor: 'var(--theme-border-strong)' }}
-        className="fixed bottom-0 left-0 right-0 z-40 grid h-[calc(68px+env(safe-area-inset-bottom,0px))] grid-cols-4 items-center border-t px-2 pb-[env(safe-area-inset-bottom,0px)]"
+        className="fixed bottom-0 left-0 right-0 z-40 grid h-[calc(70px+env(safe-area-inset-bottom,0px))] grid-cols-4 items-center border-t px-2 pb-[env(safe-area-inset-bottom,0px)]"
       >
         {PRIMARY_TABS.map((item) => {
           const Icon = item.icon;
@@ -382,7 +400,7 @@ export const TopBar = memo(function TopBar({
       <nav
         aria-label="Primary navigation"
         style={{ backgroundColor: 'var(--theme-bg)', borderColor: 'var(--theme-border)' }}
-        className="fixed bottom-0 left-0 right-0 z-40 grid h-[calc(64px+env(safe-area-inset-bottom,0px))] grid-cols-4 items-center gap-1 border-t px-2 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom,0px))]"
+        className="fixed bottom-0 left-0 right-0 z-40 grid h-[calc(68px+env(safe-area-inset-bottom,0px))] grid-cols-4 items-center gap-1 border-t px-2 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom,0px))]"
       >
         {PRIMARY_TABS.map((item) => {
           const Icon = item.icon;
@@ -422,7 +440,7 @@ export const TopBar = memo(function TopBar({
       <nav
         aria-label="Primary navigation"
         style={{ backgroundColor: 'var(--theme-bg)', borderColor: 'var(--theme-border)' }}
-        className="fixed bottom-0 left-0 right-0 z-40 grid h-[calc(64px+env(safe-area-inset-bottom,0px))] grid-cols-4 items-center border-t px-2 pb-[env(safe-area-inset-bottom,0px)]"
+        className="fixed bottom-0 left-0 right-0 z-40 grid h-[calc(68px+env(safe-area-inset-bottom,0px))] grid-cols-4 items-center border-t px-2 pb-[env(safe-area-inset-bottom,0px)]"
       >
         {PRIMARY_TABS.map((item) => {
           const Icon = item.icon;
@@ -459,7 +477,7 @@ export const TopBar = memo(function TopBar({
       <nav
         aria-label="Primary navigation"
         style={{ backgroundColor: 'var(--theme-surface)', borderColor: 'var(--theme-border)' }}
-        className="fixed bottom-0 left-0 right-0 z-40 grid h-[calc(66px+env(safe-area-inset-bottom,0px))] grid-cols-4 items-center gap-1.5 border-t-2 px-2.5 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom,0px))]"
+        className="fixed bottom-0 left-0 right-0 z-40 grid h-[calc(68px+env(safe-area-inset-bottom,0px))] grid-cols-4 items-center gap-1.5 border-t-2 px-2.5 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom,0px))]"
       >
         {PRIMARY_TABS.map((item) => {
           const Icon = item.icon;
@@ -523,7 +541,7 @@ export const TopBar = memo(function TopBar({
           onPointerUp={(e) => finishGlassDrag(e, true)}
           onPointerCancel={(e) => finishGlassDrag(e, false)}
           style={{ touchAction: 'pan-y' }}
-          className={`vesper-glass vesper-glass-floating vesper-glass-dock vesper-dock-expand-bar relative grid h-[54px] w-full grid-cols-4 items-center rounded-full p-[4px] select-none ${
+          className={`vesper-glass vesper-glass-floating vesper-glass-dock vesper-dock-expand-bar relative grid h-[62px] w-full grid-cols-4 items-center rounded-full p-[4px] select-none ${
             dockCollapsed
               ? 'invisible pointer-events-none opacity-0 scale-x-[0.88] scale-y-[0.88] translate-y-[3px]'
               : 'visible pointer-events-auto opacity-100 scale-100 translate-y-0'
@@ -535,11 +553,11 @@ export const TopBar = memo(function TopBar({
               Liquid Glass magnifying droplet that bends & refracts them! */}
           <div
             aria-hidden="true"
-            className={`pointer-events-none absolute inset-[4px] ${isDragging ? 'z-20' : 'z-0'}`}
+            className={`pointer-events-none absolute inset-[4px] ${dropletActive ? 'z-20' : 'z-0'}`}
           >
             <div
               ref={thumbWrapRef}
-              data-dragging={isDragging ? 'true' : 'false'}
+              data-dragging={dropletActive ? 'true' : 'false'}
               className="vesper-nav-sliding-thumb h-full w-1/4 rounded-full will-change-transform"
               style={{
                 transform: `translate3d(${activeIndex * 100}%, 0, 0)`,
@@ -562,8 +580,8 @@ export const TopBar = memo(function TopBar({
                 }}
                 aria-current={active ? 'page' : undefined}
                 style={highlighted ? { color: `var(--lg-accent, ${accentColor})` } : undefined}
-                className={`relative z-10 flex h-full min-h-[44px] flex-col items-center justify-center gap-[2px] rounded-full text-[10px] tracking-[-0.01em] whitespace-nowrap transition-[color,transform] duration-150 ${
-                  isDragging
+                className={`relative z-10 flex h-full min-h-[48px] flex-col items-center justify-center gap-[3px] rounded-full text-[10.5px] tracking-[-0.01em] whitespace-nowrap transition-[color,transform] duration-150 ${
+                  dropletActive
                     ? highlighted
                       ? 'scale-[1.09] -translate-y-[0.5px]'
                       : 'scale-[0.98] opacity-90'
@@ -577,7 +595,7 @@ export const TopBar = memo(function TopBar({
                 <GlassNavIcon
                   section={item.id}
                   active={highlighted}
-                  className="h-[19px] w-[19px]"
+                  className="h-[20px] w-[20px]"
                 />
                 <span className="leading-none">{item.label}</span>
               </button>
@@ -589,7 +607,7 @@ export const TopBar = memo(function TopBar({
         <div
           aria-hidden={!dockCollapsed ? true : undefined}
           data-dock-hidden={!dockCollapsed ? 'true' : 'false'}
-          className={`pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between ${
+          className={`vesper-dock-orb-wrap pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between ${
             dockCollapsed ? 'visible' : 'invisible'
           }`}
         >
@@ -604,7 +622,7 @@ export const TopBar = memo(function TopBar({
                 ? { color: `var(--lg-accent, ${accentColor})` }
                 : undefined
             }
-            className={`vesper-glass vesper-glass-floating vesper-glass-dock vesper-glass-circle vesper-dock-orb flex h-[48px] w-[48px] items-center justify-center rounded-full active:scale-90 ${
+            className={`vesper-glass vesper-glass-floating vesper-glass-dock vesper-glass-circle vesper-dock-orb flex h-[54px] w-[54px] items-center justify-center rounded-full active:scale-90 ${
               dockCollapsed
                 ? 'pointer-events-auto opacity-100 translate-x-0 scale-100'
                 : 'pointer-events-none opacity-0 translate-x-[26px] scale-[0.82]'
@@ -617,7 +635,7 @@ export const TopBar = memo(function TopBar({
             <GlassNavIcon
               section={collapsedLeftSection}
               active={activeSection !== 'search'}
-              className="h-[20px] w-[20px]"
+              className="h-[21px] w-[21px]"
             />
           </button>
 
@@ -638,7 +656,7 @@ export const TopBar = memo(function TopBar({
                 ? { color: `var(--lg-accent, ${accentColor})` }
                 : undefined
             }
-            className={`vesper-glass vesper-glass-floating vesper-glass-dock vesper-glass-circle vesper-dock-orb flex h-[48px] w-[48px] items-center justify-center rounded-full active:scale-90 ${
+            className={`vesper-glass vesper-glass-floating vesper-glass-dock vesper-glass-circle vesper-dock-orb flex h-[54px] w-[54px] items-center justify-center rounded-full active:scale-90 ${
               dockCollapsed
                 ? 'pointer-events-auto opacity-100 translate-x-0 scale-100'
                 : 'pointer-events-none opacity-0 -translate-x-[26px] scale-[0.82]'
@@ -651,7 +669,7 @@ export const TopBar = memo(function TopBar({
             <GlassNavIcon
               section="search"
               active={activeSection === 'search'}
-              className="h-[20px] w-[20px]"
+              className="h-[21px] w-[21px]"
             />
           </button>
         </div>

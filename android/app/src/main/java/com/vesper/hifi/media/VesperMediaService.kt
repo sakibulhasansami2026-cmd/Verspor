@@ -123,18 +123,12 @@ class VesperMediaService : Service() {
   @Volatile private var duckedByFocus: Boolean = false
   private var volumeInterceptEnabled: Boolean = false
   private var volumeLongPressSkipEnabled: Boolean = false
-  private var lastRemoteAdjustDirection: Int = 0
-  private var lastRemoteAdjustAtMs: Long = 0L
-  private var remoteHoldCount: Int = 0
   private var pendingSeekMs: Int = 0
   private var desiredPlaying: Boolean = false
   private var userPausedExplicitly: Boolean = false
   private var pausedByTransientFocus: Boolean = false
   private var audioFocusGranted: Boolean = false
   private var audioFocusBuiltForPause: Boolean? = null
-
-  private var volumeProvider: VolumeProviderCompat? = null
-  private var remoteVolumeRoutingActive: Boolean = false
 
   var onMediaAction: ((action: String, seekSec: Double?) -> Unit)? = null
   var onNativeStateChanged: ((snapshotJson: String) -> Unit)? = null
@@ -352,7 +346,8 @@ class VesperMediaService : Service() {
         0L
       }
     }
-    val xfMs = (activeCrossfadeSec * 1000.0).coerceIn(800.0, durMs * 0.25)
+    val safeSpeed = sanitizePlaybackSpeed(playbackSpeed.toDouble(), 1.0f).toDouble()
+    val xfMs = (activeCrossfadeSec * 1000.0 * safeSpeed).coerceIn(800.0, durMs * 0.25)
     val remMs = (durMs - posMs).coerceAtLeast(0L).toDouble()
     var xfFactor = 1.0
     if (remMs < xfMs) {
@@ -386,7 +381,7 @@ class VesperMediaService : Service() {
     notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
     usbUacController = UsbUacHardwareController(applicationContext)
-    dspEngine = VesperPcmDspEngine(applicationContext).apply {
+    dspEngine = VesperPcmDspEngine(applicationContext, usbUacController).apply {
       onAudioTrackSessionChanged = { sessionId ->
         mainHandler.post {
           openAudioEffectSession(sessionId)
@@ -719,13 +714,16 @@ class VesperMediaService : Service() {
         return true
       }
       "speed" -> {
+        val prevSpeed = playbackSpeed
         playbackSpeed = sanitizePlaybackSpeed(value, playbackSpeed)
         currentDspConfig = currentDspConfig.copy(speed = playbackSpeed)
         applyActiveDspAndParams()
-        publishCurrentNativeState(notifyUi = false)
+        val speedChanged = kotlin.math.abs(playbackSpeed - prevSpeed) > 0.005f
+        publishCurrentNativeState(notifyUi = false, forceStateSync = speedChanged)
         return true
       }
       "dsp" -> {
+        val prevSpeed = playbackSpeed
         try {
           val obj = JSONObject(extraJson)
           pureMode = obj.optBoolean("pureMode", pureMode)
@@ -778,7 +776,8 @@ class VesperMediaService : Service() {
         applyActiveDspAndParams()
         usbUacController.syncUnityLockForPlayback(desiredPlaying, usbExclusiveMode)
         updateMediaSessionVolumeRouting()
-        publishCurrentNativeState(notifyUi = false)
+        val speedChanged = kotlin.math.abs(playbackSpeed - prevSpeed) > 0.005f
+        publishCurrentNativeState(notifyUi = false, forceStateSync = speedChanged)
         return true
       }
       "sleepfade" -> {
@@ -821,11 +820,6 @@ class VesperMediaService : Service() {
   ): Int {
     usbExclusiveMode = exclusive && usbUacController.hasConnectedUsbDac()
     val status = usbUacController.setHardwareVolume(step100, vendorId, productId, usbExclusiveMode)
-    volumeProvider?.let { vp ->
-      if (vp.currentVolume != status.step100) {
-        vp.currentVolume = status.step100
-      }
-    }
     updateMediaSessionVolumeRouting()
     onHardwareVolumeChanged?.invoke(status.step100, showHud)
     return status.step100
@@ -889,7 +883,8 @@ class VesperMediaService : Service() {
       bitPerfectMixerActive = dspEngine.isBitPerfectMixerActive(),
       mixerModeLabel = dspEngine.getMixerModeLabel(),
       activeOutputRateHz = dspEngine.getOutputSampleRateHz(),
-      activeOutputBitDepth = dspEngine.getOutputBitDepth()
+      activeOutputBitDepth = dspEngine.getOutputBitDepth(),
+      directUsbActive = dspEngine.isDirectUsbActive()
     )
   }
 
@@ -1590,54 +1585,11 @@ class VesperMediaService : Service() {
   }
 
   private fun updateMediaSessionVolumeRouting() {
-    val shouldUseRemote = usbExclusiveMode &&
-      usbUacController.hasConnectedUsbDac() &&
-      (desiredPlaying || mediaSession.isActive)
-
-    if (shouldUseRemote) {
-      val step = usbUacController.getCurrentStep().coerceIn(0, 100)
-      if (!remoteVolumeRoutingActive || volumeProvider == null) {
-        val vp = object : VolumeProviderCompat(VOLUME_CONTROL_ABSOLUTE, 100, step) {
-          override fun onSetVolumeTo(volume: Int) {
-            mainHandler.post {
-              setHardwareVolumeFromNative(volume, 0, 0, usbExclusiveMode, true)
-            }
-          }
-
-          override fun onAdjustVolume(direction: Int) {
-            if (direction == 0) return
-            val nowMs = System.currentTimeMillis()
-            if (volumeLongPressSkipEnabled && (desiredPlaying || mediaSession.isActive)) {
-              if (direction == lastRemoteAdjustDirection && nowMs - lastRemoteAdjustAtMs in 40L..260L) {
-                remoteHoldCount += 1
-              } else {
-                remoteHoldCount = 1
-              }
-              lastRemoteAdjustDirection = direction
-              lastRemoteAdjustAtMs = nowMs
-              if (remoteHoldCount == 4) {
-                if (direction > 0) triggerSkipNextFromHardware() else triggerSkipPrevFromHardware()
-                return
-              } else if (remoteHoldCount > 4) {
-                return
-              }
-            }
-            mainHandler.post {
-              stepHardwareVolume(direction * 3, true)
-            }
-          }
-        }
-        volumeProvider = vp
-        mediaSession.setPlaybackToRemote(vp)
-        remoteVolumeRoutingActive = true
-      } else {
-        volumeProvider?.currentVolume = step
-      }
-    } else if (remoteVolumeRoutingActive) {
-      remoteVolumeRoutingActive = false
-      volumeProvider = null
-      mediaSession.setPlaybackToLocal(AudioManager.STREAM_MUSIC)
-    }
+    // Always bind MediaSession to local STREAM_MUSIC so Android SystemUI displays the
+    // normal Music volume slider (NEVER a Casting / Remote session slider) outside the app.
+    // When Direct NDK USB Exclusive is active, AudioFlinger is bypassed at the kernel USB level,
+    // so moving the external Music slider has zero effect on the USB DAC hardware output.
+    mediaSession.setPlaybackToLocal(AudioManager.STREAM_MUSIC)
   }
 
   private fun startPositionLoop() {

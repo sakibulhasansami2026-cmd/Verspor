@@ -15,6 +15,9 @@ import android.media.PlaybackParams
 import android.net.Uri
 import android.os.Build
 import android.os.Process
+import android.os.SystemClock
+import com.vesper.hifi.usb.NativeUsbAudioEngine
+import com.vesper.hifi.usb.UsbUacHardwareController
 import org.json.JSONObject
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -37,7 +40,8 @@ import kotlin.math.tanh
  *   Crossfeed, Mono, Channel Swap, Balance, Loudness, Preamp, ReplayGain, Soft Limiter
  */
 class VesperPcmDspEngine(
-  private val context: Context
+  private val context: Context,
+  private val usbUacController: UsbUacHardwareController? = null
 ) {
   data class BiquadSpec(
     val type: String,
@@ -282,11 +286,18 @@ class VesperPcmDspEngine(
   private var audioTrackDeviceId = -1
   private var audioTrackPureMode = false
   private var audioTrackBufFrames = 0
+  private var audioTrackSonicSafe = false
   @Volatile private var totalOutputFramesWritten = 0L
   @Volatile private var pendingTrackReconfigure = false
+  @Volatile private var pendingPlaybackParamsUpdate = false
   @Volatile private var bitPerfectMixerActive = false
   @Volatile private var mixerModeLabel = "Shared OS AudioTrack"
   @Volatile private var outputBitDepth = 16
+  @Volatile private var directUsbActive = false
+  @Volatile private var directUsbSampleRateHz = 0
+  @Volatile private var directUsbBitDepth = 16
+  @Volatile private var directUsbUacVersion = 2
+  @Volatile private var directUsbKernelDetached = false
   private var activeBitPerfectDevice: AudioDeviceInfo? = null
   private var activeBitPerfectAttrs: AudioAttributes? = null
 
@@ -526,10 +537,14 @@ class VesperPcmDspEngine(
   fun getCurrentPositionMs(): Long = currentPositionMs
   fun getDurationMs(): Long = durationMs
   fun isBitPerfectMixerActive(): Boolean = bitPerfectMixerActive
+  fun isDirectUsbActive(): Boolean = directUsbActive
   fun getMixerModeLabel(): String = mixerModeLabel
-  fun getOutputSampleRateHz(): Int = audioTrackSampleRate
+  fun getOutputSampleRateHz(): Int = if (directUsbActive && directUsbSampleRateHz > 0) directUsbSampleRateHz else audioTrackSampleRate
   fun getOutputBitDepth(): Int = outputBitDepth
   fun getUnderrunCount(): Int {
+    if (directUsbActive) {
+      return NativeUsbAudioEngine.getUnderrunCount()
+    }
     val at = audioTrack ?: return 0
     return try {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && at.state == AudioTrack.STATE_INITIALIZED) {
@@ -540,6 +555,9 @@ class VesperPcmDspEngine(
     }
   }
   fun getBufferCapacityMs(): Int {
+    if (directUsbActive) {
+      return NativeUsbAudioEngine.getBufferCapacityMs()
+    }
     val rate = audioTrackSampleRate
     val frames = audioTrackBufFrames
     return if (rate > 0 && frames > 0) ((frames.toLong() * 1000L) / rate).toInt() else 0
@@ -605,7 +623,13 @@ class VesperPcmDspEngine(
     val nowNs = System.nanoTime()
     var estHead = -1L
     var usedTimestamp = false
-    if (at != null && at.state == AudioTrack.STATE_INITIALIZED) {
+    if (directUsbActive) {
+      val rawHead = NativeUsbAudioEngine.getFramesCompleted()
+      if (rawHead >= 0L) {
+        estHead = rawHead
+        usedTimestamp = true
+      }
+    } else if (at != null && at.state == AudioTrack.STATE_INITIALIZED) {
       // Prefer AudioTimestamp for exact hardware presentation clock (avoids coarse AudioTrack head jumps)
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
         try {
@@ -631,7 +655,8 @@ class VesperPcmDspEngine(
           } else {
             // Smoothly interpolate between coarse Bluetooth/OEM playbackHeadPosition updates
             val deltaNs = (nowNs - lastHeadChangeNs).coerceIn(0L, 160_000_000L)
-            estHead = rawHead + ((deltaNs * outRate.toLong()) / 1_000_000_000L)
+            val spd = appliedPlaybackSpeed.coerceIn(0.45f, 2.2f).toDouble()
+            estHead = rawHead + ((deltaNs * outRate.toDouble() * spd) / 1_000_000_000.0).toLong()
           }
         }
       }
@@ -653,7 +678,8 @@ class VesperPcmDspEngine(
         autoLatMs
       }
       val totalDelayMs = (baseLatMs + extraOffsetMs.coerceIn(-150, 350)).coerceAtLeast(0)
-      val delayFrames = (totalDelayMs.toLong() * outRate.toLong()) / 1000L
+      val spd = appliedPlaybackSpeed.coerceIn(0.45f, 2.2f).toDouble()
+      val delayFrames = ((totalDelayMs.toDouble() * outRate.toDouble() * spd) / 1000.0).toLong()
       val targetFrame = max(0L, estHead - delayFrames)
       val lookback = minOf(count, meterRingSize.toLong()).toInt()
       var bestIdx = -1
@@ -761,6 +787,26 @@ class VesperPcmDspEngine(
     val prev = dspConfig
     dspConfig = next
     dspVersion += 1L
+    val rawSpeed = if (next.speed.isFinite()) next.speed else 1.0f
+    val clampedSpeed = rawSpeed.coerceIn(0.5f, 2.0f)
+    val clampedPitch = if (!next.pureMode && abs(next.pitchSemitones) > 0.05f && next.pitchSemitones.isFinite()) {
+      2.0.pow(next.pitchSemitones.toDouble() / 12.0).toFloat().coerceIn(0.5f, 2.0f)
+    } else {
+      1.0f
+    }
+    val needsSonic = abs(clampedSpeed - 1.0f) > 0.005f || abs(clampedPitch - 1.0f) > 0.005f
+    val returningToUnity =
+      !needsSonic &&
+        (abs(appliedPlaybackSpeed - 1.0f) > 0.005f || abs(appliedPlaybackPitch - 1.0f) > 0.005f)
+    val sonicFormatMismatch =
+      needsSonic && (
+        directUsbActive ||
+          !audioTrackSonicSafe ||
+          audioTrackEncoding == AudioFormat.ENCODING_PCM_24BIT_PACKED ||
+          audioTrackEncoding == AudioFormat.ENCODING_PCM_32BIT ||
+          bitPerfectMixerActive
+        )
+
     val needTrackRebuild =
       prev.driverPath != next.driverPath ||
         prev.bitPerfectEnabled != next.bitPerfectEnabled ||
@@ -771,44 +817,16 @@ class VesperPcmDspEngine(
         prev.dsdMode != next.dsdMode ||
         prev.usbExclusiveMode != next.usbExclusiveMode ||
         (prev.pureMode != next.pureMode && next.bitPerfectEnabled)
-    if (needTrackRebuild && running && prepared) {
-      pendingTrackReconfigure = true
-    }
 
-    val rawSpeed = if (next.speed.isFinite()) next.speed else 1.0f
-    val clampedSpeed = rawSpeed.coerceIn(0.5f, 2.0f)
-    val clampedPitch = if (!next.pureMode && abs(next.pitchSemitones) > 0.05f && next.pitchSemitones.isFinite()) {
-      2.0.pow(next.pitchSemitones.toDouble() / 12.0).toFloat().coerceIn(0.5f, 2.0f)
-    } else {
-      1.0f
-    }
-    val returningToUnity =
-      abs(clampedSpeed - 1.0f) <= 0.005f &&
-        abs(clampedPitch - 1.0f) <= 0.005f &&
-        (abs(appliedPlaybackSpeed - 1.0f) > 0.005f || abs(appliedPlaybackPitch - 1.0f) > 0.005f)
-    controlLock.lock()
-    try {
-      val at = audioTrack ?: return
-      if (
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
-        (abs(appliedPlaybackSpeed - clampedSpeed) > 0.005f || abs(appliedPlaybackPitch - clampedPitch) > 0.005f)
-      ) {
-        try {
-          val params = PlaybackParams().apply {
-            speed = clampedSpeed
-            pitch = clampedPitch
-          }
-          at.playbackParams = params
-          appliedPlaybackSpeed = clampedSpeed
-          appliedPlaybackPitch = clampedPitch
-          if (returningToUnity && running && prepared) {
-            pendingTrackReconfigure = true
-          }
-        } catch (_: Exception) {
-        }
-      }
-    } finally {
-      controlLock.unlock()
+    if ((returningToUnity || sonicFormatMismatch || needTrackRebuild) && running && prepared) {
+      pendingTrackReconfigure = true
+    } else if (
+      running &&
+      prepared &&
+      (abs(appliedPlaybackSpeed - clampedSpeed) > 0.005f || abs(appliedPlaybackPitch - clampedPitch) > 0.005f)
+    ) {
+      // Apply PlaybackParams strictly on the decode thread between write chunks to avoid HAL/Sonic lockups
+      pendingPlaybackParamsUpdate = true
     }
   }
 
@@ -855,12 +873,16 @@ class VesperPcmDspEngine(
     controlLock.lock()
     try {
       paused = false
-      try {
-        val at = audioTrack
-        if (at != null && at.state == AudioTrack.STATE_INITIALIZED && at.playState != AudioTrack.PLAYSTATE_PLAYING) {
-          at.play()
+      if (directUsbActive) {
+        NativeUsbAudioEngine.setPaused(false)
+      } else {
+        try {
+          val at = audioTrack
+          if (at != null && at.state == AudioTrack.STATE_INITIALIZED && at.playState != AudioTrack.PLAYSTATE_PLAYING) {
+            at.play()
+          }
+        } catch (_: Exception) {
         }
-      } catch (_: Exception) {
       }
       stateCondition.signalAll()
     } finally {
@@ -873,12 +895,16 @@ class VesperPcmDspEngine(
     try {
       paused = true
       resetLiveMeters()
-      try {
-        val at = audioTrack
-        if (at != null && at.state == AudioTrack.STATE_INITIALIZED && at.playState == AudioTrack.PLAYSTATE_PLAYING) {
-          at.pause()
+      if (directUsbActive) {
+        NativeUsbAudioEngine.setPaused(true)
+      } else {
+        try {
+          val at = audioTrack
+          if (at != null && at.state == AudioTrack.STATE_INITIALIZED && at.playState == AudioTrack.PLAYSTATE_PLAYING) {
+            at.pause()
+          }
+        } catch (_: Exception) {
         }
-      } catch (_: Exception) {
       }
       stateCondition.signalAll()
     } finally {
@@ -892,15 +918,21 @@ class VesperPcmDspEngine(
     try {
       pendingSeekMs = clamped
       currentPositionMs = clamped
-      try {
-        audioTrack?.pause()
-        audioTrack?.flush()
+      if (directUsbActive) {
+        NativeUsbAudioEngine.flush()
         totalOutputFramesWritten = 0L
         resetLiveMeters()
-        if (!paused) {
-          audioTrack?.play()
+      } else {
+        try {
+          audioTrack?.pause()
+          audioTrack?.flush()
+          totalOutputFramesWritten = 0L
+          resetLiveMeters()
+          if (!paused) {
+            audioTrack?.play()
+          }
+        } catch (_: Exception) {
         }
-      } catch (_: Exception) {
       }
       stateCondition.signalAll()
     } finally {
@@ -939,15 +971,30 @@ class VesperPcmDspEngine(
     }
   }
 
+  private fun closeDirectUsbLocked() {
+    if (directUsbActive || NativeUsbAudioEngine.isOpen()) {
+      directUsbActive = false
+      directUsbSampleRateHz = 0
+      directUsbKernelDetached = false
+      NativeUsbAudioEngine.close()
+      usbUacController?.releaseDirectUsbConnection()
+    } else {
+      usbUacController?.setDirectUsbStreamingActive(false)
+    }
+  }
+
   private fun releaseAudioTrack() {
     controlLock.lock()
     try {
+      closeDirectUsbLocked()
       val at = audioTrack
       audioTrack = null
       audioTrackSampleRate = 0
       audioTrackRequestedRate = 0
       audioTrackEncoding = AudioFormat.ENCODING_PCM_16BIT
       audioTrackBufFrames = 0
+      audioTrackSonicSafe = false
+      pendingPlaybackParamsUpdate = false
       totalOutputFramesWritten = 0L
       resetLiveMeters()
       appliedPlaybackSpeed = 1.0f
@@ -1127,9 +1174,32 @@ class VesperPcmDspEngine(
           if (paused) continue
         }
 
-        if (pendingTrackReconfigure && (codecFormatReady || audioTrack != null)) {
+        if (pendingTrackReconfigure && (codecFormatReady || audioTrack != null || directUsbActive)) {
           pendingTrackReconfigure = false
+          pendingPlaybackParamsUpdate = false
           createOrResetAudioTrack(sampleRate, decodedBitDepth)
+        } else if (pendingPlaybackParamsUpdate && audioTrack != null && !directUsbActive) {
+          pendingPlaybackParamsUpdate = false
+          val cfgNow = dspConfig
+          val targetSpd = (if (cfgNow.speed.isFinite()) cfgNow.speed else 1.0f).coerceIn(0.5f, 2.0f)
+          val targetPitch = if (!cfgNow.pureMode && abs(cfgNow.pitchSemitones) > 0.05f && cfgNow.pitchSemitones.isFinite()) {
+            2.0.pow(cfgNow.pitchSemitones.toDouble() / 12.0).toFloat().coerceIn(0.5f, 2.0f)
+          } else {
+            1.0f
+          }
+          val atNow = audioTrack
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && atNow != null && atNow.state == AudioTrack.STATE_INITIALIZED) {
+            try {
+              atNow.playbackParams = PlaybackParams().apply {
+                speed = targetSpd
+                pitch = targetPitch
+              }
+              appliedPlaybackSpeed = targetSpd
+              appliedPlaybackPitch = targetPitch
+            } catch (_: Exception) {
+              pendingTrackReconfigure = true
+            }
+          }
         }
 
         if (!inputDone) {
@@ -1186,7 +1256,7 @@ class VesperPcmDspEngine(
               decodedBitDepth != prevDepth ||
               channelCount != prevChannels ||
               pcmEncoding != prevEncoding ||
-              audioTrack == null
+              (audioTrack == null && !directUsbActive)
             ) {
               if (codecFormatReady && framesWrittenSinceAnchor > 0L) {
                 baseTrackUs += (framesWrittenSinceAnchor * 1_000_000L) / max(1, prevRate)
@@ -1202,7 +1272,7 @@ class VesperPcmDspEngine(
             val isCodecConfig = (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
             val outBuf = codec.getOutputBuffer(outIdx)
             if (outBuf != null && info.size > 0 && !isCodecConfig && !paused) {
-              if (!codecFormatReady || audioTrack == null) {
+              if (!codecFormatReady || (audioTrack == null && !directUsbActive)) {
                 try {
                   val outFmt = codec.outputFormat
                   if (outFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
@@ -1240,7 +1310,11 @@ class VesperPcmDspEngine(
                 }
                 framesWrittenSinceAnchor += frames
                 val decodedOffsetUs = (framesWrittenSinceAnchor * 1_000_000L) / max(1, sampleRate)
-                val queuedUs = if (abs(appliedPlaybackSpeed - 1.0f) <= 0.005f && audioTrackBufFrames > 0) {
+                val queuedUs = if (directUsbActive) {
+                  val headFrames = NativeUsbAudioEngine.getFramesCompleted()
+                  val queuedFrames = (totalOutputFramesWritten - headFrames).coerceAtLeast(0L)
+                  (queuedFrames * 1_000_000L) / max(1, audioTrackSampleRate)
+                } else if (audioTrackBufFrames > 0) {
                   val atNow = audioTrack
                   if (atNow != null && atNow.state == AudioTrack.STATE_INITIALIZED) {
                     val headFrames = (atNow.playbackHeadPosition.toLong() and 0xFFFFFFFFL)
@@ -1261,8 +1335,62 @@ class VesperPcmDspEngine(
       }
 
       if (running && outputDone && !paused) {
-        prepared = false
-        onCompletion()
+        // Drain remaining Direct USB / AudioTrack + Sonic TSM frames cleanly before switching tracks
+        val atDrain = audioTrack
+        val targetFrames = totalOutputFramesWritten
+        if (directUsbActive && targetFrames > 0L) {
+          val drainDeadline = SystemClock.elapsedRealtime() + 2400L
+          var lastHead = -1L
+          var stalledTicks = 0
+          while (running && !paused && pendingSeekMs < 0L && directUsbActive && SystemClock.elapsedRealtime() < drainDeadline) {
+            val headNow = NativeUsbAudioEngine.getFramesCompleted()
+            if (headNow >= targetFrames) break
+            if (headNow == lastHead) {
+              stalledTicks++
+              if (stalledTicks >= 12) break
+            } else {
+              stalledTicks = 0
+              lastHead = headNow
+            }
+            val remainingFrames = (targetFrames - headNow).coerceAtLeast(0L)
+            val remainingUs = (remainingFrames * 1_000_000L) / max(1, audioTrackSampleRate)
+            val endUs = baseTrackUs + (framesWrittenSinceAnchor * 1_000_000L) / max(1, sampleRate)
+            currentPositionMs = max(0L, (endUs - remainingUs) / 1000L)
+            try {
+              Thread.sleep(20L)
+            } catch (_: InterruptedException) {
+              break
+            }
+          }
+        } else if (atDrain != null && atDrain.state == AudioTrack.STATE_INITIALIZED && targetFrames > 0L) {
+          val drainDeadline = SystemClock.elapsedRealtime() + 2400L
+          var lastHead = -1L
+          var stalledTicks = 0
+          while (running && !paused && pendingSeekMs < 0L && SystemClock.elapsedRealtime() < drainDeadline) {
+            val headNow = (atDrain.playbackHeadPosition.toLong() and 0xFFFFFFFFL)
+            if (headNow >= targetFrames) break
+            if (headNow == lastHead) {
+              stalledTicks++
+              if (stalledTicks >= 10) break
+            } else {
+              stalledTicks = 0
+              lastHead = headNow
+            }
+            val remainingFrames = (targetFrames - headNow).coerceAtLeast(0L)
+            val remainingUs = (remainingFrames * 1_000_000L) / max(1, audioTrackSampleRate)
+            val endUs = baseTrackUs + (framesWrittenSinceAnchor * 1_000_000L) / max(1, sampleRate)
+            currentPositionMs = max(0L, (endUs - remainingUs) / 1000L)
+            try {
+              Thread.sleep(20L)
+            } catch (_: InterruptedException) {
+              break
+            }
+          }
+        }
+        if (running && !paused) {
+          prepared = false
+          onCompletion()
+        }
       }
     } catch (e: Exception) {
       if (running) {
@@ -1339,25 +1467,58 @@ class VesperPcmDspEngine(
     val isUsbDev = dev != null && (dev.type == AudioDeviceInfo.TYPE_USB_DEVICE || dev.type == AudioDeviceInfo.TYPE_USB_HEADSET)
     val targetRate = chooseTargetSampleRate(sourceSampleRate, cfg, dev)
 
-    // Reserve direct 24/32-bit OS mixer bypass strictly for external USB-C DAC hardware.
-    val wantBitPerfectDriver = isUsbDev && cfg.bitPerfectEnabled && cfg.driverPath != "Android AudioTrack"
     val nextSpeed = (if (cfg.speed.isFinite()) cfg.speed else 1.0f).coerceIn(0.5f, 2.0f)
     val nextPitch = if (!cfg.pureMode && abs(cfg.pitchSemitones) > 0.05f && cfg.pitchSemitones.isFinite()) {
       2.0.pow(cfg.pitchSemitones.toDouble() / 12.0).toFloat().coerceIn(0.5f, 2.0f)
     } else {
       1.0f
     }
+    val needsSonic = abs(nextSpeed - 1.0f) > 0.005f || abs(nextPitch - 1.0f) > 0.005f
+    // Reserve direct 24/32-bit OS mixer bypass strictly for external USB-C DAC hardware when Sonic TSM is inactive.
+    val wantBitPerfectDriver =
+      !needsSonic && isUsbDev && cfg.bitPerfectEnabled && cfg.driverPath != "Android AudioTrack"
     val returningToUnity =
-      abs(nextSpeed - 1.0f) <= 0.005f &&
-        abs(nextPitch - 1.0f) <= 0.005f &&
+      !needsSonic &&
         (abs(appliedPlaybackSpeed - 1.0f) > 0.005f || abs(appliedPlaybackPitch - 1.0f) > 0.005f)
+
+    val wantDirectNdkUsb =
+      !needsSonic &&
+        isUsbDev &&
+        cfg.usbExclusiveMode &&
+        cfg.bitPerfectEnabled &&
+        cfg.driverPath == "Path B (Custom NDK libusb UAC2)" &&
+        NativeUsbAudioEngine.isLibraryAvailable() &&
+        usbUacController != null &&
+        usbUacController.hasUsbHostPermission()
 
     val existing = audioTrack
     val targetDevId = dev?.id ?: -1
+
+    // Reuse already-open Direct NDK USB stream when configuration matches
     if (
+      directUsbActive &&
+      wantDirectNdkUsb &&
+      !returningToUnity &&
+      audioTrackRequestedRate == targetRate &&
+      audioTrackDriverPath == cfg.driverPath &&
+      audioTrackBufferMs == cfg.usbBufferMs &&
+      audioTrackBitPerfectRequested == wantBitPerfectDriver &&
+      audioTrackDeviceId == targetDevId &&
+      audioTrackPureMode == cfg.pureMode
+    ) {
+      if (!paused) {
+        NativeUsbAudioEngine.setPaused(false)
+      }
+      return
+    }
+
+    if (
+      !directUsbActive &&
+      !wantDirectNdkUsb &&
       existing != null &&
       existing.state == AudioTrack.STATE_INITIALIZED &&
       !returningToUnity &&
+      (!needsSonic || audioTrackSonicSafe) &&
       audioTrackRequestedRate == targetRate &&
       audioTrackDriverPath == cfg.driverPath &&
       audioTrackBufferMs == cfg.usbBufferMs &&
@@ -1380,11 +1541,75 @@ class VesperPcmDspEngine(
     }
 
     releaseAudioTrack()
+
+    // Path B: Real C++ NDK Direct Userspace USB Audio (usbfs ioctl + kernel snd_usb_audio detach)
+    if (wantDirectNdkUsb && usbUacController != null) {
+      val sharedHandle = usbUacController.acquireSharedConnectionForDirectUsb()
+      if (sharedHandle != null) {
+        val prefBits = min(sourceBitDepth, cfg.maxBitDepth).coerceIn(16, 32)
+        val openRes = NativeUsbAudioEngine.openAndStart(
+          fd = sharedHandle.fd,
+          rawDescriptors = sharedHandle.rawDescriptors,
+          targetRateHz = targetRate,
+          preferredBits = prefBits,
+          bufferMs = cfg.usbBufferMs,
+          alreadyClaimedControlIface = sharedHandle.controlIfaceId
+        )
+        if (openRes.ok) {
+          val directEnc = when (openRes.bytesPerSample) {
+            4 -> AudioFormat.ENCODING_PCM_32BIT
+            3 -> AudioFormat.ENCODING_PCM_24BIT_PACKED
+            else -> AudioFormat.ENCODING_PCM_16BIT
+          }
+          val outBits = openRes.bitResolution.coerceAtLeast(openRes.bytesPerSample * 8)
+          usbUacController.setDirectUsbStreamingActive(true)
+          usbUacController.setHardwareVolume(usbUacController.getCurrentStep(), 0, 0, true)
+          if (paused) {
+            NativeUsbAudioEngine.setPaused(true)
+          }
+          controlLock.lock()
+          try {
+            directUsbActive = true
+            directUsbSampleRateHz = openRes.sampleRateHz
+            directUsbBitDepth = outBits
+            directUsbUacVersion = openRes.uacVersion
+            directUsbKernelDetached = openRes.kernelDetached
+            audioTrack = null
+            audioTrackSampleRate = openRes.sampleRateHz
+            audioTrackRequestedRate = targetRate
+            audioTrackEncoding = directEnc
+            audioTrackDriverPath = cfg.driverPath
+            audioTrackBufferMs = cfg.usbBufferMs
+            audioTrackBitPerfectRequested = wantBitPerfectDriver
+            audioTrackDeviceId = targetDevId
+            audioTrackPureMode = cfg.pureMode
+            audioTrackBufFrames = ((openRes.sampleRateHz.toLong() * NativeUsbAudioEngine.getBufferCapacityMs()) / 1000L).toInt().coerceAtLeast(1)
+            audioTrackSonicSafe = false
+            pendingPlaybackParamsUpdate = false
+            appliedPlaybackSpeed = 1.0f
+            appliedPlaybackPitch = 1.0f
+            totalOutputFramesWritten = 0L
+            resetLiveMeters()
+            bitPerfectMixerActive = true
+            outputBitDepth = outBits
+            val lockTag = if (openRes.kernelDetached) "Kernel Locked" else "Exclusive"
+            mixerModeLabel = "NDK Direct USB UAC${openRes.uacVersion} (${outBits}bit/${openRes.sampleRateHz / 1000.0}kHz · $lockTag) · ${cfg.usbBufferMs}ms"
+          } finally {
+            controlLock.unlock()
+          }
+          return
+        } else {
+          // Graceful fallback to AudioTrack if DAC descriptor/endpoint refuses direct usbfs claiming
+          usbUacController.releaseDirectUsbConnection()
+        }
+      }
+    }
     val attrs = buildAudioAttributes(cfg)
     var chosenRate = targetRate
-    // Shared/non-USB AudioTrack uses rock-solid 16-bit integer PCM at 44.1/48kHz;
-    // verified USB DAC paths request native 24/32-bit integer PCM.
+    // Shared/non-USB AudioTrack and Sonic TSM routes use rock-solid 16-bit PCM at 44.1/48kHz;
+    // verified USB DAC paths without speed/pitch shift request native 24/32-bit integer PCM.
     var chosenEncoding = when {
+      needsSonic -> AudioFormat.ENCODING_PCM_16BIT
       wantBitPerfectDriver && cfg.pureMode -> {
         when (min(sourceBitDepth, cfg.maxBitDepth)) {
           in 25..32 -> AudioFormat.ENCODING_PCM_32BIT
@@ -1401,7 +1626,13 @@ class VesperPcmDspEngine(
     var mixerBypassEngaged = false
     var mixerLabel = when {
       cfg.driverPath == "Android AudioTrack" -> "Shared OS AudioTrack"
-      isUsbDev && cfg.driverPath == "Path B (Custom NDK libusb UAC2)" -> "Direct UAC2 USB Hardware Control"
+      isUsbDev && cfg.driverPath == "Path B (Custom NDK libusb UAC2)" -> {
+        if (usbUacController?.hasUsbHostPermission() == false) {
+          "UAC2 Direct USB (Grant USB Permission)"
+        } else {
+          "Direct UAC2 Control · AudioTrack Fallback"
+        }
+      }
       isUsbDev -> "USB Exclusive Direct PCM"
       else -> "64-bit Float Studio Engine"
     }
@@ -1446,11 +1677,13 @@ class VesperPcmDspEngine(
           else -> 2
         }
         val targetMs = cfg.usbBufferMs.coerceIn(10, 120)
-        // Non-USB routes (Bluetooth LDAC/A2DP, built-in speaker, wired jack) use a larger glitch-free floor (~65ms / 3x minBuf)
-        // while external USB-C DACs honor user usbBufferMs down to low latency with a 2x minBuf safety margin.
-        val effectiveTargetMs = if (isUsbDev) targetMs else max(targetMs, 65)
+        // Sonic TSM (speed != 1.0 or pitch != 1.0) requires extra lookahead headroom (~210ms) to avoid underruns/lag
+        val baseNonUsbMs = if (needsSonic) 210 else 65
+        val effectiveTargetMs = if (isUsbDev && !needsSonic) targetMs else max(targetMs, baseNonUsbMs)
         val desiredBytes = ((rate.toLong() * bytesPerFrame * effectiveTargetMs) / 1000L).toInt()
-        val bufFloor = if (isUsbDev) {
+        val bufFloor = if (needsSonic) {
+          max(minBuf * 4, 32768)
+        } else if (isUsbDev) {
           when {
             targetMs <= 15 && dev != null -> max(minBuf * 2, 8192)
             targetMs <= 25 -> max(minBuf * 2, 12288)
@@ -1509,7 +1742,7 @@ class VesperPcmDspEngine(
       }
       try {
         // Only attach PlaybackParams when pitch/speed actually deviates from 1.0x so OEM Sonic/TSM stays disengaged
-        if (abs(nextSpeed - 1.0f) > 0.005f || abs(nextPitch - 1.0f) > 0.005f) {
+        if (needsSonic) {
           val params = PlaybackParams().apply {
             speed = nextSpeed
             pitch = nextPitch
@@ -1517,9 +1750,17 @@ class VesperPcmDspEngine(
           at.playbackParams = params
           appliedPlaybackSpeed = nextSpeed
           appliedPlaybackPitch = nextPitch
+        } else {
+          appliedPlaybackSpeed = 1.0f
+          appliedPlaybackPitch = 1.0f
         }
       } catch (_: Exception) {
+        appliedPlaybackSpeed = 1.0f
+        appliedPlaybackPitch = 1.0f
       }
+    } else {
+      appliedPlaybackSpeed = 1.0f
+      appliedPlaybackPitch = 1.0f
     }
     at.setVolume(AudioTrack.getMaxVolume())
     if (!paused) {
@@ -1548,6 +1789,8 @@ class VesperPcmDspEngine(
       audioTrackDeviceId = targetDevId
       audioTrackPureMode = cfg.pureMode
       audioTrackBufFrames = trackBufFrames
+      audioTrackSonicSafe = needsSonic
+      pendingPlaybackParamsUpdate = false
       totalOutputFramesWritten = 0L
       resetLiveMeters()
       bitPerfectMixerActive = mixerBypassEngaged
@@ -1642,8 +1885,9 @@ class VesperPcmDspEngine(
       abs(digGain - 1.0) < 1e-6 &&
       !cfg.skipSilence
     ) {
-      val at = audioTrack ?: return 0
-      if (!running || at.state != AudioTrack.STATE_INITIALIZED) return frameCount
+      val at = audioTrack
+      if (!directUsbActive && at == null) return 0
+      if (!running || (!directUsbActive && at!!.state != AudioTrack.STATE_INITIALIZED)) return frameCount
       val needed = frameCount * frameBytes
       if (scratchPcmBytes.size < needed) {
         scratchPcmBytes = ByteArray(max(needed, scratchPcmBytes.size * 2))
@@ -1762,7 +2006,11 @@ class VesperPcmDspEngine(
       try {
         var offset = 0
         while (offset < needed && running && !paused && pendingSeekMs < 0L) {
-          val written = at.write(rawBytes, offset, needed - offset, AudioTrack.WRITE_BLOCKING)
+          val written = if (directUsbActive) {
+            NativeUsbAudioEngine.writePcm(rawBytes, offset, needed - offset)
+          } else {
+            audioTrack!!.write(rawBytes, offset, needed - offset, AudioTrack.WRITE_BLOCKING)
+          }
           if (written < 0) {
             rawWriteError = true
             break
@@ -2111,8 +2359,9 @@ class VesperPcmDspEngine(
       writeFrames = outCount
     }
 
-    val at = audioTrack ?: return 0
-    if (!running || at.state != AudioTrack.STATE_INITIALIZED || writeFrames <= 0) return frameCount
+    val at = audioTrack
+    if (!directUsbActive && at == null) return 0
+    if (!running || (!directUsbActive && at!!.state != AudioTrack.STATE_INITIALIZED) || writeFrames <= 0) return frameCount
     val chunkStartFrame = totalOutputFramesWritten
     // Publish crisp 16ms sub-window meter slots BEFORE the blocking write so UI sees fresh frames on-beat
     if (subSlotCount > 0 && frameCount > 0) {
@@ -2146,7 +2395,7 @@ class VesperPcmDspEngine(
           }
           var offset = 0
           while (offset < needed && running && !paused && pendingSeekMs < 0L) {
-            val written = at.write(outFloats, offset, needed - offset, AudioTrack.WRITE_BLOCKING)
+            val written = audioTrack!!.write(outFloats, offset, needed - offset, AudioTrack.WRITE_BLOCKING)
             if (written < 0) {
               writeError = true
               break
@@ -2173,7 +2422,11 @@ class VesperPcmDspEngine(
           }
           var offset = 0
           while (offset < needed && running && !paused && pendingSeekMs < 0L) {
-            val written = at.write(bytes, offset, needed - offset, AudioTrack.WRITE_BLOCKING)
+            val written = if (directUsbActive) {
+              NativeUsbAudioEngine.writePcm(bytes, offset, needed - offset)
+            } else {
+              audioTrack!!.write(bytes, offset, needed - offset, AudioTrack.WRITE_BLOCKING)
+            }
             if (written < 0) {
               writeError = true
               break
@@ -2202,7 +2455,11 @@ class VesperPcmDspEngine(
           }
           var offset = 0
           while (offset < needed && running && !paused && pendingSeekMs < 0L) {
-            val written = at.write(bytes, offset, needed - offset, AudioTrack.WRITE_BLOCKING)
+            val written = if (directUsbActive) {
+              NativeUsbAudioEngine.writePcm(bytes, offset, needed - offset)
+            } else {
+              audioTrack!!.write(bytes, offset, needed - offset, AudioTrack.WRITE_BLOCKING)
+            }
             if (written < 0) {
               writeError = true
               break
@@ -2238,16 +2495,42 @@ class VesperPcmDspEngine(
             outShorts[i * 2 + 1] = sR.roundToInt().coerceIn(-32768, 32767).toShort()
           }
           ditherSeed = seed
-          var offset = 0
-          while (offset < needed && running && !paused && pendingSeekMs < 0L) {
-            val written = at.write(outShorts, offset, needed - offset, AudioTrack.WRITE_BLOCKING)
-            if (written < 0) {
-              writeError = true
-              break
+          if (directUsbActive) {
+            val neededBytes = writeFrames * 4
+            if (scratchPcmBytes.size < neededBytes) scratchPcmBytes = ByteArray(max(neededBytes, scratchPcmBytes.size * 2))
+            val outBytes = scratchPcmBytes
+            for (i in 0 until writeFrames) {
+              val sL = outShorts[i * 2].toInt()
+              val sR = outShorts[i * 2 + 1].toInt()
+              val base = i * 4
+              outBytes[base] = (sL and 0xFF).toByte()
+              outBytes[base + 1] = ((sL shr 8) and 0xFF).toByte()
+              outBytes[base + 2] = (sR and 0xFF).toByte()
+              outBytes[base + 3] = ((sR shr 8) and 0xFF).toByte()
             }
-            if (written == 0) break
-            offset += written
-            totalOutputFramesWritten += (written / 2).toLong()
+            var offset = 0
+            while (offset < neededBytes && running && !paused && pendingSeekMs < 0L) {
+              val written = NativeUsbAudioEngine.writePcm(outBytes, offset, neededBytes - offset)
+              if (written < 0) {
+                writeError = true
+                break
+              }
+              if (written == 0) break
+              offset += written
+              totalOutputFramesWritten += (written / 4).toLong()
+            }
+          } else {
+            var offset = 0
+            while (offset < needed && running && !paused && pendingSeekMs < 0L) {
+              val written = audioTrack!!.write(outShorts, offset, needed - offset, AudioTrack.WRITE_BLOCKING)
+              if (written < 0) {
+                writeError = true
+                break
+              }
+              if (written == 0) break
+              offset += written
+              totalOutputFramesWritten += (written / 2).toLong()
+            }
           }
         }
       }

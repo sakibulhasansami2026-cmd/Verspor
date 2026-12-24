@@ -80,6 +80,12 @@ import { SilenceTrimmerTracker } from './core/silenceTrimmer';
 import type { ProposedTagFix } from './core/tagCleaner';
 import { classifyLyricsText } from './core/tagParser';
 import {
+  computeSwipeVisualDragPx,
+  resolveSwipeNavigationTarget,
+  shouldBlockPageSwipe,
+  shouldCommitPageSwipe,
+} from './core/pageSwipe';
+import {
   clearSavedDirectoryHandle,
   collectEntriesFromDirectoryHandle,
   ensureDirectoryPermission,
@@ -288,6 +294,17 @@ export default function App() {
   const initialSessionRef = useRef(initialPersisted.lastPlaybackSession);
   const hydrationDoneRef = useRef(false);
   const persistedRef = useRef(persisted);
+  const mainSwipeRef = useRef<HTMLElement | null>(null);
+  const pageSwipeSessionRef = useRef<{
+    startX: number;
+    startY: number;
+    startTs: number;
+    axis: 'pending' | 'horizontal' | 'cancelled';
+  } | null>(null);
+  const pageEnterTimerRef = useRef<number | null>(null);
+  const [pageSwipeDragX, setPageSwipeDragX] = useState(0);
+  const [pageSwipeTabOffset, setPageSwipeTabOffset] = useState<number | null>(null);
+  const [pageEnterAnim, setPageEnterAnim] = useState<'left' | 'right' | null>(null);
 
   useEffect(() => {
     const syncRoute = () => setIsAdminRoute(detectIsAdminRoute());
@@ -663,6 +680,14 @@ export default function App() {
       ? Math.max(0, Math.min(100, Math.round(rawStrength)))
       : 50;
     const lgRefractStrength = lgStrengthPct / 50; // 0..2.0 (50% => 1.0 baseline, 100% => 2.0 max)
+    const rawColorDistortion = Number(theme.liquidGlassColorDistortionPct);
+    const lgColorDistortionPct = Number.isFinite(rawColorDistortion)
+      ? Math.max(0, Math.min(100, Math.round(rawColorDistortion)))
+      : 50;
+    const lgColorBoost =
+      lgColorDistortionPct <= 50
+        ? lgColorDistortionPct / 50
+        : 1 + ((lgColorDistortionPct - 50) / 50) * 0.65; // 0 => neutral (100% sat), 50 => 1.0 baseline, 100 => 1.65 vivid
     const lgBlurPx = theme.alwaysUseBlur
       ? clarityNorm <= 0.5
         ? Math.round(28 - (clarityNorm / 0.5) * 10)
@@ -697,6 +722,8 @@ export default function App() {
     root.style.setProperty('--lg-blur', `${lgBlurPx}px`);
     root.style.setProperty('--lg-refract-blur', `${lgRefractBlurPx}px`);
     root.style.setProperty('--lg-refract-strength', lgRefractStrength.toFixed(3));
+    root.style.setProperty('--lg-color-boost', lgColorBoost.toFixed(3));
+    root.style.setProperty('--lg-saturate', `${Math.round(100 + 85 * lgColorBoost)}%`);
     root.style.setProperty('--lg-tint', lgTintAlpha.toFixed(3));
     root.style.setProperty('--lg-outline', theme.glassOutlines ? glassTokens.outlineAlpha.toFixed(3) : '0');
 
@@ -726,6 +753,7 @@ export default function App() {
     theme.glassIntensityPct,
     theme.glassClarityPct,
     theme.liquidGlassStrengthPct,
+    theme.liquidGlassColorDistortionPct,
     theme.glassOutlines,
     theme.alwaysUseBlur,
     theme.flatLayout,
@@ -1428,7 +1456,7 @@ export default function App() {
           syncMediaSessionPosition(
             vesperAudio.getMediaDurationSec() ?? currentTrack.durationSec,
             clamped,
-            persisted.dsp.playbackSpeed
+            vesperAudio.getEffectivePlaybackSpeed()
           );
           notifyNativePlaybackState({
             track: currentTrack,
@@ -1595,11 +1623,11 @@ export default function App() {
   // Relaxed 250ms UI progress sync (high-frequency lyric sync lives inside NowPlayingView directly)
   useEffect(() => {
     if (!isPlaying || !currentTrack) return;
-    const speed = persisted.dsp.playbackSpeed;
     let lastTickMs = performance.now();
 
     const timer = window.setInterval(() => {
       const now = performance.now();
+      const speed = vesperAudio.getEffectivePlaybackSpeed();
       const elapsedSec = Math.min(0.5, Math.max(0, (now - lastTickMs) / 1000)) * speed;
       lastTickMs = now;
 
@@ -1961,7 +1989,7 @@ export default function App() {
       syncMediaSessionPosition(
         vesperAudio.getMediaDurationSec() ?? currentTrack.durationSec,
         currentTimeRef.current,
-        persisted.dsp.playbackSpeed
+        vesperAudio.getEffectivePlaybackSpeed()
       );
     }
   }, [
@@ -3403,6 +3431,150 @@ export default function App() {
     [activeTracks, currentTrack, isPlaying, handlePlayTrack, appendLog]
   );
 
+  const hasBlockingModalOpen = Boolean(
+    fullLyricsOpen ||
+      editingTrack ||
+      abxOpen ||
+      earBalanceOpen ||
+      pocketGuardOpen ||
+      drScannerTarget ||
+      batchTagFixOpen ||
+      batchEnrichOpen ||
+      ringtoneTrack ||
+      globalSyncEditorOpen ||
+      globalShareCardOpen
+  );
+
+  const triggerPageEnterAnim = useCallback((dir: 'left' | 'right') => {
+    setPageEnterAnim(dir);
+    if (pageEnterTimerRef.current !== null) {
+      window.clearTimeout(pageEnterTimerRef.current);
+    }
+    pageEnterTimerRef.current = window.setTimeout(() => {
+      pageEnterTimerRef.current = null;
+      setPageEnterAnim(null);
+    }, 240);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (pageEnterTimerRef.current !== null) {
+        window.clearTimeout(pageEnterTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleMainTouchStart = (e: React.TouchEvent<HTMLElement>) => {
+    if (hasBlockingModalOpen || activeSection === 'playing' || e.touches.length !== 1) {
+      pageSwipeSessionRef.current = null;
+      return;
+    }
+    const target = e.target as HTMLElement | null;
+    if (shouldBlockPageSwipe(target, mainSwipeRef.current)) {
+      pageSwipeSessionRef.current = null;
+      return;
+    }
+    const t = e.touches[0];
+    pageSwipeSessionRef.current = {
+      startX: t.clientX,
+      startY: t.clientY,
+      startTs: performance.now(),
+      axis: 'pending',
+    };
+  };
+
+  const handleMainTouchMove = (e: React.TouchEvent<HTMLElement>) => {
+    const s = pageSwipeSessionRef.current;
+    if (!s || s.axis === 'cancelled' || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    const dx = t.clientX - s.startX;
+    const dy = t.clientY - s.startY;
+
+    if (s.axis === 'pending') {
+      if (Math.hypot(dx, dy) < 12) return;
+      if (Math.abs(dy) >= Math.abs(dx) * 0.85) {
+        s.axis = 'cancelled';
+        return;
+      }
+      s.axis = 'horizontal';
+    }
+
+    const canBack = Boolean(
+      resolveSwipeNavigationTarget({
+        activeSection,
+        settingsSubPage,
+        lastSubReturnSection: lastSubReturnSectionRef.current,
+        deltaStep: -1,
+      })
+    );
+    const canForward = Boolean(
+      resolveSwipeNavigationTarget({
+        activeSection,
+        settingsSubPage,
+        lastSubReturnSection: lastSubReturnSectionRef.current,
+        deltaStep: 1,
+      })
+    );
+
+    const { visualPx, tabOffset } = computeSwipeVisualDragPx({
+      rawDx: dx,
+      viewportWidth: typeof window !== 'undefined' ? window.innerWidth : 390,
+      canGoRightSwipeBack: canBack,
+      canGoLeftSwipeForward: canForward,
+    });
+    setPageSwipeDragX(visualPx);
+    setPageSwipeTabOffset(tabOffset === 0 ? null : tabOffset);
+  };
+
+  const resetSwipeVisuals = () => {
+    setPageSwipeDragX(0);
+    setPageSwipeTabOffset(null);
+  };
+
+  const handleMainTouchEnd = (e: React.TouchEvent<HTMLElement>) => {
+    const s = pageSwipeSessionRef.current;
+    pageSwipeSessionRef.current = null;
+    if (!s || s.axis !== 'horizontal') {
+      if (pageSwipeDragX !== 0 || pageSwipeTabOffset !== null) {
+        resetSwipeVisuals();
+      }
+      return;
+    }
+
+    const t = e.changedTouches[0];
+    const dx = t ? t.clientX - s.startX : 0;
+    const durationMs = performance.now() - s.startTs;
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 390;
+
+    resetSwipeVisuals();
+
+    if (!shouldCommitPageSwipe({ dx, durationMs, viewportWidth: vw })) {
+      return;
+    }
+
+    const deltaStep: 1 | -1 = dx < 0 ? 1 : -1;
+    const target = resolveSwipeNavigationTarget({
+      activeSection,
+      settingsSubPage,
+      lastSubReturnSection: lastSubReturnSectionRef.current,
+      deltaStep,
+    });
+    if (!target) return;
+
+    dockScrollRef.current = INITIAL_DOCK_SCROLL_STATE;
+    setDockCollapsed(false);
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+    triggerPageEnterAnim(target.direction === 1 ? 'right' : 'left');
+
+    if (target.kind === 'settings-hub') {
+      setSettingsSubPage('hub');
+    } else if (target.nextSection) {
+      handleNavigateSection(target.nextSection);
+    }
+  };
+
   if (isAdminRoute) {
     return (
       <AdminConsoleView
@@ -3473,7 +3645,10 @@ export default function App() {
       }
     >
       {isGlassTheme && (
-        <LiquidGlassFilter strengthPct={theme.liquidGlassStrengthPct ?? 50} />
+        <LiquidGlassFilter
+          strengthPct={theme.liquidGlassStrengthPct ?? 50}
+          colorDistortionPct={theme.liquidGlassColorDistortionPct ?? 50}
+        />
       )}
       {splashVisible && <SplashScreen onComplete={() => setSplashVisible(false)} />}
 
@@ -3540,6 +3715,7 @@ export default function App() {
             language={persisted.librarySettings.language}
             minimalUi={Boolean(theme.minimalUi)}
             dockCollapsed={isGlassTheme && dockCollapsed}
+            gestureTabOffset={pageSwipeTabOffset}
             onExpandCollapsedDock={() => {
               const next = expandDockFromCollapsedTap(window.scrollY);
               dockScrollRef.current = next;
@@ -3567,11 +3743,36 @@ export default function App() {
         )}
 
         <main
-          className={
+          ref={mainSwipeRef}
+          onTouchStart={handleMainTouchStart}
+          onTouchMove={handleMainTouchMove}
+          onTouchEnd={handleMainTouchEnd}
+          onTouchCancel={() => {
+            pageSwipeSessionRef.current = null;
+            resetSwipeVisuals();
+          }}
+          style={{
+            touchAction: activeSection === 'playing' ? undefined : 'pan-y',
+            transform:
+              pageSwipeDragX !== 0
+                ? `translate3d(${pageSwipeDragX}px, 0, 0)`
+                : undefined,
+            transition:
+              pageSwipeDragX === 0
+                ? 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)'
+                : 'none',
+          }}
+          className={`${
             activeSection === 'playing'
               ? 'w-full min-w-0 flex-1 flex flex-col overflow-x-clip'
-              : 'mx-auto w-full min-w-0 max-w-7xl flex-1 overflow-x-clip px-4 md:px-8 pt-[calc(1.5rem+env(safe-area-inset-top,0px))] md:pt-6 pb-[calc(10rem+env(safe-area-inset-bottom,0px))]'
-          }
+              : 'mx-auto w-full min-w-0 max-w-7xl flex-1 overflow-x-clip px-4 md:px-8 pt-[calc(1.5rem+env(safe-area-inset-top,0px))] md:pt-6 pb-[calc(10.5rem+env(safe-area-inset-bottom,0px))]'
+          }${
+            pageSwipeDragX === 0 && pageEnterAnim === 'right'
+              ? ' vesper-page-enter-right'
+              : pageSwipeDragX === 0 && pageEnterAnim === 'left'
+              ? ' vesper-page-enter-left'
+              : ''
+          }`}
         >
           {/* Admin Announcement Banner */}
           {remoteConfig.announcementBanner.trim() && !announcementDismissed && activeSection !== 'playing' && (
@@ -4290,7 +4491,11 @@ export default function App() {
           track={currentTrack}
           isPlaying={isPlaying}
           currentTimeSec={currentTimeSec}
-          accentColor={effectiveAccent}
+          activeLyricLine={activeLiveLyricLine ?? undefined}
+          lockScreenConfig={persisted.librarySettings.lockScreenConfig}
+          onUpdateLockScreenConfig={(next) =>
+            handleUpdateLibrarySettings({ lockScreenConfig: next })
+          }
           onTogglePlay={handleTogglePlay}
           onPrev={handlePrev}
           onNext={handleNext}

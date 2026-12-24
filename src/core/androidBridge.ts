@@ -76,6 +76,7 @@ export interface NativeUsbHardwareStatus {
   usbConnected: boolean;
   usbExclusive: boolean;
   uacHardwareActive: boolean;
+  directUsbActive?: boolean;
   hasUsbHostPermission?: boolean;
   bitPerfectMixerActive?: boolean;
   mixerModeLabel?: string;
@@ -152,6 +153,7 @@ export interface VesperAndroidBridgeApi {
   embedMetadataInAudioFileAsync?: (requestId: string, trackIdOrUri: string, payloadJson: string) => void;
   requestBatchMediaWriteAsync?: (requestId: string, trackIdsJson: string) => void;
   syncTileState?: (payloadJson: string) => void;
+  getDeviceBatteryStatus?: () => string;
 }
 
 type StringOrStr = string;
@@ -366,6 +368,7 @@ export function getNativeUsbHardwareStatus(): NativeUsbHardwareStatus | null {
           usbConnected: parsed.usbConnected,
           usbExclusive: Boolean(parsed.usbExclusive),
           uacHardwareActive: Boolean(parsed.uacHardwareActive),
+          directUsbActive: Boolean(parsed.directUsbActive),
           hasUsbHostPermission:
             typeof parsed.hasUsbHostPermission === 'boolean' ? parsed.hasUsbHostPermission : undefined,
           bitPerfectMixerActive: Boolean(parsed.bitPerfectMixerActive),
@@ -956,6 +959,29 @@ export function lockScreenNowViaNative(): boolean {
     return Boolean(bridge.lockScreenNowOnly());
   } catch {
     return false;
+  }
+}
+
+export interface DeviceBatteryStatus {
+  percent: number;
+  charging: boolean;
+}
+
+export function getNativeDeviceBatteryStatus(): DeviceBatteryStatus | null {
+  const bridge = getAndroidBridge();
+  if (!bridge?.getDeviceBatteryStatus) return null;
+  try {
+    const raw = bridge.getDeviceBatteryStatus();
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<DeviceBatteryStatus>;
+    const pct = Number(parsed.percent);
+    if (!Number.isFinite(pct) || pct < 0 || pct > 100) return null;
+    return {
+      percent: Math.round(pct),
+      charging: Boolean(parsed.charging),
+    };
+  } catch {
+    return null;
   }
 }
 

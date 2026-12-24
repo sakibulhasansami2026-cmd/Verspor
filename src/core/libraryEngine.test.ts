@@ -52,7 +52,7 @@ import {
   volumeStepToDb,
 } from './libraryEngine';
 import { DEFAULT_EQ_PRESETS, DEFAULT_EXCLUDED_FOLDERS, DEFAULT_PARAMETRIC_BANDS, SEED_DAC_DEVICES, SEED_TRACKS } from './seedLibrary';
-import { DEFAULT_DSP_SETTINGS, DEFAULT_LIBRARY_SETTINGS, loadPersistedState, parseLocalBackup, sanitizeDspSettings, sanitizeMeshSyncOffsetMs, type PersistedState } from './persistence';
+import { DEFAULT_DSP_SETTINGS, DEFAULT_LIBRARY_SETTINGS, DEFAULT_LOCK_SCREEN_CONFIG, loadPersistedState, parseLocalBackup, sanitizeDspSettings, sanitizeLockScreenConfig, sanitizeMeshSyncOffsetMs, type PersistedState } from './persistence';
 import { inferDacCapabilities, isLikelyExternalUsbAudioLabel } from './usbDetector';
 import { mergeScannedTracks } from './localScanner';
 import { resolveAbsoluteArtworkUrl } from '../playback/mediaSession';
@@ -1322,4 +1322,105 @@ test('resolveEffectiveDsp bypasses all DSP and limiter in Pure Mode even on non-
   assert.equal(outStage?.isBitPerfect, false);
 });
 
+test('liquidGlassColorDistortionPct defaults to 50 and clamps 0..100 on backup restore', () => {
+  const fallback = loadPersistedState();
+  assert.equal(fallback.librarySettings.theme.liquidGlassColorDistortionPct, 50);
 
+  const neutralBackup = parseLocalBackup(
+    JSON.stringify({
+      format: 'verspor-local-backup',
+      version: 1,
+      payload: {
+        librarySettings: {
+          ...DEFAULT_LIBRARY_SETTINGS,
+          theme: {
+            ...DEFAULT_LIBRARY_SETTINGS.theme,
+            liquidGlassColorDistortionPct: 0,
+          },
+        },
+      },
+    }),
+    fallback
+  );
+  assert.equal(neutralBackup.ok, true);
+  if (neutralBackup.ok) {
+    assert.equal(neutralBackup.state.librarySettings.theme.liquidGlassColorDistortionPct, 0);
+  }
+
+  const clampedHigh = parseLocalBackup(
+    JSON.stringify({
+      format: 'verspor-local-backup',
+      version: 1,
+      payload: {
+        librarySettings: {
+          ...DEFAULT_LIBRARY_SETTINGS,
+          theme: {
+            ...DEFAULT_LIBRARY_SETTINGS.theme,
+            liquidGlassColorDistortionPct: 180,
+          },
+        },
+      },
+    }),
+    fallback
+  );
+  assert.equal(clampedHigh.ok, true);
+  if (clampedHigh.ok) {
+    assert.equal(clampedHigh.state.librarySettings.theme.liquidGlassColorDistortionPct, 100);
+  }
+
+  const clampedLow = parseLocalBackup(
+    JSON.stringify({
+      format: 'verspor-local-backup',
+      version: 1,
+      payload: {
+        librarySettings: {
+          ...DEFAULT_LIBRARY_SETTINGS,
+          theme: {
+            ...DEFAULT_LIBRARY_SETTINGS.theme,
+            liquidGlassColorDistortionPct: -25,
+          },
+        },
+      },
+    }),
+    fallback
+  );
+  assert.equal(clampedLow.ok, true);
+  if (clampedLow.ok) {
+    assert.equal(clampedLow.state.librarySettings.theme.liquidGlassColorDistortionPct, 0);
+  }
+});
+
+test('sanitizeLockScreenConfig defaults cleanly and validates unlockMode and booleans', () => {
+  assert.deepEqual(sanitizeLockScreenConfig(undefined), DEFAULT_LOCK_SCREEN_CONFIG);
+  assert.deepEqual(sanitizeLockScreenConfig(null), DEFAULT_LOCK_SCREEN_CONFIG);
+
+  const custom = sanitizeLockScreenConfig({
+    showClock: false,
+    use24HourClock: true,
+    showDate: false,
+    showBattery: true,
+    showTrackInfo: false,
+    showProgress: false,
+    showControls: true,
+    showLyrics: true,
+    unlockMode: 'hold',
+  });
+  assert.deepEqual(custom, {
+    showClock: false,
+    use24HourClock: true,
+    showDate: false,
+    showBattery: true,
+    showTrackInfo: false,
+    showProgress: false,
+    showControls: true,
+    showLyrics: true,
+    unlockMode: 'hold',
+  });
+
+  const invalid = sanitizeLockScreenConfig({
+    showClock: 'yes',
+    unlockMode: 'swipe-up',
+  });
+  assert.equal(invalid.showClock, true);
+  assert.equal(invalid.unlockMode, 'slide');
+});

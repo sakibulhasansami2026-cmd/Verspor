@@ -1,4 +1,5 @@
-import { memo, useMemo, useState } from 'react';
+import { memo, useCallback, useMemo, useRef, useState } from 'react';
+import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react';
 import { ArrowLeft, BookmarkPlus, Check, CloudRain, FlaskConical, Headphones, Mic2, Music2, Plus, RotateCcw, Save, Search, ShieldCheck, Sliders, Sparkles, Trash2, Upload, Volume2 } from 'lucide-react';
 import { getSystemAudioEffectsInfo, openSystemAudioEffectsPanel } from '../core/androidBridge';
 import {
@@ -56,6 +57,178 @@ type EqSubTab = 'mseb' | 'graphic' | 'parametric';
 function formatFreqLabel(hz: number): string {
   return hz >= 1000 ? `${hz / 1000}k` : `${hz}`;
 }
+
+interface VerticalEqFaderProps {
+  id: string;
+  freqHz: number;
+  value: number;
+  min?: number;
+  max?: number;
+  step?: number;
+  accentColor: string;
+  bypassed: boolean;
+  onChange: (nextValue: number) => void;
+}
+
+const VerticalEqFader = memo(function VerticalEqFader({
+  id,
+  freqHz,
+  value,
+  min = -12,
+  max = 12,
+  step = 0.5,
+  accentColor,
+  bypassed,
+  onChange,
+}: VerticalEqFaderProps) {
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const draggingPointerRef = useRef<number | null>(null);
+  const [isActiveDrag, setIsActiveDrag] = useState(false);
+
+  const clamped = Math.max(min, Math.min(max, Number.isFinite(value) ? value : 0));
+  const normalized = (clamped - min) / Math.max(0.0001, max - min); // 0 at bottom (-12), 1 at top (+12)
+  const zeroNormalized = (0 - min) / Math.max(0.0001, max - min); // 0.5
+
+  const commitFromClientY = useCallback(
+    (clientY: number) => {
+      const el = trackRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const pad = 10; // half of thumb diameter so center reaches exact extremes cleanly
+      const usable = Math.max(1, rect.height - pad * 2);
+      const ratio = 1 - Math.max(0, Math.min(1, (clientY - (rect.top + pad)) / usable));
+      const raw = min + ratio * (max - min);
+      const snapped = Math.round(raw / step) * step;
+      const next = Math.max(min, Math.min(max, Number(snapped.toFixed(2))));
+      onChange(next);
+    },
+    [min, max, step, onChange]
+  );
+
+  const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.stopPropagation();
+    draggingPointerRef.current = e.pointerId;
+    setIsActiveDrag(true);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore WebView capture failure
+    }
+    commitFromClientY(e.clientY);
+  };
+
+  const handlePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (draggingPointerRef.current !== e.pointerId) return;
+    e.stopPropagation();
+    commitFromClientY(e.clientY);
+  };
+
+  const endDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (draggingPointerRef.current !== e.pointerId) return;
+    draggingPointerRef.current = null;
+    setIsActiveDrag(false);
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore capture release error
+    }
+  };
+
+  const handleKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    let delta = 0;
+    if (e.key === 'ArrowUp' || e.key === 'ArrowRight') delta = step;
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') delta = -step;
+    else if (e.key === 'PageUp') delta = 2;
+    else if (e.key === 'PageDown') delta = -2;
+    else if (e.key === 'Home') {
+      e.preventDefault();
+      onChange(max);
+      return;
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      onChange(min);
+      return;
+    } else {
+      return;
+    }
+    e.preventDefault();
+    const next = Math.max(min, Math.min(max, Number((clamped + delta).toFixed(2))));
+    onChange(next);
+  };
+
+  const fillBottomPct = Math.min(normalized, zeroNormalized) * 100;
+  const fillHeightPct = Math.abs(normalized - zeroNormalized) * 100;
+  const activeTint = bypassed ? '#94a3b8' : accentColor;
+
+  return (
+    <div
+      id={id}
+      ref={trackRef}
+      role="slider"
+      tabIndex={0}
+      data-no-swipe
+      aria-label={`${freqHz} Hz band gain in dB`}
+      aria-orientation="vertical"
+      aria-valuemin={min}
+      aria-valuemax={max}
+      aria-valuenow={clamped}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={endDrag}
+      onPointerCancel={endDrag}
+      onDoubleClick={() => onChange(0)}
+      onKeyDown={handleKeyDown}
+      style={{ touchAction: 'none' }}
+      className="relative flex h-40 sm:h-44 w-full cursor-pointer items-center justify-center rounded-xl bg-white/[0.04] select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
+    >
+      {/* Zero dB center reference notch */}
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-1.5 top-1/2 h-px -translate-y-1/2 bg-white/20"
+      />
+
+      {/* Full vertical rail geometry padded 10px top & bottom for exact thumb centering */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none relative h-[calc(100%-20px)] w-full flex justify-center"
+      >
+        {/* Recessed track */}
+        <div className="relative h-full w-[4px] rounded-full bg-white/15 overflow-hidden">
+          {/* Active glow fill from 0 dB center */}
+          <div
+            className="absolute inset-x-0 rounded-full"
+            style={{
+              bottom: `${fillBottomPct}%`,
+              height: `${Math.max(fillHeightPct, 0)}%`,
+              backgroundColor: activeTint,
+              boxShadow: bypassed ? undefined : `0 0 10px ${activeTint}88`,
+            }}
+          />
+        </div>
+
+        {/* Interactive thumb positioned cleanly from 0% (bottom) to 100% (top) */}
+        <span
+          className="absolute left-1/2 rounded-full bg-white transition-transform duration-100"
+          style={{
+            bottom: `${normalized * 100}%`,
+            width: isActiveDrag ? '20px' : '18px',
+            height: isActiveDrag ? '20px' : '18px',
+            border: `2.5px solid ${activeTint}`,
+            boxShadow: isActiveDrag
+              ? `0 0 0 4px ${activeTint}33, 0 3px 10px rgba(0,0,0,0.45)`
+              : '0 2px 8px rgba(0, 0, 0, 0.42)',
+            transform: isActiveDrag
+              ? 'translate(-50%, 50%) scale(1.12)'
+              : 'translate(-50%, 50%) scale(1)',
+          }}
+        />
+      </div>
+    </div>
+  );
+});
 
 export const EqualizerView = memo(function EqualizerView({
   dsp,
@@ -904,37 +1077,38 @@ export const EqualizerView = memo(function EqualizerView({
                 {/* All 10 GEQ Faders in ONE Horizontal Row */}
                 <div
                   data-testid="eq-10band-row"
-                  className="grid grid-cols-10 gap-0.5 sm:gap-2 pt-1"
+                  data-no-swipe
+                  className="grid grid-cols-10 gap-1 sm:gap-2 pt-1"
                 >
                   {EQ_FREQUENCIES.map((freq, idx) => {
                     const gain = dsp.bandGains[idx] ?? 0;
+                    const gainLabel =
+                      gain === 0
+                        ? '0'
+                        : gain > 0
+                        ? `+${Number.isInteger(gain) ? gain.toFixed(0) : gain.toFixed(1)}`
+                        : Number.isInteger(gain)
+                        ? gain.toFixed(0)
+                        : gain.toFixed(1);
                     return (
                       <div key={freq} className="min-w-0 flex flex-col items-center gap-1.5">
                         <span
                           className="font-mono text-[9px] sm:text-[11px] font-semibold tabular-nums leading-none"
                           style={{ color: isPureBypassed ? '#a1a1aa' : accentColor }}
                         >
-                          {gain > 0 ? `+${gain.toFixed(0)}` : gain.toFixed(0)}
+                          {gainLabel}
                         </span>
-                        <label htmlFor={`eq-band-${freq}`} className="sr-only">
-                          {freq} Hz band gain in dB
-                        </label>
-                        <div className="relative flex h-32 sm:h-36 w-full items-center justify-center rounded-xl bg-white/[0.03] py-1.5">
-                          <span
-                            aria-hidden="true"
-                            className="pointer-events-none absolute inset-x-1 top-1/2 h-px bg-white/15"
-                          />
-                          <input
-                            id={`eq-band-${freq}`}
-                            type="range"
-                            min={-12}
-                            max={12}
-                            step={0.5}
-                            value={gain}
-                            onChange={(e) => handleBandChange(idx, Number(e.target.value))}
-                            className="vesper-slider relative z-10 h-28 sm:h-32 w-5 sm:w-6 [writing-mode:vertical-lr] [direction:rtl]"
-                          />
-                        </div>
+                        <VerticalEqFader
+                          id={`eq-band-${freq}`}
+                          freqHz={freq}
+                          value={gain}
+                          min={-12}
+                          max={12}
+                          step={0.5}
+                          accentColor={accentColor}
+                          bypassed={isPureBypassed}
+                          onChange={(nextVal) => handleBandChange(idx, nextVal)}
+                        />
                         <span className="font-mono text-[9px] sm:text-[11px] font-medium text-zinc-400 whitespace-nowrap">
                           {formatFreqLabel(freq)}
                         </span>

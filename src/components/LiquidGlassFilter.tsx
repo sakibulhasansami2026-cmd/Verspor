@@ -7,6 +7,8 @@ import {
 interface LiquidGlassFilterProps {
   /** Developer Options Liquid Glass strength: 0 (frosted only) .. 50 (default balanced) .. 100 (max water glass). */
   strengthPct?: number;
+  /** Developer Options Glass Color Distortion: 0 (neutral color) .. 50 (balanced) .. 100 (vivid prism saturation). */
+  colorDistortionPct?: number;
 }
 
 /**
@@ -17,13 +19,24 @@ interface LiquidGlassFilterProps {
  * Uses heavily smoothed unified displacement maps so underlying text melts into
  * liquid light along curved water-glass rims instead of doubling or glitching.
  */
-export function LiquidGlassFilter({ strengthPct = 50 }: LiquidGlassFilterProps) {
+export function LiquidGlassFilter({
+  strengthPct = 50,
+  colorDistortionPct = 50,
+}: LiquidGlassFilterProps) {
   const canRefract = useMemo(() => supportsSvgBackdropFilterUrl(), []);
   const clampedPct = Number.isFinite(strengthPct)
     ? Math.max(0, Math.min(100, Math.round(strengthPct)))
     : 50;
+  const clampedColorPct = Number.isFinite(colorDistortionPct)
+    ? Math.max(0, Math.min(100, Math.round(colorDistortionPct)))
+    : 50;
   // 50% => 1.0 baseline, 100% => 2.0 lush water glass, 0% => pure frosted glass (no warp)
   const factor = clampedPct / 50;
+  // 0% => 0.0 (1.0x saturation = zero color distortion), 50% => 1.0 baseline, 100% => 1.65 vivid
+  const colorFactor =
+    clampedColorPct <= 50
+      ? clampedColorPct / 50
+      : 1 + ((clampedColorPct - 50) / 50) * 0.65;
   const refractActive = canRefract && clampedPct > 0;
 
   useEffect(() => {
@@ -38,28 +51,32 @@ export function LiquidGlassFilter({ strengthPct = 50 }: LiquidGlassFilterProps) 
     if (!canRefract) return null;
     return {
       dock: createCapsuleDisplacementDataUrl({
-        width: 396,
-        height: 54,
-        bevelPx: 20,
-        centerDome: 0.04,
+        width: 400,
+        height: 62,
+        bevelPx: 29,
+        centerDome: 0.36,
+        rippleAmp: 0.14,
       }),
       circle: createCapsuleDisplacementDataUrl({
-        width: 52,
-        height: 52,
-        bevelPx: 22,
-        centerDome: 0.04,
+        width: 54,
+        height: 54,
+        bevelPx: 25,
+        centerDome: 0.34,
+        rippleAmp: 0.08,
       }),
       mini: createCapsuleDisplacementDataUrl({
-        width: 396,
-        height: 46,
-        bevelPx: 18,
-        centerDome: 0.03,
+        width: 400,
+        height: 52,
+        bevelPx: 22,
+        centerDome: 0.24,
+        rippleAmp: 0.08,
       }),
       pill: createCapsuleDisplacementDataUrl({
         width: 140,
         height: 44,
-        bevelPx: 18,
-        centerDome: 0.04,
+        bevelPx: 19,
+        centerDome: 0.18,
+        rippleAmp: 0.04,
       }),
     };
   }, [canRefract]);
@@ -68,15 +85,15 @@ export function LiquidGlassFilter({ strengthPct = 50 }: LiquidGlassFilterProps) 
     return null;
   }
 
-  // Smooth, silky lens scales: balanced at 50%, unmistakably lush water-glass at 100%
-  const dockScale = Number((18 * factor).toFixed(2));
-  const circleScale = Number((16 * factor).toFixed(2));
-  const miniScale = Number((14 * factor).toFixed(2));
-  const pillScale = Number((12 * factor).toFixed(2));
-  const dockSat = Number((1.12 + 0.14 * Math.min(2, factor)).toFixed(2));
-  const circleSat = Number((1.14 + 0.14 * Math.min(2, factor)).toFixed(2));
-  const miniSat = Number((1.10 + 0.12 * Math.min(2, factor)).toFixed(2));
-  const pillSat = Number((1.08 + 0.10 * Math.min(2, factor)).toFixed(2));
+  // Smooth, silky lens scales: balanced at 50%, unmistakably lush full-bar water-glass at 100%
+  const dockScale = Number((22 * factor).toFixed(2));
+  const circleScale = Number((19 * factor).toFixed(2));
+  const miniScale = Number((17 * factor).toFixed(2));
+  const pillScale = Number((13 * factor).toFixed(2));
+  const dockSat = Number((1 + (0.14 + 0.16 * Math.min(2, factor)) * colorFactor).toFixed(2));
+  const circleSat = Number((1 + (0.16 + 0.15 * Math.min(2, factor)) * colorFactor).toFixed(2));
+  const miniSat = Number((1 + (0.12 + 0.14 * Math.min(2, factor)) * colorFactor).toFixed(2));
+  const pillSat = Number((1 + (0.09 + 0.11 * Math.min(2, factor)) * colorFactor).toFixed(2));
 
   return (
     <svg
@@ -94,7 +111,7 @@ export function LiquidGlassFilter({ strengthPct = 50 }: LiquidGlassFilterProps) 
       }}
     >
       <defs>
-        {/* Primary Bottom Navigation Dock: silky convex water-glass meniscus */}
+        {/* Primary Bottom Navigation Dock: full-capsule water-glass lens across all 4 tabs */}
         <filter
           id="vesper-liquid-refract-dock"
           x="0%"
@@ -112,7 +129,7 @@ export function LiquidGlassFilter({ strengthPct = 50 }: LiquidGlassFilterProps) 
             preserveAspectRatio="none"
             result="dispMap"
           />
-          <feGaussianBlur in="dispMap" stdDeviation="4.2" result="smoothMap" />
+          <feGaussianBlur in="dispMap" stdDeviation="2.6" result="smoothMap" />
           <feDisplacementMap
             in="SourceGraphic"
             in2="smoothMap"
@@ -142,7 +159,7 @@ export function LiquidGlassFilter({ strengthPct = 50 }: LiquidGlassFilterProps) 
             preserveAspectRatio="none"
             result="circleMap"
           />
-          <feGaussianBlur in="circleMap" stdDeviation="3.4" result="smoothCircle" />
+          <feGaussianBlur in="circleMap" stdDeviation="2.4" result="smoothCircle" />
           <feDisplacementMap
             in="SourceGraphic"
             in2="smoothCircle"
@@ -154,7 +171,7 @@ export function LiquidGlassFilter({ strengthPct = 50 }: LiquidGlassFilterProps) 
           <feColorMatrix in="cRefracted" type="saturate" values={String(circleSat)} />
         </filter>
 
-        {/* Floating Mini Player Capsule: smooth optical edge curl */}
+        {/* Floating Mini Player Capsule: smooth full-capsule optical curl */}
         <filter
           id="vesper-liquid-refract-mini"
           x="0%"
@@ -172,7 +189,7 @@ export function LiquidGlassFilter({ strengthPct = 50 }: LiquidGlassFilterProps) 
             preserveAspectRatio="none"
             result="miniMap"
           />
-          <feGaussianBlur in="miniMap" stdDeviation="3.8" result="smoothMini" />
+          <feGaussianBlur in="miniMap" stdDeviation="2.8" result="smoothMini" />
           <feDisplacementMap
             in="SourceGraphic"
             in2="smoothMini"

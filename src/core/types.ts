@@ -271,6 +271,7 @@ export interface ThemeSettings {
   glassIntensityPct: number; // 20..100
   glassClarityPct: number; // 0 (tinted) .. 100 (clear)
   liquidGlassStrengthPct?: number; // 0..100 (50 = balanced default, 100 = max water-glass lens)
+  liquidGlassColorDistortionPct?: number; // 0 (pure neutral, 100% sat) .. 50 (balanced) .. 100 (vivid)
   glassOutlines: boolean;
   alwaysUseBlur: boolean;
   useSystemFont: boolean;
@@ -372,6 +373,19 @@ export interface LibrarySettings {
   newPlaybackEngine?: boolean;
   liveLyricMiniBarEnabled?: boolean;
   lockScreenLyricNotification?: boolean;
+  lockScreenConfig?: LockScreenConfig;
+}
+
+export interface LockScreenConfig {
+  showClock: boolean;
+  use24HourClock: boolean;
+  showDate: boolean;
+  showBattery: boolean;
+  showTrackInfo: boolean;
+  showProgress: boolean;
+  showControls: boolean;
+  showLyrics: boolean;
+  unlockMode: 'slide' | 'hold' | 'both';
 }
 
 export interface FolderNode {

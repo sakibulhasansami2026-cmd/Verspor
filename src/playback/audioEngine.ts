@@ -147,6 +147,7 @@ class VesperAudioEngine {
   private currentTrack: Track | null = null;
   private isPlaying = false;
   private playbackSpeed = 1;
+  private effectiveWebPlaybackRate = 1;
   private isDemoLoop = false;
   private demoVirtualTimeSec = 0;
   private lastClockMs = 0;
@@ -571,11 +572,13 @@ class VesperAudioEngine {
         dur !== null &&
         dur > 10
       ) {
+        const effSpeed = Math.max(0.5, this.getEffectivePlaybackSpeed());
         const remaining = dur - el.currentTime;
-        if (remaining > 0.35 && remaining <= this.crossfadeSecConfigured + 0.15) {
+        const remainingRealSec = remaining / effSpeed;
+        if (remainingRealSec > 0.35 && remainingRealSec <= this.crossfadeSecConfigured + 0.15) {
           this.beginDspEqualPowerCrossfade(
             this.crossfadeNextTrack,
-            Math.min(this.crossfadeSecConfigured, remaining - 0.1)
+            Math.min(this.crossfadeSecConfigured, remainingRealSec - 0.1)
           );
         }
       }
@@ -583,6 +586,29 @@ class VesperAudioEngine {
         this.syncPureTapPositionIfNeeded(el.currentTime);
       }
       this.callbacks.onTimeUpdate?.(el.currentTime, dur);
+    });
+
+    el.addEventListener('stalled', () => {
+      if (this.activeMode !== kind) return;
+      if (kind === 'dsp' && el !== this.dspMediaEl) return;
+      if (kind === 'pure' && el !== this.pureMediaEl) return;
+      if (this.isPlaying && !el.ended) {
+        if (kind === 'dsp' && this.ctx?.state === 'suspended') {
+          void this.ctx.resume().catch(() => {});
+        }
+        if (el.paused) {
+          void el.play().catch(() => {});
+        }
+      }
+    });
+
+    el.addEventListener('canplay', () => {
+      if (this.activeMode !== kind) return;
+      if (kind === 'dsp' && el !== this.dspMediaEl) return;
+      if (kind === 'pure' && el !== this.pureMediaEl) return;
+      if (this.isPlaying && el.paused && !el.ended) {
+        void el.play().catch(() => {});
+      }
     });
 
     el.addEventListener('ended', () => {
@@ -1082,10 +1108,10 @@ class VesperAudioEngine {
       Exclude<ReverbPreset, 'off'>,
       { durationSec: number; decay: number; dampHz: number; preDelayMs: number }
     > = {
-      studio: { durationSec: 0.95, decay: 3.6, dampHz: 5200, preDelayMs: 10 },
-      'concert-hall': { durationSec: 2.05, decay: 2.5, dampHz: 4200, preDelayMs: 22 },
-      cathedral: { durationSec: 3.35, decay: 1.75, dampHz: 3200, preDelayMs: 32 },
-      'slowed-reverb': { durationSec: 2.7, decay: 2.1, dampHz: 2600, preDelayMs: 18 },
+      studio: { durationSec: 0.85, decay: 3.6, dampHz: 5200, preDelayMs: 10 },
+      'concert-hall': { durationSec: 1.45, decay: 2.6, dampHz: 4100, preDelayMs: 20 },
+      cathedral: { durationSec: 2.15, decay: 1.9, dampHz: 3200, preDelayMs: 28 },
+      'slowed-reverb': { durationSec: 1.75, decay: 2.25, dampHz: 2550, preDelayMs: 16 },
     };
     const cfg = specs[preset];
     const sr = ctx.sampleRate;
@@ -1108,10 +1134,11 @@ class VesperAudioEngine {
         lp += alpha * (white - lp);
         const progress = (i - preDelaySamples) / Math.max(1, length - preDelaySamples);
         const env = Math.pow(1 - progress, cfg.decay);
-        data[i] = lp * env * 0.65;
+        data[i] = lp * env * 0.62;
       }
     }
 
+    this.reverbConvolver.normalize = true;
     this.reverbConvolver.buffer = buffer;
     this.activeReverbImpulseKey = key;
   }
@@ -1130,18 +1157,40 @@ class VesperAudioEngine {
     const safeSpeed = Number.isFinite(speed) ? Math.max(0.5, Math.min(2.0, speed)) : 1.0;
     const rawPitch = Number.isFinite(pitchSemitones) ? Math.max(-12, Math.min(12, pitchSemitones)) : 0;
     const effectivePitch = isPure ? 0 : rawPitch;
-    if (Math.abs(effectivePitch) < 0.05) {
-      extEl.preservesPitch = true;
-      extEl.webkitPreservesPitch = true;
-      extEl.mozPreservesPitch = true;
-      el.playbackRate = safeSpeed;
-      return;
+
+    let wantPreservesPitch = true;
+    let targetRate = safeSpeed;
+
+    if (Math.abs(effectivePitch) >= 0.05) {
+      wantPreservesPitch = false;
+      const pitchRatio = Math.pow(2, effectivePitch / 12);
+      // In WebAudio HTMLAudioElement, preservesPitch=false couples pitch directly to playbackRate.
+      // Avoid double-slowing Slowed+Reverb (0.85x + -2st) or double-speeding Nightcore (1.2x + +3st):
+      // when speed & pitch shift in the same direction, honor safeSpeed directly; when speed is 1.0, use pitchRatio.
+      const sameDirection =
+        (safeSpeed < 0.99 && effectivePitch < 0) || (safeSpeed > 1.01 && effectivePitch > 0);
+      if (sameDirection) {
+        targetRate = safeSpeed;
+      } else if (Math.abs(safeSpeed - 1.0) <= 0.01) {
+        targetRate = Math.max(0.5, Math.min(2.0, pitchRatio));
+      } else {
+        targetRate = Math.max(0.45, Math.min(2.2, safeSpeed * pitchRatio));
+      }
     }
-    const pitchRatio = Math.pow(2, effectivePitch / 12);
-    extEl.preservesPitch = false;
-    extEl.webkitPreservesPitch = false;
-    extEl.mozPreservesPitch = false;
-    el.playbackRate = Math.max(0.35, Math.min(2.5, safeSpeed * pitchRatio));
+
+    if (el !== this.pureTapEl) {
+      this.effectiveWebPlaybackRate = targetRate;
+    }
+
+    // Avoid redundant property writes in Chromium/WebView (which reset WSOLA time-stretch and cause audio stutters)
+    if (extEl.preservesPitch !== wantPreservesPitch) {
+      extEl.preservesPitch = wantPreservesPitch;
+      extEl.webkitPreservesPitch = wantPreservesPitch;
+      extEl.mozPreservesPitch = wantPreservesPitch;
+    }
+    if (Math.abs(el.playbackRate - targetRate) > 0.002) {
+      el.playbackRate = targetRate;
+    }
   }
 
   private resolveAudioSrc(track: Track): { src: string; isDemoLoop: boolean } | null {
@@ -2037,24 +2086,39 @@ class VesperAudioEngine {
     return null;
   }
 
+  public getEffectivePlaybackSpeed(): number {
+    const raw =
+      this.activeMode === 'native' || this.activeMode === 'pure'
+        ? this.playbackSpeed
+        : this.effectiveWebPlaybackRate;
+    return Number.isFinite(raw) ? Math.max(0.45, Math.min(2.2, raw)) : 1.0;
+  }
+
   /**
    * Returns smooth real-time playback position for high-frequency lyric highlighting / scrubbers
    * without triggering root App re-renders 20x/second.
    */
   public getLiveTimeSec(): number | null {
-    const safeSpeed = Number.isFinite(this.playbackSpeed)
-      ? Math.max(0.5, Math.min(2.0, this.playbackSpeed))
-      : 1.0;
+    const safeSpeed = this.getEffectivePlaybackSpeed();
     if (this.activeMode === 'native') {
+      const now = performance.now();
+      if (this.isPlaying && now - this.lastClockMs >= 65) {
+        const snap = getNativePlaybackSnapshot();
+        if (snap && snap.nativeActive) {
+          this.nativePosSec = Math.max(0, snap.positionSec || 0);
+          this.lastClockMs = now;
+          if (snap.durationSec > 0) this.nativeDurationSec = snap.durationSec;
+        }
+      }
       if (!this.isPlaying) return this.nativePosSec;
-      const elapsed = Math.max(0, (performance.now() - this.lastClockMs) / 1000) * safeSpeed;
+      const elapsed = Math.min(0.3, Math.max(0, (now - this.lastClockMs) / 1000)) * safeSpeed;
       return this.nativePosSec + elapsed;
     }
     const direct = this.getCurrentMediaTimeSec();
     if (direct !== null) return direct;
     if (!this.currentTrack) return null;
     if (!this.isPlaying) return this.demoVirtualTimeSec;
-    const elapsed = Math.max(0, (performance.now() - this.lastClockMs) / 1000) * safeSpeed;
+    const elapsed = Math.min(0.35, Math.max(0, (performance.now() - this.lastClockMs) / 1000)) * safeSpeed;
     return this.demoVirtualTimeSec + elapsed;
   }
 

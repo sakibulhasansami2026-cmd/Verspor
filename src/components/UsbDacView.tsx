@@ -347,7 +347,9 @@ export const UsbDacView = memo(function UsbDacView({
               </button>
             )}
             <span className="font-mono text-[11px] shrink-0" style={{ color: accentColor }}>
-              {nativeUsbStatus?.bitPerfectMixerActive
+              {nativeUsbStatus?.directUsbActive
+                ? 'NDK Direct USB Exclusive Active'
+                : nativeUsbStatus?.bitPerfectMixerActive
                 ? 'Bit-Perfect OS Mixer Bypass Active'
                 : activeDac.usbExclusiveMode && activeDac.bitPerfectEnabled
                 ? 'USB Exclusive Route Ready'
