@@ -120,3 +120,22 @@ test('extractActiveLyricLine parses synced LRC lines, applies offset, and skips 
   assert.equal(extractActiveLyricLine(track, 19.2), 'Hold the frequency');
   assert.equal(extractActiveLyricLine({ lrcLyrics: '', lyricsOffsetMs: 0 }, 12), null);
 });
+
+test('extractActiveLyricLine supports multi-timestamp LRC lines and plainLyrics fallback', () => {
+  const multi = makeTestTrack({
+    lrcLyrics: '[00:10.00][01:05.00]Chorus repeats cleanly\n[00:25.00]Verse line\n',
+    lyricsOffsetMs: 0,
+  });
+  assert.equal(extractActiveLyricLine(multi, 12), 'Chorus repeats cleanly');
+  assert.equal(extractActiveLyricLine(multi, 30), 'Verse line');
+  assert.equal(extractActiveLyricLine(multi, 66), 'Chorus repeats cleanly');
+
+  const plainOnly = makeTestTrack({
+    lrcLyrics: '',
+    plainLyrics: '\n   \nFirst plain lyric line\nSecond line\n',
+    lyricsOffsetMs: 0,
+  });
+  assert.equal(extractActiveLyricLine(plainOnly, 0), 'First plain lyric line');
+  assert.equal(extractActiveLyricLine(plainOnly, 45), 'First plain lyric line');
+});
+

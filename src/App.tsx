@@ -116,7 +116,7 @@ import {
 } from './core/libraryEngine';
 import { clearCachedLocalTracks, loadCachedLocalTracks } from './core/localLibraryDb';
 import { mergeScannedTracks, scanLocalEntries, scanLocalFileList } from './core/localScanner';
-import { fetchOnlineLyrics, readLyricsCache } from './core/lyricsOnline';
+import { fetchOnlineLyrics, readLyricsCache, sanitizeTrackMetadataForLyrics } from './core/lyricsOnline';
 import {
   DEFAULT_DSP_SETTINGS,
   DEFAULT_LIBRARY_SETTINGS,
@@ -463,7 +463,10 @@ export default function App() {
         ...(cues ? { cueChapters: cues } : {}),
       };
       if (!merged.lrcLyrics && !merged.plainLyrics) {
-        const cached = readLyricsCache(merged.artist, merged.title);
+        const meta = sanitizeTrackMetadataForLyrics(merged);
+        const cached =
+          readLyricsCache(merged.artist, merged.title) ??
+          readLyricsCache(meta.primaryArtist || meta.artist, meta.title);
         if (cached) {
           merged.lrcLyrics = cached.syncedLyrics;
           merged.plainLyrics = cached.plainLyrics;
@@ -4493,9 +4496,6 @@ export default function App() {
           currentTimeSec={currentTimeSec}
           activeLyricLine={activeLiveLyricLine ?? undefined}
           lockScreenConfig={persisted.librarySettings.lockScreenConfig}
-          onUpdateLockScreenConfig={(next) =>
-            handleUpdateLibrarySettings({ lockScreenConfig: next })
-          }
           onTogglePlay={handleTogglePlay}
           onPrev={handlePrev}
           onNext={handleNext}

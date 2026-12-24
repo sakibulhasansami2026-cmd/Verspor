@@ -307,25 +307,41 @@ export function computeSmartCrossfadeSec(
   return Math.round(Math.min(clamped, maxSafeSec) * 10) / 10;
 }
 
-export function extractActiveLyricLine(
-  track: Pick<Track, 'lrcLyrics' | 'lyricsOffsetMs'> | null | undefined,
-  currentTimeSec: number
-): string | null {
-  if (!track || !track.lrcLyrics || !track.lrcLyrics.trim()) return null;
-  const parsed = parseLrc(track.lrcLyrics, track.lyricsOffsetMs ?? 0);
-  if (parsed.length === 0) return null;
-  const idx = getActiveLyricIndex(parsed, Math.max(0, currentTimeSec));
-  if (idx < 0 || idx >= parsed.length) return null;
-
-  const rawText = parsed[idx].text
+function cleanDisplayLyricLine(raw: string): string | null {
+  const cleaned = raw
+    .replace(/\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]/g, '')
+    .replace(/<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>/g, '')
     .replace(/[\r\n\t]+/g, ' ')
     .replace(/\s{2,}/g, ' ')
     .trim();
 
-  if (!rawText) return null;
-  // Filter pure metadata placeholders or blank instrumental dots
-  if (/^\[(ti|ar|al|au|by|offset|length|re|ve):/i.test(rawText)) return null;
-  if (/^[•·.\-_*~\s♪♫]+$/.test(rawText)) return null;
+  if (!cleaned) return null;
+  if (/^\[(ti|ar|al|au|by|offset|length|re|ve):/i.test(cleaned)) return null;
+  if (/^[•·.\-_*~\s♪♫]+$/.test(cleaned)) return null;
+  return cleaned;
+}
 
-  return rawText;
+export function extractActiveLyricLine(
+  track: Pick<Track, 'lrcLyrics' | 'lyricsOffsetMs'> & { plainLyrics?: string } | null | undefined,
+  currentTimeSec: number
+): string | null {
+  if (!track) return null;
+
+  if (track.lrcLyrics && track.lrcLyrics.trim()) {
+    const parsed = parseLrc(track.lrcLyrics, track.lyricsOffsetMs ?? 0);
+    if (parsed.length > 0) {
+      const idx = getActiveLyricIndex(parsed, Math.max(0, currentTimeSec));
+      if (idx < 0 || idx >= parsed.length) return null;
+      return cleanDisplayLyricLine(parsed[idx].text);
+    }
+  }
+
+  // Fallback for plain / unsynced lyrics when no synced timestamps exist
+  const untimedSource = track.plainLyrics?.trim() || track.lrcLyrics?.trim() || '';
+  if (!untimedSource) return null;
+  for (const line of untimedSource.split(/\r?\n/)) {
+    const cleaned = cleanDisplayLyricLine(line);
+    if (cleaned) return cleaned;
+  }
+  return null;
 }

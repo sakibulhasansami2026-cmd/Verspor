@@ -1,0 +1,467 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Verspor Hi-Fi — Play Store Asset Kit</title>
+  <meta name="description" content="Download official Play Store screenshots, 16:9 hero banner, tagline, and listing copy for Verspor Hi-Fi." />
+  <link rel="icon" type="image/png" href="/assets/aistudio/Verspor_Hi-Fi_67aded97.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Outfit:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #05060b;
+      --surface: rgba(255, 255, 255, 0.045);
+      --surface-hover: rgba(255, 255, 255, 0.075);
+      --border: rgba(255, 255, 255, 0.10);
+      --border-strong: rgba(255, 255, 255, 0.18);
+      --text: #f8fafc;
+      --muted: rgba(203, 213, 225, 0.72);
+      --accent: #60a5fa;
+      --emerald: #34d399;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      min-height: 100%;
+      background:
+        radial-gradient(ellipse 90% 50% at 50% -10%, rgba(99, 102, 241, 0.18), transparent 60%),
+        radial-gradient(circle 600px at 85% 20%, rgba(56, 189, 248, 0.10), transparent 60%),
+        var(--bg);
+      color: var(--text);
+      font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    .container {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 36px 20px 80px;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      padding-bottom: 28px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 40px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+    .brand img {
+      width: 54px;
+      height: 54px;
+      border-radius: 15px;
+      border: 1px solid rgba(255,255,255,0.2);
+      box-shadow: 0 12px 32px rgba(99,102,241,0.35);
+      object-fit: cover;
+    }
+    .brand-title {
+      font-family: 'Outfit', sans-serif;
+      font-size: 26px;
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      line-height: 1.05;
+    }
+    .brand-sub {
+      font-size: 13px;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      min-height: 42px;
+      padding: 0 18px;
+      border-radius: 999px;
+      font-family: inherit;
+      font-size: 13.5px;
+      font-weight: 600;
+      text-decoration: none;
+      cursor: pointer;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--text);
+      transition: background 160ms ease, border-color 160ms ease, transform 140ms ease;
+    }
+    .btn:hover { background: var(--surface-hover); border-color: rgba(255,255,255,0.28); transform: translateY(-1px); }
+    .btn:active { transform: translateY(0); }
+    .btn-primary {
+      background: linear-gradient(135deg, #3b82f6 0%, #6366f1 100%);
+      border-color: rgba(255,255,255,0.22);
+      box-shadow: 0 10px 28px rgba(79,70,229,0.35);
+    }
+    .btn-primary:hover {
+      background: linear-gradient(135deg, #60a5fa 0%, #818cf8 100%);
+      border-color: rgba(255,255,255,0.36);
+    }
+    .btn-sm { min-height: 36px; padding: 0 14px; font-size: 12.5px; }
+    .section-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 18px;
+    }
+    .section-head h2 {
+      font-family: 'Outfit', sans-serif;
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+    .meta {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 12px;
+      color: var(--muted);
+      letter-spacing: 0.04em;
+    }
+    section { margin-bottom: 48px; }
+
+    /* Hero Asset Card */
+    .hero-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 24px;
+      overflow: hidden;
+    }
+    .hero-img-btn {
+      display: block;
+      width: 100%;
+      padding: 0;
+      border: 0;
+      background: #000;
+      cursor: zoom-in;
+    }
+    .hero-img-btn img {
+      display: block;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      object-fit: cover;
+    }
+    .card-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 16px 20px;
+      border-top: 1px solid var(--border);
+    }
+    .card-title { font-weight: 600; font-size: 15px; }
+    .card-sub { font-size: 12.5px; color: var(--muted); margin-top: 2px; font-family: 'JetBrains Mono', monospace; }
+
+    /* Portrait Grid */
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 20px;
+    }
+    @media (max-width: 960px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 580px) { .grid { grid-template-columns: 1fr; } }
+    .shot-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 22px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .shot-img-btn {
+      display: block;
+      width: 100%;
+      padding: 0;
+      border: 0;
+      background: #030408;
+      cursor: zoom-in;
+    }
+    .shot-img-btn img {
+      display: block;
+      width: 100%;
+      aspect-ratio: 9 / 16;
+      object-fit: cover;
+    }
+    .shot-card .card-bar { margin-top: auto; padding: 14px 16px; }
+
+    /* Listing Copy */
+    .copy-stack { display: grid; gap: 16px; }
+    .copy-box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 18px 20px;
+    }
+    .copy-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+    .copy-label {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11.5px;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--accent);
+      font-weight: 600;
+    }
+    .copy-limit {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11.5px;
+      color: var(--muted);
+      margin-left: 8px;
+    }
+    .copy-value {
+      font-size: 15px;
+      line-height: 1.6;
+      color: rgba(241, 245, 249, 0.94);
+      white-space: pre-wrap;
+    }
+    .copy-value.title-val {
+      font-family: 'Outfit', sans-serif;
+      font-size: 21px;
+      font-weight: 700;
+    }
+    .copied {
+      border-color: rgba(52, 211, 153, 0.55) !important;
+      color: var(--emerald) !important;
+    }
+
+    /* Lightbox */
+    .lightbox {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: rgba(3, 4, 8, 0.92);
+      backdrop-filter: blur(12px);
+    }
+    .lightbox.open { display: flex; }
+    .lightbox-inner {
+      position: relative;
+      max-width: 94vw;
+      max-height: 92vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+    }
+    .lightbox img {
+      max-width: 92vw;
+      max-height: 82vh;
+      border-radius: 14px;
+      border: 1px solid var(--border-strong);
+      box-shadow: 0 30px 90px rgba(0, 0, 0, 0.85);
+    }
+    .lightbox-actions { display: flex; gap: 10px; align-items: center; }
+
+    footer {
+      border-top: 1px solid var(--border);
+      padding-top: 24px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="brand">
+        <img src="/assets/aistudio/Verspor_Hi-Fi_67aded97.png" alt="Verspor Hi-Fi logo" />
+        <div>
+          <div class="brand-title">Verspor Hi-Fi</div>
+          <div class="brand-sub">Google Play Store Kit — Real App Screenshots, 16:9 Banner &amp; Listing Copy</div>
+        </div>
+      </div>
+      <div style="display:flex; gap:10px; flex-wrap:wrap;">
+        <a class="btn" href="/">Open App</a>
+        <button id="downloadAllBtn" class="btn btn-primary" type="button">Download All (7 Assets)</button>
+      </div>
+    </header>
+
+    <section>
+      <div class="section-head">
+        <h2>Hero Banner (16:9)</h2>
+        <span class="meta">1920 × 1080 JPG · Real App UI</span>
+      </div>
+      <div class="hero-card">
+        <button class="hero-img-btn" type="button" data-preview="/store-assets/verspor-hero-banner-16x9.jpg" data-name="verspor-hero-banner-16x9.jpg">
+          <img src="/store-assets/verspor-hero-banner-16x9.jpg" alt="Verspor Hi-Fi 16:9 Hero Banner" />
+        </button>
+        <div class="card-bar">
+          <div>
+            <div class="card-title">Verspor Hi-Fi — Pure Bit-Perfect Lossless Audio</div>
+            <div class="card-sub">verspor-hero-banner-16x9.jpg · 1920 × 1080</div>
+          </div>
+          <a class="btn btn-sm btn-primary" href="/store-assets/verspor-hero-banner-16x9.jpg" download="verspor-hero-banner-16x9.jpg">Download</a>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <div class="section-head">
+        <h2>Play Store Feature Screenshots (6)</h2>
+        <span class="meta">1080 × 1920 JPG (9:16) · Click any card to inspect full size</span>
+      </div>
+      <div class="grid" id="shotGrid"></div>
+    </section>
+
+    <section>
+      <div class="section-head">
+        <h2>Play Store Listing Copy</h2>
+        <span class="meta">Ready to paste into Google Play Console</span>
+      </div>
+      <div class="copy-stack">
+        <div class="copy-box">
+          <div class="copy-top">
+            <div><span class="copy-label">App Title</span><span class="copy-limit">29 / 30 chars</span></div>
+            <button class="btn btn-sm" type="button" data-copy="titleText">Copy</button>
+          </div>
+          <div id="titleText" class="copy-value title-val">Verspor Hi-Fi: Lossless Player</div>
+        </div>
+
+        <div class="copy-box">
+          <div class="copy-top">
+            <div><span class="copy-label">Tagline / Short Description</span><span class="copy-limit">78 / 80 chars</span></div>
+            <button class="btn btn-sm" type="button" data-copy="shortText">Copy</button>
+          </div>
+          <div id="shortText" class="copy-value">Bit-perfect FLAC &amp; Hi-Res audio player with USB DAC, 10-band EQ &amp; live lyrics.</div>
+        </div>
+
+        <div class="copy-box">
+          <div class="copy-top">
+            <div><span class="copy-label">Full Description</span><span class="copy-limit">Play Console Ready</span></div>
+            <button class="btn btn-sm" type="button" data-copy="fullText">Copy</button>
+          </div>
+          <div id="fullText" class="copy-value">Experience pure, uncolored studio audio with Verspor Hi-Fi — an offline, FLAC-first lossless music player engineered for audiophiles and everyday listeners alike.
+
+Key Features:
+• Lossless &amp; Hi-Res Playback: Native support for FLAC, WAV, ALAC, and high-bitrate audio up to 32-bit / 384 kHz with gapless playback.
+• Direct USB DAC Exclusive Mode: Bypass Android's software mixer via UAC1/UAC2 USB exclusive routing with precise 100-step hardware dB volume control.
+• 10-Band Studio EQ, MSEB &amp; Parametric EQ: Sculpt every frequency with cumulative anti-clipping headroom, AutoEQ headphone &amp; IEM profiles, and per-folder presets.
+• Synced Live Lyrics: Embedded and online LRC lyric support with line-by-line highlighting, timing offset control, tap-to-seek, and offline caching.
+• Minimal OLED Lock Screen: Pure black-and-white pocket lock screen with live playback controls, active lyrics, clock, date, and a battery bar that turns green while charging.
+• Liquid-Glass Offline Library: Fast folder-aware local scanning, smart daily mixes, playback speed/slowed+reverb control, and zero ads.
+
+Built for local music collections — your audio stays on your device.</div>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      <span>Every image above is composed from real screenshots of the running Verspor Hi-Fi interface.</span>
+      <span>Folder: <code>/public/store-assets/</code></span>
+    </footer>
+  </div>
+
+  <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Screenshot preview">
+    <div class="lightbox-inner">
+      <img id="lightboxImg" src="" alt="" />
+      <div class="lightbox-actions">
+        <a id="lightboxDownload" class="btn btn-sm btn-primary" href="" download="">Download</a>
+        <button id="lightboxClose" class="btn btn-sm" type="button">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const assets = [
+      { file: 'verspor-01-now-playing.jpg', title: 'Lossless Playback', dim: '1080 × 1920' },
+      { file: 'verspor-02-usb-dac.jpg', title: 'Direct USB DAC', dim: '1080 × 1920' },
+      { file: 'verspor-03-studio-eq.jpg', title: '10-Band Studio EQ', dim: '1080 × 1920' },
+      { file: 'verspor-04-synced-lyrics.jpg', title: 'Synced Live Lyrics', dim: '1080 × 1920' },
+      { file: 'verspor-05-lock-screen.jpg', title: 'Minimal Lock Screen', dim: '1080 × 1920' },
+      { file: 'verspor-06-home-library.jpg', title: 'Smart Music Library', dim: '1080 × 1920' },
+    ];
+
+    const grid = document.getElementById('shotGrid');
+    grid.innerHTML = assets.map((a, idx) => `
+      <article class="shot-card">
+        <button class="shot-img-btn" type="button" data-preview="/store-assets/${a.file}" data-name="${a.file}">
+          <img src="/store-assets/${a.file}" alt="${a.title} screenshot" loading="lazy" />
+        </button>
+        <div class="card-bar">
+          <div>
+            <div class="card-title">${idx + 1}. ${a.title}</div>
+            <div class="card-sub">${a.dim} JPG</div>
+          </div>
+          <a class="btn btn-sm" href="/store-assets/${a.file}" download="${a.file}">Download</a>
+        </div>
+      </article>
+    `).join('');
+
+    const allFiles = ['verspor-hero-banner-16x9.jpg', ...assets.map(a => a.file)];
+    document.getElementById('downloadAllBtn').addEventListener('click', async () => {
+      const btn = document.getElementById('downloadAllBtn');
+      const prev = btn.textContent;
+      btn.textContent = 'Downloading 7 files...';
+      btn.disabled = true;
+      for (const f of allFiles) {
+        const a = document.createElement('a');
+        a.href = '/store-assets/' + f;
+        a.download = f;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        await new Promise(r => setTimeout(r, 320));
+      }
+      btn.textContent = 'All 7 Started';
+      setTimeout(() => { btn.textContent = prev; btn.disabled = false; }, 1800);
+    });
+
+    document.querySelectorAll('[data-copy]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const target = document.getElementById(btn.dataset.copy);
+        if (!target) return;
+        const text = target.innerText.trim();
+        try {
+          await navigator.clipboard.writeText(text);
+        } catch {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          ta.remove();
+        }
+        const orig = btn.textContent;
+        btn.textContent = 'Copied';
+        btn.classList.add('copied');
+        setTimeout(() => { btn.textContent = orig; btn.classList.remove('copied'); }, 1500);
+      });
+    });
+
+    const lb = document.getElementById('lightbox');
+    const lbImg = document.getElementById('lightboxImg');
+    const lbDl = document.getElementById('lightboxDownload');
+    document.querySelectorAll('[data-preview]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        lbImg.src = btn.dataset.preview;
+        lbImg.alt = btn.dataset.name;
+        lbDl.href = btn.dataset.preview;
+        lbDl.download = btn.dataset.name;
+        lb.classList.add('open');
+      });
+    });
+    const closeLb = () => lb.classList.remove('open');
+    document.getElementById('lightboxClose').addEventListener('click', closeLb);
+    lb.addEventListener('click', (e) => { if (e.target === lb) closeLb(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeLb(); });
+  </script>
+</body>
+</html>

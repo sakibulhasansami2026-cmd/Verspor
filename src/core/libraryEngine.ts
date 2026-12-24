@@ -1001,39 +1001,65 @@ export function buildQuickSearchQueries(tracks: Track[], maxCount = 5): string[]
 export function parseLrc(lrcContent: string | undefined | null, offsetMs = 0): LyricLine[] {
   if (!lrcContent || !lrcContent.trim()) return [];
   const lines: LyricLine[] = [];
-  const lineRegex = /\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\](.*)/;
+  const timestampTagRegex = /\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
   const wordRegex = /<(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?>([^<]*)/g;
   const offsetSec = offsetMs / 1000;
 
-  for (const raw of lrcContent.split('\n')) {
-    const match = raw.trim().match(lineRegex);
-    if (!match) continue;
-    const minutes = Number(match[1]);
-    const seconds = Number(match[2]);
-    const fracStr = match[3] || '0';
-    const frac = Number(fracStr) / Math.pow(10, fracStr.length);
-    const body = match[4].trim();
+  for (const raw of lrcContent.split(/\r?\n/)) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+
+    // Collect one or more leading [mm:ss.xx] timestamps on the same line
+    const timestamps: number[] = [];
+    timestampTagRegex.lastIndex = 0;
+    let cursor = 0;
+    let tsMatch: RegExpExecArray | null;
+    while ((tsMatch = timestampTagRegex.exec(trimmed)) !== null) {
+      if (tsMatch.index !== cursor) {
+        // Ignore leading whitespace between chained timestamps only
+        if (trimmed.slice(cursor, tsMatch.index).trim().length > 0) break;
+      }
+      const minutes = Number(tsMatch[1]);
+      const seconds = Number(tsMatch[2]);
+      const fracStr = tsMatch[3] || '0';
+      const frac = Number(fracStr) / Math.pow(10, fracStr.length);
+      timestamps.push(Math.max(0, minutes * 60 + seconds + frac + offsetSec));
+      cursor = tsMatch.index + tsMatch[0].length;
+    }
+    if (timestamps.length === 0) continue;
+
+    const body = trimmed.slice(cursor).trim();
     if (!body) continue;
 
     const words: LyricWordToken[] = [];
+    wordRegex.lastIndex = 0;
     let wordMatch: RegExpExecArray | null;
     while ((wordMatch = wordRegex.exec(body)) !== null) {
       const wm = Number(wordMatch[1]);
       const ws = Number(wordMatch[2]);
       const wfStr = wordMatch[3] || '0';
-      const wf = Number(wfStr) / (wfStr.length === 3 ? 1000 : 100);
+      const wf = Number(wfStr) / Math.pow(10, wfStr.length);
       const tokenText = wordMatch[4].trim();
       if (tokenText) {
         words.push({ timeSec: Math.max(0, wm * 60 + ws + wf + offsetSec), text: tokenText });
       }
     }
 
-    const cleanText = words.length > 0 ? words.map((w) => w.text).join(' ') : body;
-    lines.push({
-      timeSec: Math.max(0, minutes * 60 + seconds + frac + offsetSec),
-      text: cleanText,
-      words: words.length > 0 ? words : undefined,
-    });
+    const cleanText =
+      words.length > 0
+        ? words.map((w) => w.text).join(' ')
+        : body.replace(/<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>/g, '').trim();
+    if (!cleanText) continue;
+
+    for (const timeSec of timestamps) {
+      const shiftedWords =
+        words.length > 0 && timestamps.length === 1 ? words : undefined;
+      lines.push({
+        timeSec,
+        text: cleanText,
+        words: shiftedWords,
+      });
+    }
   }
 
   return lines.sort((a, b) => a.timeSec - b.timeSec);

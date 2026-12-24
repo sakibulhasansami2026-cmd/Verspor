@@ -10,6 +10,7 @@ import {
   FlaskConical,
   Gauge,
   Headphones,
+  Lock,
   RotateCcw,
   Sliders,
   Sparkles,
@@ -26,6 +27,7 @@ import {
   type NativeUsbHardwareStatus,
 } from '../../core/androidBridge';
 import { computeAutoPreampDb, computeDacGainStageDb } from '../../core/libraryEngine';
+import { DEFAULT_LOCK_SCREEN_CONFIG, sanitizeLockScreenConfig } from '../../core/persistence';
 import type {
   AnalogWarmthMode,
   DacDeviceProfile,
@@ -35,6 +37,7 @@ import type {
   DsdOutputMode,
   DspSettings,
   LibrarySettings,
+  LockScreenConfig,
   MsebSettings,
   OtherAppAudioMode,
   ReplayGainMode,
@@ -613,6 +616,113 @@ export function DeveloperOptionsPage({
           })()}
         </div>
       </div>
+
+      {/* Lock Screen Customization (Developer Section) */}
+      {(() => {
+        const lockCfg = sanitizeLockScreenConfig(librarySettings.lockScreenConfig);
+        const lockToggles: Array<{
+          key: keyof Omit<LockScreenConfig, 'unlockMode'>;
+          label: string;
+        }> = [
+          { key: 'showClock', label: 'Clock' },
+          { key: 'use24HourClock', label: '24-hour time' },
+          { key: 'showDate', label: 'Date' },
+          { key: 'showBattery', label: 'Battery charge' },
+          { key: 'showTrackInfo', label: 'Song title & artist' },
+          { key: 'showProgress', label: 'Progress bar' },
+          { key: 'showControls', label: 'Playback controls' },
+          { key: 'showLyrics', label: 'Active lyric line' },
+        ];
+        const unlockModes: Array<{ value: LockScreenConfig['unlockMode']; label: string }> = [
+          { value: 'slide', label: 'Slide' },
+          { value: 'hold', label: 'Hold' },
+          { value: 'both', label: 'Both' },
+        ];
+        const updateLockCfg = (patch: Partial<LockScreenConfig>) => {
+          onUpdateLibrarySettings({
+            lockScreenConfig: {
+              ...lockCfg,
+              ...patch,
+            },
+          });
+        };
+        return (
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2 pr-1">
+              <IosSectionTitle>
+                <span className="inline-flex items-center gap-1.5">
+                  <Lock className="h-3.5 w-3.5" style={{ color: accentColor }} aria-hidden="true" />
+                  <span>Lock Screen</span>
+                </span>
+              </IosSectionTitle>
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateLibrarySettings({
+                    lockScreenConfig: { ...DEFAULT_LOCK_SCREEN_CONFIG },
+                  })
+                }
+                className="vesper-liquid-pill inline-flex min-h-[30px] items-center gap-1 rounded-full px-3 text-[11px] font-medium text-slate-600 dark:text-zinc-200"
+              >
+                <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                <span>Reset</span>
+              </button>
+            </div>
+            <div className="vesper-glass rounded-[26px] p-5 space-y-3">
+              <p className="text-xs text-slate-500 dark:text-zinc-400">
+                Pure black &amp; white lock screen layout. The battery bar turns green only while charging.
+              </p>
+
+              <div className="divide-y divide-slate-200/70 dark:divide-white/[0.07]">
+                {lockToggles.map((item) => (
+                  <div
+                    key={item.key}
+                    className="flex items-center justify-between gap-3 py-2.5"
+                  >
+                    <span className="text-sm font-medium text-slate-900 dark:text-zinc-100">
+                      {item.label}
+                    </span>
+                    <IosSwitch
+                      checked={Boolean(lockCfg[item.key])}
+                      label={`Lock screen ${item.label}`}
+                      onToggle={() =>
+                        updateLockCfg({
+                          [item.key]: !lockCfg[item.key],
+                        })
+                      }
+                    />
+                  </div>
+                ))}
+              </div>
+
+              <div className="pt-2 space-y-2 border-t border-slate-200/70 dark:border-white/[0.07]">
+                <div className="text-xs font-semibold text-slate-700 dark:text-zinc-300">
+                  Unlock Style
+                </div>
+                <div className="vesper-ios-segmented grid grid-cols-3 gap-1 rounded-full p-1">
+                  {unlockModes.map((opt) => {
+                    const active = lockCfg.unlockMode === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => updateLockCfg({ unlockMode: opt.value })}
+                        className={`min-h-[36px] rounded-full px-3 text-xs font-semibold transition-all ${
+                          active
+                            ? 'vesper-ios-segmented-active text-slate-900 dark:text-white'
+                            : 'text-slate-600 dark:text-zinc-300'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {isPureBypassActive && (
         <div

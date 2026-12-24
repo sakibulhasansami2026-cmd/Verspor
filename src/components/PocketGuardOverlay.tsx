@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Fingerprint,
   Lock,
@@ -6,7 +6,6 @@ import {
   Play,
   SkipBack,
   SkipForward,
-  SlidersHorizontal,
   Unlock,
   Zap,
 } from 'lucide-react';
@@ -19,8 +18,10 @@ import {
   type PocketGuardLockStatus,
 } from '../core/androidBridge';
 import { formatDuration } from '../core/libraryEngine';
-import { DEFAULT_LOCK_SCREEN_CONFIG, sanitizeLockScreenConfig } from '../core/persistence';
+import { extractActiveLyricLine } from '../core/moodMixEngine';
+import { sanitizeLockScreenConfig } from '../core/persistence';
 import type { LockScreenConfig, Track } from '../core/types';
+import { vesperAudio } from '../playback/audioEngine';
 
 interface PocketGuardOverlayProps {
   open: boolean;
@@ -29,7 +30,6 @@ interface PocketGuardOverlayProps {
   currentTimeSec: number;
   activeLyricLine?: string;
   lockScreenConfig?: LockScreenConfig;
-  onUpdateLockScreenConfig?: (next: LockScreenConfig) => void;
   onTogglePlay: () => void;
   onPrev: () => void;
   onNext: () => void;
@@ -45,23 +45,6 @@ interface NavigatorWithBattery extends Navigator {
   getBattery?: () => Promise<BatteryManagerLike>;
 }
 
-const EDIT_TOGGLES: Array<{ key: keyof Omit<LockScreenConfig, 'unlockMode'>; label: string }> = [
-  { key: 'showClock', label: 'Clock' },
-  { key: 'use24HourClock', label: '24-hour time' },
-  { key: 'showDate', label: 'Date' },
-  { key: 'showBattery', label: 'Battery charge' },
-  { key: 'showTrackInfo', label: 'Song title & artist' },
-  { key: 'showProgress', label: 'Progress bar' },
-  { key: 'showControls', label: 'Playback controls' },
-  { key: 'showLyrics', label: 'Active lyric line' },
-];
-
-const UNLOCK_MODES: Array<{ value: LockScreenConfig['unlockMode']; label: string }> = [
-  { value: 'slide', label: 'Slide' },
-  { value: 'hold', label: 'Hold' },
-  { value: 'both', label: 'Both' },
-];
-
 export function PocketGuardOverlay({
   open,
   track,
@@ -69,7 +52,6 @@ export function PocketGuardOverlay({
   currentTimeSec,
   activeLyricLine,
   lockScreenConfig,
-  onUpdateLockScreenConfig,
   onTogglePlay,
   onPrev,
   onNext,
@@ -80,8 +62,8 @@ export function PocketGuardOverlay({
   const [slidePx, setSlidePx] = useState(0);
   const [lockStatus, setLockStatus] = useState<PocketGuardLockStatus | null>(null);
   const [battery, setBattery] = useState<DeviceBatteryStatus | null>(null);
-  const [editOpen, setEditOpen] = useState(false);
   const [now, setNow] = useState(() => new Date());
+  const [liveTimeSec, setLiveTimeSec] = useState(currentTimeSec);
 
   const holdTimerRef = useRef<number | null>(null);
   const holdStartRef = useRef<number>(0);
@@ -91,11 +73,24 @@ export function PocketGuardOverlay({
   const config = sanitizeLockScreenConfig(lockScreenConfig);
 
   useEffect(() => {
+    setLiveTimeSec(currentTimeSec);
+  }, [currentTimeSec, track?.id]);
+
+  // Keep synced lyrics & progress bar smoothly aligned while locked
+  useEffect(() => {
+    if (!open || !isPlaying) return;
+    const timer = window.setInterval(() => {
+      const t = vesperAudio.getLiveTimeSec();
+      if (t !== null) setLiveTimeSec(t);
+    }, 200);
+    return () => window.clearInterval(timer);
+  }, [open, isPlaying, track?.id]);
+
+  useEffect(() => {
     if (!open) {
       setHoldProgress(0);
       setSlidePct(0);
       setSlidePx(0);
-      setEditOpen(false);
       if (holdTimerRef.current) {
         window.clearInterval(holdTimerRef.current);
         holdTimerRef.current = null;
@@ -168,6 +163,12 @@ export function PocketGuardOverlay({
     };
   }, [open]);
 
+  const effectiveTimeSec = isPlaying ? liveTimeSec : currentTimeSec;
+  const liveLyric = useMemo(
+    () => extractActiveLyricLine(track, effectiveTimeSec) ?? activeLyricLine ?? null,
+    [track, effectiveTimeSec, activeLyricLine]
+  );
+
   if (!open) return null;
 
   const clockText = now.toLocaleTimeString([], {
@@ -223,58 +224,26 @@ export function PocketGuardOverlay({
 
   const progressPct =
     track && track.durationSec > 0
-      ? Math.max(0, Math.min(100, (currentTimeSec / track.durationSec) * 100))
+      ? Math.max(0, Math.min(100, (effectiveTimeSec / track.durationSec) * 100))
       : 0;
-
-  const toggleConfigKey = (key: keyof Omit<LockScreenConfig, 'unlockMode'>) => {
-    if (!onUpdateLockScreenConfig) return;
-    onUpdateLockScreenConfig({
-      ...config,
-      [key]: !config[key],
-    });
-  };
-
-  const setUnlockMode = (mode: LockScreenConfig['unlockMode']) => {
-    if (!onUpdateLockScreenConfig) return;
-    onUpdateLockScreenConfig({
-      ...config,
-      unlockMode: mode,
-    });
-  };
 
   const showSlide = config.unlockMode === 'slide' || config.unlockMode === 'both';
   const showHold = config.unlockMode === 'hold' || config.unlockMode === 'both';
 
   return (
-    <>
     <div
       role="dialog"
       aria-modal="true"
       aria-label="Lock screen"
       onClick={(e) => e.stopPropagation()}
-      className="fixed inset-0 z-[95] flex flex-col items-center justify-between bg-black px-7 py-8 text-white select-none"
+      className="fixed inset-0 z-[95] flex flex-col items-center justify-between bg-black px-7 py-8 text-white select-none touch-none"
     >
-      {/* Top minimal row: lock indicator + edit button */}
-      <div className="flex w-full max-w-sm items-center justify-between pt-2">
+      {/* Minimal centered lock indicator */}
+      <div className="flex w-full max-w-sm items-center justify-center pt-2">
         <div className="flex items-center gap-1.5 text-white/50">
           <Lock className="h-3.5 w-3.5" aria-hidden="true" />
           <span className="text-[11px] font-medium tracking-wider uppercase">Locked</span>
         </div>
-
-        {onUpdateLockScreenConfig && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setEditOpen((prev) => !prev);
-            }}
-            aria-label="Edit lock screen"
-            className="inline-flex h-8 items-center gap-1.5 rounded-full border border-white/20 bg-black px-3 text-[11px] font-medium text-white/80 hover:border-white/40 hover:text-white active:scale-95 transition-transform"
-          >
-            <SlidersHorizontal className="h-3 w-3" aria-hidden="true" />
-            <span>Edit</span>
-          </button>
-        )}
       </div>
 
       {/* Upper center: ultra-simple B&W clock, date, and battery bar */}
@@ -312,7 +281,7 @@ export function PocketGuardOverlay({
         )}
       </div>
 
-      {/* Middle: ultra-clean borderless track info, progress, lyrics, controls */}
+      {/* Middle: ultra-clean borderless track info, lyrics, progress, controls */}
       <div className="flex w-full max-w-sm flex-col items-center gap-5 text-center">
         {config.showTrackInfo && (
           <div className="w-full space-y-1">
@@ -325,9 +294,9 @@ export function PocketGuardOverlay({
           </div>
         )}
 
-        {config.showLyrics && activeLyricLine && (
-          <div className="max-w-[300px] line-clamp-2 text-[13px] font-light leading-relaxed text-white/65">
-            {activeLyricLine}
+        {config.showLyrics && liveLyric && (
+          <div className="max-w-[300px] line-clamp-2 text-[13px] font-light leading-relaxed text-white/75">
+            {liveLyric}
           </div>
         )}
 
@@ -340,7 +309,7 @@ export function PocketGuardOverlay({
               />
             </div>
             <div className="flex items-center justify-between font-mono text-[10px] tabular-nums text-white/45">
-              <span>{formatDuration(currentTimeSec)}</span>
+              <span>{formatDuration(effectiveTimeSec)}</span>
               <span>{formatDuration(track.durationSec)}</span>
             </div>
           </div>
@@ -421,7 +390,7 @@ export function PocketGuardOverlay({
       </div>
 
       {/* Bottom unlock controls (pure black & white) */}
-      <div className="w-full max-w-sm space-y-3 pb-3 touch-none">
+      <div className="w-full max-w-sm space-y-3 pb-3">
         {showSlide && (
           <div
             ref={trackRef}
@@ -483,101 +452,5 @@ export function PocketGuardOverlay({
         )}
       </div>
     </div>
-
-      {/* Monochrome Edit Bottom Sheet (rendered outside main flex flow for clean mobile scrolling) */}
-      {editOpen && onUpdateLockScreenConfig && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Edit lock screen layout"
-          onClick={() => setEditOpen(false)}
-          style={{ backgroundColor: 'rgba(0, 0, 0, 0.75)' }}
-          className="fixed inset-0 z-[97] flex items-end justify-center"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md overflow-hidden rounded-t-3xl border border-b-0 border-white/20 bg-black px-6 pt-3.5 pb-7 text-white"
-          >
-            <div className="mx-auto mb-3.5 h-1 w-10 rounded-full bg-white/25" />
-
-            <div className="mb-3 flex items-center justify-between">
-              <h2 className="text-[16px] font-semibold text-white">Edit Lock Screen</h2>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => onUpdateLockScreenConfig({ ...DEFAULT_LOCK_SCREEN_CONFIG })}
-                  className="rounded-full border border-white/20 px-3 py-1.5 text-[12px] font-medium text-white/75 hover:border-white/40 hover:text-white"
-                >
-                  Reset
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setEditOpen(false)}
-                  className="rounded-full bg-white px-4 py-1.5 text-[12px] font-semibold text-black active:scale-95 transition-transform"
-                >
-                  Done
-                </button>
-              </div>
-            </div>
-
-            <div className="max-h-[62dvh] space-y-0.5 overflow-y-auto pr-0.5">
-              {EDIT_TOGGLES.map((item) => {
-                const enabled = Boolean(config[item.key]);
-                return (
-                  <button
-                    key={item.key}
-                    type="button"
-                    role="switch"
-                    aria-checked={enabled}
-                    onClick={() => toggleConfigKey(item.key)}
-                    className="flex w-full items-center justify-between rounded-xl px-2 py-2 text-left hover:bg-white/[0.06]"
-                  >
-                    <span className="text-[14px] font-normal text-white">{item.label}</span>
-                    <span
-                      className={`relative inline-flex h-[26px] w-[46px] shrink-0 items-center rounded-full border transition-colors ${
-                        enabled ? 'border-white bg-white' : 'border-white/30 bg-black'
-                      }`}
-                    >
-                      <span
-                        className={`inline-block h-[18px] w-[18px] rounded-full transition-transform ${
-                          enabled
-                            ? 'translate-x-[23px] bg-black'
-                            : 'translate-x-[3px] bg-white/75'
-                        }`}
-                      />
-                    </span>
-                  </button>
-                );
-              })}
-
-              <div className="pt-3">
-                <div className="mb-2 px-2 text-[12px] font-medium text-white/55">
-                  Unlock style
-                </div>
-                <div className="grid grid-cols-3 gap-2 px-1">
-                  {UNLOCK_MODES.map((opt) => {
-                    const active = config.unlockMode === opt.value;
-                    return (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        onClick={() => setUnlockMode(opt.value)}
-                        className={`rounded-full border py-2 text-[12px] font-medium transition-colors ${
-                          active
-                            ? 'border-white bg-white text-black'
-                            : 'border-white/20 bg-black text-white/75 hover:border-white/40'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-    </>
   );
 }

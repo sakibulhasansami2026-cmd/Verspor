@@ -239,7 +239,7 @@ export const DEFAULT_LIBRARY_SETTINGS: LibrarySettings = {
     showTrackInfo: true,
     showProgress: true,
     showControls: true,
-    showLyrics: false,
+    showLyrics: true,
     unlockMode: 'slide',
   },
 };
@@ -252,7 +252,7 @@ export const DEFAULT_LOCK_SCREEN_CONFIG: LockScreenConfig = {
   showTrackInfo: true,
   showProgress: true,
   showControls: true,
-  showLyrics: false,
+  showLyrics: true,
   unlockMode: 'slide',
 };
 
