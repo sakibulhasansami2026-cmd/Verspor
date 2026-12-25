@@ -477,3 +477,28 @@ export function buildProfileFromDetectedDac(
     isDetectedLive: !isBt,
   };
 }
+
+export function isSameDetectedUsbDevice(
+  prevConnectedId: string | null,
+  activeDac:
+    | { id?: string; name?: string; usbVendorId?: number; usbProductId?: number }
+    | null
+    | undefined,
+  candidate: Pick<DetectedUsbDac, 'id' | 'modelName' | 'vendorId' | 'productId'>
+): boolean {
+  if (!prevConnectedId) return false;
+  if (prevConnectedId === candidate.id) return true;
+  if (
+    activeDac?.usbVendorId &&
+    activeDac?.usbProductId &&
+    candidate.vendorId &&
+    candidate.productId &&
+    activeDac.usbVendorId === candidate.vendorId &&
+    activeDac.usbProductId === candidate.productId
+  ) {
+    return true;
+  }
+  const activeName = (activeDac?.name ?? '').trim().toLowerCase();
+  const candName = candidate.modelName.trim().toLowerCase();
+  return Boolean(activeName && candName && activeName === candName);
+}

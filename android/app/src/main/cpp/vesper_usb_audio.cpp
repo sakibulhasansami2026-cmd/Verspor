@@ -16,6 +16,7 @@
 
 #ifdef __ANDROID__
 #include <android/log.h>
+#include <jni.h>
 #define VLOGI(...) __android_log_print(ANDROID_LOG_INFO, "VesperUsbAudio", __VA_ARGS__)
 #define VLOGW(...) __android_log_print(ANDROID_LOG_WARN, "VesperUsbAudio", __VA_ARGS__)
 #define VLOGE(...) __android_log_print(ANDROID_LOG_ERROR, "VesperUsbAudio", __VA_ARGS__)
@@ -28,6 +29,41 @@
 namespace vesper::usb {
 
 namespace {
+
+#ifdef __ANDROID__
+std::atomic<JavaVM*> g_javaVm{nullptr};
+
+void boostNativeThreadUrgentAudio() {
+  setpriority(PRIO_PROCESS, 0, -16);
+  JavaVM* vm = g_javaVm.load();
+  if (!vm) return;
+  JNIEnv* env = nullptr;
+  bool attached = false;
+  if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
+    JavaVMAttachArgs args{JNI_VERSION_1_6, "VesperUsbUrbWorker", nullptr};
+    if (vm->AttachCurrentThread(&env, &args) == JNI_OK && env != nullptr) {
+      attached = true;
+    }
+  }
+  if (env) {
+    jclass processCls = env->FindClass("android/os/Process");
+    if (processCls) {
+      jmethodID setPrioMid = env->GetStaticMethodID(processCls, "setThreadPriority", "(I)V");
+      if (setPrioMid) {
+        // android.os.Process.THREAD_PRIORITY_URGENT_AUDIO == -19
+        env->CallStaticVoidMethod(processCls, setPrioMid, -19);
+      }
+      env->DeleteLocalRef(processCls);
+    }
+    if (env->ExceptionCheck()) {
+      env->ExceptionClear();
+    }
+  }
+  if (attached) {
+    vm->DetachCurrentThread();
+  }
+}
+#endif
 
 constexpr uint8_t USB_CLASS_AUDIO_CODE = 0x01;
 constexpr uint8_t USB_SUBCLASS_AUDIOCONTROL = 0x01;
@@ -779,9 +815,9 @@ OpenUsbResult VesperUsbAudioEngine::openAndStart(
       numUrbs_ = std::clamp((clampedBufMs + 7) / 8, 3, 8);
     }
     int urbWindowMs = std::max(12, (packetsPerUrb_ * numUrbs_ * 1000) / std::max(1, packetsPerSec_));
-    bufferCapacityMs_.store(urbWindowMs + std::max(64, clampedBufMs * 3));
+    size_t ringMs = static_cast<size_t>(std::max(360, clampedBufMs * 10));
+    bufferCapacityMs_.store(urbWindowMs + static_cast<int>(ringMs));
 
-    size_t ringMs = static_cast<size_t>(std::max(160, clampedBufMs * 5));
     size_t ringBytes = (static_cast<size_t>(sampleRateHz_) * static_cast<size_t>(frameBytes_) * ringMs) / 1000u;
     ringBytes = std::max<size_t>(65536u, ringBytes);
     // Align cleanly to frame boundary
@@ -930,9 +966,17 @@ void VesperUsbAudioEngine::close() {
   fd_ = -1;
 }
 
+void setJavaVmForAudioPriority(void* vm) {
+#ifdef __ANDROID__
+  g_javaVm.store(static_cast<JavaVM*>(vm));
+#else
+  (void)vm;
+#endif
+}
+
 void VesperUsbAudioEngine::urbWorkerLoop() {
 #ifdef __ANDROID__
-  setpriority(PRIO_PROCESS, 0, -16);
+  boostNativeThreadUrgentAudio();
 #endif
 
   const size_t urbStructSize =
@@ -1112,11 +1156,18 @@ void VesperUsbAudioEngine::urbWorkerLoop() {
 
   bool interfaceActive = true;
 
-  // Brief initial pre-roll wait (up to 15ms) so first URBs contain real audio rather than zeros
+  const size_t preRollTargetBytes = std::min<size_t>(
+    ringBuf_.size() / 4,
+    std::max<size_t>(static_cast<size_t>(frameBytes_) * 256u,
+                     (static_cast<size_t>(sampleRateHz_) * static_cast<size_t>(frameBytes_) * 24u) / 1000u)
+  );
+
+  // Brief initial pre-roll wait (up to 35ms) so first URBs contain steady audio across transitions
   {
     std::unique_lock<std::mutex> lk(ringMutex_);
-    if (ringFillBytes_ == 0 && !stopRequested_.load() && !paused_.load()) {
-      ringHasDataCv_.wait_for(lk, std::chrono::milliseconds(15));
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(35);
+    while (ringFillBytes_ < preRollTargetBytes && !stopRequested_.load() && !paused_.load()) {
+      if (ringHasDataCv_.wait_until(lk, deadline) == std::cv_status::timeout) break;
     }
   }
 
@@ -1154,8 +1205,9 @@ void VesperUsbAudioEngine::urbWorkerLoop() {
       resetAccumRequested_.store(true);
       {
         std::unique_lock<std::mutex> lk(ringMutex_);
-        if (ringFillBytes_ == 0 && !stopRequested_.load() && !paused_.load()) {
-          ringHasDataCv_.wait_for(lk, std::chrono::milliseconds(12));
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(35);
+        while (ringFillBytes_ < preRollTargetBytes && !stopRequested_.load() && !paused_.load()) {
+          if (ringHasDataCv_.wait_until(lk, deadline) == std::cv_status::timeout) break;
         }
       }
       for (auto& s : outSlots) {
@@ -1223,6 +1275,19 @@ void VesperUsbAudioEngine::urbWorkerLoop() {
       }
     }
 
+    if (deviceGone) break;
+
+    // Recover any URB slot that temporarily dropped out on transient submit error
+    for (auto& s : outSlots) {
+      if (!s.inFlight && !stopRequested_.load() && !paused_.load()) {
+        if (!fillAndSubmitOutUrb(s)) {
+          if (errno == ENODEV || errno == ESHUTDOWN || errno == EBADF) {
+            deviceGone = true;
+          }
+          break;
+        }
+      }
+    }
     if (deviceGone) break;
   }
 

@@ -10,10 +10,12 @@ import {
   buildSimilarSongRadio,
   clampDacVolumeDb,
   clampSeekSec,
+  computeAnalogWarmthSample,
   computeAutoPreampDb,
   computeCascadedEqPeakDb,
   computeCumulativeHeadroomDb,
   computeDacGainStageDb,
+  computeDspExtraHeadroomDb,
   computeGlassSurfaceTokens,
   computeListeningStats,
   computeMsebFilters,
@@ -53,7 +55,7 @@ import {
 } from './libraryEngine';
 import { DEFAULT_EQ_PRESETS, DEFAULT_EXCLUDED_FOLDERS, DEFAULT_PARAMETRIC_BANDS, SEED_DAC_DEVICES, SEED_TRACKS } from './seedLibrary';
 import { DEFAULT_DSP_SETTINGS, DEFAULT_LIBRARY_SETTINGS, DEFAULT_LOCK_SCREEN_CONFIG, loadPersistedState, parseLocalBackup, sanitizeDspSettings, sanitizeLockScreenConfig, sanitizeMeshSyncOffsetMs, type PersistedState } from './persistence';
-import { inferDacCapabilities, isLikelyExternalUsbAudioLabel } from './usbDetector';
+import { inferDacCapabilities, isLikelyExternalUsbAudioLabel, isSameDetectedUsbDevice } from './usbDetector';
 import { mergeScannedTracks } from './localScanner';
 import { resolveAbsoluteArtworkUrl } from '../playback/mediaSession';
 import { pickBestLrclibCandidate, sanitizeTrackMetadataForLyrics } from './lyricsOnline';
@@ -1424,3 +1426,136 @@ test('sanitizeLockScreenConfig defaults cleanly and validates unlockMode and boo
   assert.equal(invalid.showClock, true);
   assert.equal(invalid.unlockMode, 'slide');
 });
+
+test('isSameDetectedUsbDevice prevents false USB DAC re-activation across ALSA/libusb ID transitions', () => {
+  const active = {
+    id: 'android-usb-14',
+    name: 'FiiO KA17',
+    usbVendorId: 0x2972,
+    usbProductId: 0x0088,
+  };
+  assert.equal(
+    isSameDetectedUsbDevice(null, active, {
+      id: 'usb-10610-136',
+      modelName: 'FiiO KA17',
+      vendorId: 0x2972,
+      productId: 0x0088,
+    }),
+    false
+  );
+  assert.equal(
+    isSameDetectedUsbDevice('android-usb-14', active, {
+      id: 'usb-10610-136',
+      modelName: 'FiiO KA17',
+      vendorId: 0x2972,
+      productId: 0x0088,
+    }),
+    true
+  );
+  assert.equal(
+    isSameDetectedUsbDevice('usb-10610-136', { name: 'Moondrop Dawn Pro' }, {
+      id: 'android-usb-19',
+      modelName: 'Moondrop Dawn Pro',
+    }),
+    true
+  );
+  assert.equal(
+    isSameDetectedUsbDevice('usb-10610-136', active, {
+      id: 'usb-1478-40',
+      modelName: 'Apple USB-C Dongle',
+      vendorId: 0x05ac,
+      productId: 0x110a,
+    }),
+    false
+  );
+});
+
+test('EQ presets, MSEB, Analog Warmth, and Spatial tuning keep strictly negative headroom and unity small-signal warmth', () => {
+  // Default FiiO KA17 seed profile uses low gain (0 dB) so disabling Pure Mode never surprises with +2.5 dB
+  const ka17 = SEED_DAC_DEVICES.find((d) => d.id === 'fiio-ka17');
+  assert.equal(ka17?.gainMode, 'low');
+
+  // Every EQ preset stays strictly below 0 dBFS net peak under auto-preamp
+  for (const preset of DEFAULT_EQ_PRESETS) {
+    const dsp = {
+      ...DEFAULT_DSP_SETTINGS,
+      pureMode: false,
+      eqEnabled: true,
+      eqMode: 'graphic' as const,
+      bandGains: preset.gains,
+      autoPreamp: true,
+    };
+    const peak = computeCascadedEqPeakDb(dsp);
+    const auto = computeAutoPreampDb(dsp);
+    if (peak > 0.1) {
+      assert.ok(
+        peak + auto <= -0.4,
+        `Preset ${preset.id} clipped: peak=${peak}, auto=${auto}, net=${(peak + auto).toFixed(2)}`
+      );
+    } else {
+      assert.equal(auto, 0);
+    }
+  }
+
+  // MSEB +5 and +10 stay strictly below 0 dBFS net peak
+  const mseb5 = {
+    ...DEFAULT_DSP_SETTINGS,
+    pureMode: false,
+    autoPreamp: true,
+    mseb: {
+      enabled: true,
+      overallTemp: 5,
+      bass: 5,
+      bassTexture: 5,
+      warmth: 5,
+      vocal: 3,
+      femaleOvertones: 2,
+      sibilanceLf: 0,
+      sibilance: 0,
+      air: 4,
+      soundstage: 50,
+    },
+  };
+  assert.ok(computeCascadedEqPeakDb(mseb5) + computeAutoPreampDb(mseb5) <= -0.5);
+  assert.ok(computeDspExtraHeadroomDb(mseb5) > 0);
+
+  const mseb10 = {
+    ...mseb5,
+    mseb: {
+      enabled: true,
+      overallTemp: 10,
+      bass: 10,
+      bassTexture: 10,
+      warmth: 10,
+      vocal: 10,
+      femaleOvertones: 10,
+      sibilanceLf: 10,
+      sibilance: 10,
+      air: 10,
+      soundstage: 100,
+    },
+  };
+  assert.ok(computeCascadedEqPeakDb(mseb10) + computeAutoPreampDb(mseb10) <= -0.5);
+
+  // Analog warmth shelves count in peak response
+  const tubePeak = computeCascadedEqPeakDb({
+    ...DEFAULT_DSP_SETTINGS,
+    pureMode: false,
+    analogWarmthMode: 'tube',
+  });
+  assert.ok(tubePeak >= 1.0 && tubePeak <= 1.5, `expected tube shelf peak ~1.2 dB, got ${tubePeak}`);
+
+  // Analog warmth waveshaper has exact unity small-signal slope (0 dB jump) and zero DC offset
+  for (const mode of ['tube', 'tape'] as const) {
+    const eps = 1e-4;
+    const slope = computeAnalogWarmthSample(eps, mode) / eps;
+    assert.ok(Math.abs(slope - 1.0) < 0.01, `expected ${mode} unity slope ~1.0, got ${slope}`);
+    let dc = 0;
+    const n = 1024;
+    for (let i = 0; i < n; i++) {
+      dc += computeAnalogWarmthSample(0.75 * Math.sin((2 * Math.PI * i) / n), mode);
+    }
+    assert.ok(Math.abs(dc / n) < 1e-5, `expected zero DC offset for ${mode}, got ${dc / n}`);
+  }
+});
+

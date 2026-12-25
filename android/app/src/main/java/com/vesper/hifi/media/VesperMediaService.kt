@@ -171,9 +171,25 @@ class VesperMediaService : Service() {
     }
   }
 
+  private fun shouldKeepExclusiveUsbPlayback(): Boolean {
+    val hasPhysicalUsb = usbUacController.hasConnectedUsbDac()
+    if (!usbExclusiveMode || !hasPhysicalUsb) return false
+    val mode = try {
+      audioManager.mode
+    } catch (_: Exception) {
+      AudioManager.MODE_NORMAL
+    }
+    if (mode == AudioManager.MODE_RINGTONE || mode == AudioManager.MODE_IN_CALL) {
+      return false
+    }
+    return dspEngine.isDirectUsbActive() ||
+      currentDspConfig.driverPath == "Path B (Custom NDK libusb UAC2)" ||
+      currentDspConfig.bitPerfectEnabled
+  }
+
   private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
     val focusMode = resolveFocusMode()
-    if (focusMode == "ignore") {
+    if (focusMode == "ignore" || shouldKeepExclusiveUsbPlayback()) {
       return@OnAudioFocusChangeListener
     }
     when (focusChange) {
@@ -286,19 +302,23 @@ class VesperMediaService : Service() {
 
   private val outputDeviceCallback = object : AudioDeviceCallback() {
     override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
-      onUsbAudioDevicesChanged()
+      val added = addedDevices ?: return
+      val usbAdded = added.any { dev ->
+        dev.type == AudioDeviceInfo.TYPE_USB_DEVICE || dev.type == AudioDeviceInfo.TYPE_USB_HEADSET
+      }
+      if (usbAdded) {
+        onUsbAudioDevicesChanged()
+      }
     }
 
     override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
       val removed = removedDevices ?: return
-      val externalRemoved = removed.any { dev ->
+      val nonUsbExternalRemoved = removed.any { dev ->
         when (dev.type) {
           AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
           AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
           AudioDeviceInfo.TYPE_WIRED_HEADSET,
           AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
-          AudioDeviceInfo.TYPE_USB_DEVICE,
-          AudioDeviceInfo.TYPE_USB_HEADSET,
           AudioDeviceInfo.TYPE_HEARING_AID -> true
           else -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && (
             dev.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
@@ -306,10 +326,17 @@ class VesperMediaService : Service() {
             )
         }
       }
-      if (externalRemoved) {
+      val usbAlsaRemoved = removed.any { dev ->
+        dev.type == AudioDeviceInfo.TYPE_USB_DEVICE || dev.type == AudioDeviceInfo.TYPE_USB_HEADSET
+      }
+      val physicalUsbStillPresent = usbUacController.findConnectedUsbAudioDevices().isNotEmpty()
+      val physicalUsbGone = usbAlsaRemoved && !physicalUsbStillPresent && !dspEngine.isDirectUsbActive()
+      if (nonUsbExternalRemoved || physicalUsbGone) {
         handleBecomingNoisy("audio_device_removed")
       }
-      onUsbAudioDevicesChanged()
+      if (usbAlsaRemoved) {
+        onUsbAudioDevicesChanged()
+      }
     }
   }
 
@@ -889,10 +916,20 @@ class VesperMediaService : Service() {
   }
 
   fun onUsbAudioDevicesChanged() {
+    val physicalUsbPresent = usbUacController.findConnectedUsbAudioDevices().isNotEmpty()
+    if (dspEngine.isDirectUsbActive() && physicalUsbPresent) {
+      // Direct NDK USB owns usbfs endpoints with kernel snd_usb_audio intentionally detached;
+      // ALSA AudioDeviceInfo disappearance/reappearance must not tear down the active USB DAC stream.
+      usbUacController.syncUnityLockForPlayback(desiredPlaying, usbExclusiveMode)
+      updateMediaSessionVolumeRouting()
+      return
+    }
     val preferred = usbUacController.findPreferredUsbOutputDeviceInfo()
     if (preferred != null) {
-      dspEngine.forceDeviceRebind(preferred)
-    } else {
+      if (!dspEngine.hasSamePreferredDevice(preferred)) {
+        dspEngine.forceDeviceRebind(preferred)
+      }
+    } else if (!physicalUsbPresent) {
       dspEngine.setPreferredDevice(null)
     }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -1271,7 +1308,7 @@ class VesperMediaService : Service() {
     // Keep mediaSession active while a native track is loaded/paused so lockscreen/notification Play/Pause
     // stays bound cleanly, while detaching foreground priority so paused state never behaves like active playback.
     mediaSession.isActive = nativePlaybackActive && currentTrack() != null
-    if (isForegroundStarted) {
+    if (isForegroundStarted && userInitiated) {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
         stopForeground(STOP_FOREGROUND_DETACH)
       } else {
@@ -1281,7 +1318,9 @@ class VesperMediaService : Service() {
       isForegroundStarted = false
     }
     updateMediaSessionVolumeRouting()
-    releaseWakeLock()
+    if (userInitiated) {
+      releaseWakeLock()
+    }
     publishCurrentNativeState(notifyUi = true, forceStateSync = true)
   }
 
@@ -1507,9 +1546,9 @@ class VesperMediaService : Service() {
               eqContribution +
                 (if (currentDspConfig.bassBoostDb > 0.1 && centerHz <= 140.0) currentDspConfig.bassBoostDb * 0.65 else 0.0)
             }
-            val safeCapDb = (maxLevel * 0.85) / 100.0
+            // Subtractive/unity-peak trim prevents Android HAL Equalizer from clipping on +6..+15 dB boosts
             val peakDb = rawGainsDb.maxOrNull() ?: 0.0
-            val trimDb = if (peakDb > safeCapDb) peakDb - safeCapDb else 0.0
+            val trimDb = if (peakDb > 0.0) peakDb else 0.0
             for (b in 0 until numBands) {
               val gainDb = rawGainsDb[b] - trimDb
               val millibels = (gainDb * 100.0).toInt().coerceIn(minLevel, maxLevel)
@@ -1747,8 +1786,10 @@ class VesperMediaService : Service() {
     if (!isPlaying) {
       usbUacController.syncUnityLockForPlayback(false, usbExclusiveMode)
       abandonAudioFocusCompat()
+      releaseWakeLock()
     } else {
       requestAudioFocus()
+      acquireWakeLock()
       usbUacController.syncUnityLockForPlayback(true, usbExclusiveMode)
     }
     updateMediaSessionVolumeRouting()
@@ -1840,7 +1881,7 @@ class VesperMediaService : Service() {
                   artist = artist,
                   album = album,
                   durationMs = durationMs,
-                  isPlaying = desiredPlaying,
+                  isPlaying = if (nativePlaybackActive) desiredPlaying else isPlaying,
                   artwork = bmp,
                   specLine = specLine
                 )

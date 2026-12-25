@@ -320,6 +320,7 @@ class VesperPcmDspEngine(
   private var vocalLowL = 0.0
   private var vocalLowR = 0.0
   private var nightCompEnv = 0.0
+  private var limiterGainEnv = 1.0
   private var ditherSeed: Long = 0x5DEECE66DL
 
   // Resampler fractional phase accumulator when outputTrackSampleRate != decodedSampleRateHz
@@ -474,10 +475,10 @@ class VesperPcmDspEngine(
         outR = yR
       }
 
-      val dry = 1.0 - wetMix * 0.35
-      val wet = wetMix * 2.2
-      outSampleL = (inL * dry + outL * wet).coerceIn(-1.2, 1.2)
-      outSampleR = (inR * dry + outR * wet).coerceIn(-1.2, 1.2)
+      val dry = 1.0 - wetMix * 0.40
+      val wet = wetMix * 0.65
+      outSampleL = inL * dry + outL * wet
+      outSampleR = inR * dry + outR * wet
     }
   }
 
@@ -741,7 +742,14 @@ class VesperPcmDspEngine(
 
   fun getAudioSessionId(): Int = audioTrack?.audioSessionId ?: AudioManager.AUDIO_SESSION_ID_GENERATE
 
+  fun hasSamePreferredDevice(device: AudioDeviceInfo?): Boolean {
+    return preferredDevice?.id == device?.id
+  }
+
   fun setPreferredDevice(device: AudioDeviceInfo?) {
+    if (device == null && directUsbActive && usbUacController?.findConnectedUsbAudioDevices()?.isNotEmpty() == true) {
+      return
+    }
     val changed = preferredDevice?.id != device?.id
     preferredDevice = device
     if (device == null) {
@@ -1415,8 +1423,15 @@ class VesperPcmDspEngine(
   }
 
   private fun chooseTargetSampleRate(sourceRate: Int, cfg: DspConfig, device: AudioDeviceInfo?): Int {
-    val isUsbDev = device != null &&
+    val hasAlsaUsb = device != null &&
       (device.type == AudioDeviceInfo.TYPE_USB_DEVICE || device.type == AudioDeviceInfo.TYPE_USB_HEADSET)
+    val hasPhysicalUsb = usbUacController?.findConnectedUsbAudioDevices()?.isNotEmpty() == true
+    val isDirectUsbIntent =
+      cfg.usbExclusiveMode &&
+        cfg.driverPath == "Path B (Custom NDK libusb UAC2)" &&
+        NativeUsbAudioEngine.isLibraryAvailable() &&
+        usbUacController?.hasUsbHostPermission() == true
+    val isUsbDev = hasAlsaUsb || (hasPhysicalUsb && (directUsbActive || isDirectUsbIntent))
     // Shared OS routes (built-in phone speaker, 3.5mm jack, Bluetooth A2DP/BLE without external USB DAC):
     // Always output at standard 44.1kHz or 48kHz OS mixer clock so OEM HALs (Vivo/MediaTek/Qualcomm)
     // never mis-clock 88.2/96/192kHz streams into 2x-4x fast chipmunk playback.
@@ -1436,7 +1451,7 @@ class VesperPcmDspEngine(
       min(48000, cfg.maxSampleRateHz.coerceAtLeast(44100))
     }
 
-    val devRates = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+    val devRates = if (device != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
       device.sampleRates.filter { it > 0 && it <= cfg.maxSampleRateHz.coerceAtLeast(44100) }.sorted()
     } else {
       emptyList()
@@ -1464,7 +1479,14 @@ class VesperPcmDspEngine(
   private fun createOrResetAudioTrack(sourceSampleRate: Int, sourceBitDepth: Int) {
     val cfg = dspConfig
     val dev = preferredDevice
-    val isUsbDev = dev != null && (dev.type == AudioDeviceInfo.TYPE_USB_DEVICE || dev.type == AudioDeviceInfo.TYPE_USB_HEADSET)
+    val hasAlsaUsb = dev != null && (dev.type == AudioDeviceInfo.TYPE_USB_DEVICE || dev.type == AudioDeviceInfo.TYPE_USB_HEADSET)
+    val hasPhysicalUsb = usbUacController?.findConnectedUsbAudioDevices()?.isNotEmpty() == true
+    val isDirectUsbIntent =
+      cfg.usbExclusiveMode &&
+        cfg.driverPath == "Path B (Custom NDK libusb UAC2)" &&
+        NativeUsbAudioEngine.isLibraryAvailable() &&
+        usbUacController?.hasUsbHostPermission() == true
+    val isUsbDev = hasAlsaUsb || (hasPhysicalUsb && (directUsbActive || isDirectUsbIntent))
     val targetRate = chooseTargetSampleRate(sourceSampleRate, cfg, dev)
 
     val nextSpeed = (if (cfg.speed.isFinite()) cfg.speed else 1.0f).coerceIn(0.5f, 2.0f)
@@ -1483,7 +1505,7 @@ class VesperPcmDspEngine(
 
     val wantDirectNdkUsb =
       !needsSonic &&
-        isUsbDev &&
+        hasPhysicalUsb &&
         cfg.usbExclusiveMode &&
         cfg.bitPerfectEnabled &&
         cfg.driverPath == "Path B (Custom NDK libusb UAC2)" &&
@@ -1494,16 +1516,16 @@ class VesperPcmDspEngine(
     val existing = audioTrack
     val targetDevId = dev?.id ?: -1
 
-    // Reuse already-open Direct NDK USB stream when configuration matches
+    // Reuse already-open Direct NDK USB stream even if ALSA dev?.id disappeared after kernel detach
     if (
       directUsbActive &&
+      NativeUsbAudioEngine.isOpen() &&
       wantDirectNdkUsb &&
       !returningToUnity &&
       audioTrackRequestedRate == targetRate &&
       audioTrackDriverPath == cfg.driverPath &&
       audioTrackBufferMs == cfg.usbBufferMs &&
       audioTrackBitPerfectRequested == wantBitPerfectDriver &&
-      audioTrackDeviceId == targetDevId &&
       audioTrackPureMode == cfg.pureMode
     ) {
       if (!paused) {
@@ -1684,11 +1706,8 @@ class VesperPcmDspEngine(
         val bufFloor = if (needsSonic) {
           max(minBuf * 4, 32768)
         } else if (isUsbDev) {
-          when {
-            targetMs <= 15 && dev != null -> max(minBuf * 2, 8192)
-            targetMs <= 25 -> max(minBuf * 2, 12288)
-            else -> max(minBuf * 3, 24576)
-          }
+          val usbMinBytes = ((rate.toLong() * bytesPerFrame * max(targetMs, 60)) / 1000L).toInt()
+          max(minBuf * 3, max(24576, usbMinBytes))
         } else {
           max(minBuf * 3, 24576)
         }
@@ -1819,6 +1838,82 @@ class VesperPcmDspEngine(
     }
   }
 
+  private fun writeBytesLoop(bytes: ByteArray, totalBytes: Int, frameBytes: Int): Boolean {
+    var offset = 0
+    var zeroWrites = 0
+    while (offset < totalBytes && running && !paused && pendingSeekMs < 0L) {
+      val written = if (directUsbActive) {
+        NativeUsbAudioEngine.writePcm(bytes, offset, totalBytes - offset)
+      } else {
+        val activeTrack = audioTrack ?: return true
+        activeTrack.write(bytes, offset, totalBytes - offset, AudioTrack.WRITE_BLOCKING)
+      }
+      if (written < 0) return true
+      if (written == 0) {
+        zeroWrites++
+        if (zeroWrites > 80) return false
+        try {
+          Thread.sleep(2L)
+        } catch (_: InterruptedException) {
+          return false
+        }
+        continue
+      }
+      zeroWrites = 0
+      offset += written
+      totalOutputFramesWritten += (written / max(1, frameBytes)).toLong()
+    }
+    return false
+  }
+
+  private fun writeFloatsLoop(floats: FloatArray, totalSamples: Int): Boolean {
+    var offset = 0
+    var zeroWrites = 0
+    while (offset < totalSamples && running && !paused && pendingSeekMs < 0L) {
+      val activeTrack = audioTrack ?: return true
+      val written = activeTrack.write(floats, offset, totalSamples - offset, AudioTrack.WRITE_BLOCKING)
+      if (written < 0) return true
+      if (written == 0) {
+        zeroWrites++
+        if (zeroWrites > 80) return false
+        try {
+          Thread.sleep(2L)
+        } catch (_: InterruptedException) {
+          return false
+        }
+        continue
+      }
+      zeroWrites = 0
+      offset += written
+      totalOutputFramesWritten += (written / 2).toLong()
+    }
+    return false
+  }
+
+  private fun writeShortsLoop(shorts: ShortArray, totalSamples: Int): Boolean {
+    var offset = 0
+    var zeroWrites = 0
+    while (offset < totalSamples && running && !paused && pendingSeekMs < 0L) {
+      val activeTrack = audioTrack ?: return true
+      val written = activeTrack.write(shorts, offset, totalSamples - offset, AudioTrack.WRITE_BLOCKING)
+      if (written < 0) return true
+      if (written == 0) {
+        zeroWrites++
+        if (zeroWrites > 80) return false
+        try {
+          Thread.sleep(2L)
+        } catch (_: InterruptedException) {
+          return false
+        }
+        continue
+      }
+      zeroWrites = 0
+      offset += written
+      totalOutputFramesWritten += (written / 2).toLong()
+    }
+    return false
+  }
+
   private fun decodeAndWriteFrameChunk(
     buf: ByteBuffer,
     channels: Int,
@@ -1858,12 +1953,14 @@ class VesperPcmDspEngine(
     val cfAlpha = (2.0 * PI * 1800.0) / (2.0 * PI * 1800.0 + sourceSampleRate)
     val delaySamples = max(4, min(delayBufL.size - 1, (0.0003 * sourceSampleRate).roundToInt()))
     val cfMix = (cfg.crossfeedPct / 100.0) * 0.35
-    val virtWidth = 1.0 + (cfg.virtualizerPct / 100.0) * 0.75
+    val virtWidth = 1.0 + (cfg.virtualizerPct / 100.0) * 0.45
     val bal = cfg.balance.coerceIn(-1.0, 1.0)
     val balGainL = if (bal > 0.0) (1.0 - bal).coerceIn(0.0, 1.0) else 1.0
     val balGainR = if (bal < 0.0) (1.0 + bal).coerceIn(0.0, 1.0) else 1.0
-    val gainStageDb = if (!cfg.pureMode) {
+    val gainStageDb = if (!cfg.pureMode && !cfg.autoPreamp) {
       ((if (cfg.gainMode == "high") 2.5 else 0.0) + cfg.maxVolumeBoostDb.coerceIn(0.0, 6.0)).coerceIn(0.0, 6.0)
+    } else if (!cfg.pureMode && cfg.maxVolumeBoostDb > 0.05) {
+      cfg.maxVolumeBoostDb.coerceIn(0.0, 6.0)
     } else {
       0.0
     }
@@ -2002,25 +2099,10 @@ class VesperPcmDspEngine(
         meterWriteCount += 1L
       }
 
-      var rawWriteError = false
-      try {
-        var offset = 0
-        while (offset < needed && running && !paused && pendingSeekMs < 0L) {
-          val written = if (directUsbActive) {
-            NativeUsbAudioEngine.writePcm(rawBytes, offset, needed - offset)
-          } else {
-            audioTrack!!.write(rawBytes, offset, needed - offset, AudioTrack.WRITE_BLOCKING)
-          }
-          if (written < 0) {
-            rawWriteError = true
-            break
-          }
-          if (written == 0) break
-          offset += written
-          totalOutputFramesWritten += (written / frameBytes).toLong()
-        }
+      val rawWriteError = try {
+        writeBytesLoop(rawBytes, needed, frameBytes)
       } catch (_: Exception) {
-        rawWriteError = true
+        true
       }
       if (rawWriteError) {
         pendingTrackReconfigure = true
@@ -2050,7 +2132,10 @@ class VesperPcmDspEngine(
     val nightActive = !cfg.pureMode && !useSystemEq && cfg.nightListeningEnabled
     val nightAtkAlpha = 1.0 - kotlin.math.exp(-1.0 / (0.012 * sr))
     val nightRelAlpha = 1.0 - kotlin.math.exp(-1.0 / (0.220 * sr))
+    val limAtkAlpha = 1.0 - kotlin.math.exp(-1.0 / (0.0004 * sr))
+    val limRelAlpha = 1.0 - kotlin.math.exp(-1.0 / (0.090 * sr))
     var nEnv = nightCompEnv
+    var limGain = limiterGainEnv
     var bDc = meterBassDc
     var bLp1 = meterBassLp1
     var bLp2 = meterBassLp2
@@ -2101,11 +2186,17 @@ class VesperPcmDspEngine(
           }
 
           if (tubeActive) {
-            l = tanh((l + 0.045 * l * l) * 1.55) / tanh(1.55)
-            r = tanh((r + 0.045 * r * r) * 1.55) / tanh(1.55)
+            // Unity small-signal slope (0 dB gain jump) + zero DC offset warm triode rounding
+            val tL = tanh(l * 1.65) / 1.65
+            val tR = tanh(r * 1.65) / 1.65
+            l = 0.45 * l + 0.55 * tL
+            r = 0.45 * r + 0.55 * tR
           } else if (tapeActive) {
-            l = tanh(l * 1.32) / tanh(1.32)
-            r = tanh(r * 1.32) / tanh(1.32)
+            // Unity small-signal slope (0 dB gain jump) + smooth magnetic soft saturation
+            val tL = tanh(l * 1.35) / 1.35
+            val tR = tanh(r * 1.35) / 1.35
+            l = 0.50 * l + 0.50 * tL
+            r = 0.50 * r + 0.50 * tR
           }
         }
 
@@ -2165,12 +2256,12 @@ class VesperPcmDspEngine(
           val det = max(abs(l), abs(r))
           val coeff = if (det > nEnv) nightAtkAlpha else nightRelAlpha
           nEnv += (det - nEnv) * coeff
-          val threshold = 0.063 // ~-24 dBFS
+          val threshold = 0.10 // ~-20 dBFS
           val gainComp = if (nEnv > threshold) {
-            val ratioExp = (1.0 / 2.6) - 1.0
-            (nEnv / threshold).pow(ratioExp) * 1.32
+            val ratioExp = (1.0 / 2.2) - 1.0
+            (nEnv / threshold).pow(ratioExp) * 1.12
           } else {
-            1.32
+            1.12
           }
           l *= gainComp
           r *= gainComp
@@ -2191,9 +2282,14 @@ class VesperPcmDspEngine(
         l *= balGainL * digGain
         r *= balGainR * digGain
 
-        if ((!useSystemEq && cfg.limiterEnabled) || gainStageDb > 0.1) {
-          l = softLimit(l)
-          r = softLimit(r)
+        if (cfg.limiterEnabled || gainStageDb > 0.1 || useSystemEq) {
+          // Linked-stereo transparent envelope-following peak limiter (ceiling -0.54 dBFS = 0.94)
+          val peak = max(abs(l), abs(r))
+          val targetGain = if (peak > 0.94) 0.94 / peak else 1.0
+          val limAlpha = if (targetGain < limGain) limAtkAlpha else limRelAlpha
+          limGain += (targetGain - limGain) * limAlpha
+          l = (l * limGain).coerceIn(-0.985, 0.985)
+          r = (r * limGain).coerceIn(-0.985, 0.985)
         } else {
           l = l.coerceIn(-1.0, 1.0)
           r = r.coerceIn(-1.0, 1.0)
@@ -2255,6 +2351,7 @@ class VesperPcmDspEngine(
     }
 
     nightCompEnv = nEnv
+    limiterGainEnv = limGain
     meterBassDc = bDc
     meterBassLp1 = bLp1
     meterBassLp2 = bLp2
@@ -2393,17 +2490,7 @@ class VesperPcmDspEngine(
             outFloats[i * 2] = writeL[i].toFloat()
             outFloats[i * 2 + 1] = writeR[i].toFloat()
           }
-          var offset = 0
-          while (offset < needed && running && !paused && pendingSeekMs < 0L) {
-            val written = audioTrack!!.write(outFloats, offset, needed - offset, AudioTrack.WRITE_BLOCKING)
-            if (written < 0) {
-              writeError = true
-              break
-            }
-            if (written == 0) break
-            offset += written
-            totalOutputFramesWritten += (written / 2).toLong()
-          }
+          writeError = writeFloatsLoop(outFloats, needed)
         }
         AudioFormat.ENCODING_PCM_24BIT_PACKED -> {
           val needed = writeFrames * 6
@@ -2420,21 +2507,7 @@ class VesperPcmDspEngine(
             bytes[base + 4] = ((r24 shr 8) and 0xFF).toByte()
             bytes[base + 5] = ((r24 shr 16) and 0xFF).toByte()
           }
-          var offset = 0
-          while (offset < needed && running && !paused && pendingSeekMs < 0L) {
-            val written = if (directUsbActive) {
-              NativeUsbAudioEngine.writePcm(bytes, offset, needed - offset)
-            } else {
-              audioTrack!!.write(bytes, offset, needed - offset, AudioTrack.WRITE_BLOCKING)
-            }
-            if (written < 0) {
-              writeError = true
-              break
-            }
-            if (written == 0) break
-            offset += written
-            totalOutputFramesWritten += (written / 6).toLong()
-          }
+          writeError = writeBytesLoop(bytes, needed, 6)
         }
         AudioFormat.ENCODING_PCM_32BIT -> {
           val needed = writeFrames * 8
@@ -2453,21 +2526,7 @@ class VesperPcmDspEngine(
             bytes[base + 6] = ((r32 shr 16) and 0xFF).toByte()
             bytes[base + 7] = ((r32 shr 24) and 0xFF).toByte()
           }
-          var offset = 0
-          while (offset < needed && running && !paused && pendingSeekMs < 0L) {
-            val written = if (directUsbActive) {
-              NativeUsbAudioEngine.writePcm(bytes, offset, needed - offset)
-            } else {
-              audioTrack!!.write(bytes, offset, needed - offset, AudioTrack.WRITE_BLOCKING)
-            }
-            if (written < 0) {
-              writeError = true
-              break
-            }
-            if (written == 0) break
-            offset += written
-            totalOutputFramesWritten += (written / 8).toLong()
-          }
+          writeError = writeBytesLoop(bytes, needed, 8)
         }
         else -> {
           val needed = writeFrames * 2
@@ -2508,29 +2567,9 @@ class VesperPcmDspEngine(
               outBytes[base + 2] = (sR and 0xFF).toByte()
               outBytes[base + 3] = ((sR shr 8) and 0xFF).toByte()
             }
-            var offset = 0
-            while (offset < neededBytes && running && !paused && pendingSeekMs < 0L) {
-              val written = NativeUsbAudioEngine.writePcm(outBytes, offset, neededBytes - offset)
-              if (written < 0) {
-                writeError = true
-                break
-              }
-              if (written == 0) break
-              offset += written
-              totalOutputFramesWritten += (written / 4).toLong()
-            }
+            writeError = writeBytesLoop(outBytes, neededBytes, 4)
           } else {
-            var offset = 0
-            while (offset < needed && running && !paused && pendingSeekMs < 0L) {
-              val written = audioTrack!!.write(outShorts, offset, needed - offset, AudioTrack.WRITE_BLOCKING)
-              if (written < 0) {
-                writeError = true
-                break
-              }
-              if (written == 0) break
-              offset += written
-              totalOutputFramesWritten += (written / 2).toLong()
-            }
+            writeError = writeShortsLoop(outShorts, needed)
           }
         }
       }
@@ -2611,15 +2650,6 @@ class VesperPcmDspEngine(
     }
   }
 
-  private fun softLimit(x: Double): Double {
-    val ax = abs(x)
-    // Transparent linear headroom up to -1.9 dBFS (0.80), silky tanh mastering ceiling at 0.97 (-0.26 dBFS)
-    if (ax <= 0.80) return x
-    val excess = (ax - 0.80) / 0.17
-    val compressed = 0.80 + 0.17 * tanh(excess)
-    return if (x >= 0.0) compressed else -compressed
-  }
-
   private fun ensureFiltersFor(cfg: DspConfig, sampleRate: Int) {
     val ver = dspVersion
     if (ver == builtForVersion && sampleRate == builtForRate) return
@@ -2678,11 +2708,11 @@ class VesperPcmDspEngine(
     }
 
     if (cfg.analogWarmthMode == "tube") {
-      list.add(BiquadFilter().apply { configure(BiquadSpec("lowshelf", 140.0, 0.71, 2.1), sampleRate.toDouble()) })
-      list.add(BiquadFilter().apply { configure(BiquadSpec("highshelf", 11500.0, 0.71, -1.2), sampleRate.toDouble()) })
+      list.add(BiquadFilter().apply { configure(BiquadSpec("lowshelf", 140.0, 0.71, 1.2), sampleRate.toDouble()) })
+      list.add(BiquadFilter().apply { configure(BiquadSpec("highshelf", 11500.0, 0.71, -1.0), sampleRate.toDouble()) })
     } else if (cfg.analogWarmthMode == "tape") {
-      list.add(BiquadFilter().apply { configure(BiquadSpec("lowshelf", 140.0, 0.71, 1.5), sampleRate.toDouble()) })
-      list.add(BiquadFilter().apply { configure(BiquadSpec("highshelf", 11500.0, 0.71, -2.6), sampleRate.toDouble()) })
+      list.add(BiquadFilter().apply { configure(BiquadSpec("lowshelf", 140.0, 0.71, 0.9), sampleRate.toDouble()) })
+      list.add(BiquadFilter().apply { configure(BiquadSpec("highshelf", 11500.0, 0.71, -2.0), sampleRate.toDouble()) })
     }
 
     when (cfg.digitalFilter) {
@@ -2718,9 +2748,17 @@ class VesperPcmDspEngine(
         if (db > maxPeakDb) maxPeakDb = db
       }
     }
-    // Apply accurate transparent mastering headroom so even all-bands +12 dB stays clean and clip-free
-    val positiveBoostDb = max(0.0, maxPeakDb + max(0.0, cfg.replayGainDb))
-    computedAutoHeadroomDb = if (positiveBoostDb > 0.6) -min(22.0, (positiveBoostDb - 0.3) * 0.94) else 0.0
+    // Account for spatial widening & reverb wet summing in addition to cascaded EQ/MSEB/warmth/filter peaks
+    var extraCutDb = 0.0
+    if (!cfg.monoMode && cfg.virtualizerPct > 0.5) {
+      val sideBoost = 1.0 + (cfg.virtualizerPct.coerceIn(0.0, 100.0) / 100.0) * 0.45
+      extraCutDb += 20.0 * kotlin.math.log10(sideBoost) * 0.6
+    }
+    if (cfg.reverbPreset != "off" && cfg.reverbWetPct > 0.5) {
+      extraCutDb += (cfg.reverbWetPct.coerceIn(0.0, 60.0) / 60.0) * 1.5
+    }
+    val positiveBoostDb = max(0.0, maxPeakDb + max(0.0, cfg.replayGainDb) + extraCutDb)
+    computedAutoHeadroomDb = if (positiveBoostDb > 0.1) -min(24.0, positiveBoostDb + 0.6) else 0.0
   }
 
   private fun resetFilterHistory() {
@@ -2734,6 +2772,7 @@ class VesperPcmDspEngine(
     vocalLowL = 0.0
     vocalLowR = 0.0
     nightCompEnv = 0.0
+    limiterGainEnv = 1.0
   }
 
   companion object {

@@ -187,7 +187,7 @@ export const SEED_DAC_DEVICES: DacDeviceProfile[] = [
     currentDb: -18.0,
     volumeStep: 70,
     maxVolumeBoostDb: 0,
-    gainMode: 'high',
+    gainMode: 'low',
     usbExclusiveMode: true,
     bitPerfectEnabled: true,
     sampleRateAutoSwitch: true,

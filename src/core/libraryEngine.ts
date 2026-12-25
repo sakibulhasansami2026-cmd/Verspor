@@ -541,6 +541,48 @@ function biquadMagSqAt(
  * 24 Hz..18 kHz for the full cascaded DSP filter chain (GEQ/PEQ + MSEB + Bass + Loudness).
  * Matches VesperPcmDspEngine.kt's surgical Q=2.15 peaking graphic EQ curve.
  */
+export function computeAnalogWarmthSample(
+  x: number,
+  mode: AnalogWarmthMode
+): number {
+  if (mode === 'off') return x;
+  if (mode === 'tube') {
+    // Unity small-signal slope (0 dB gain jump) + zero DC offset warm triode rounding
+    const t = Math.tanh(x * 1.65) / 1.65;
+    return Math.max(-1, Math.min(1, 0.45 * x + 0.55 * t));
+  }
+  // Magnetic tape: exact unity small-signal slope (0 dB gain jump) + smooth soft compression
+  const t = Math.tanh(x * 1.35) / 1.35;
+  return Math.max(-1, Math.min(1, 0.5 * x + 0.5 * t));
+}
+
+export function computeAnalogWarmthShelfGains(mode: AnalogWarmthMode): {
+  lowDb: number;
+  highDb: number;
+} {
+  if (mode === 'tube') return { lowDb: 1.2, highDb: -1.0 };
+  if (mode === 'tape') return { lowDb: 0.9, highDb: -2.0 };
+  return { lowDb: 0, highDb: 0 };
+}
+
+export function computeDspExtraHeadroomDb(dsp: DspSettings): number {
+  let extraCutDb = 0;
+  if (!dsp.monoMode) {
+    const effVirt = Math.max(
+      dsp.virtualizerPct ?? 0,
+      dsp.mseb.enabled ? Math.round((dsp.mseb.soundstage ?? 0) * 0.65) : 0
+    );
+    if (effVirt > 0.5) {
+      const sideBoost = 1 + (Math.min(100, effVirt) / 100) * 0.45;
+      extraCutDb += 20 * Math.log10(sideBoost) * 0.6;
+    }
+  }
+  if (dsp.reverbPreset && dsp.reverbPreset !== 'off' && (dsp.reverbWetPct ?? 0) > 0.5) {
+    extraCutDb += (Math.min(60, dsp.reverbWetPct) / 60) * 1.5;
+  }
+  return Math.round(extraCutDb * 10) / 10;
+}
+
 export function computeCascadedEqPeakDb(dsp: DspSettings, sampleRateHz = 48000): number {
   const sr = Math.max(8000, Number.isFinite(sampleRateHz) ? sampleRateHz : 48000);
   const filters: Array<{
@@ -599,6 +641,14 @@ export function computeCascadedEqPeakDb(dsp: DspSettings, sampleRateHz = 48000):
     filters.push({ type: 'highshelf', freqHz: 12000, q: 0.71, gainDb: 2.2 });
   }
 
+  const warmthShelves = computeAnalogWarmthShelfGains(dsp.analogWarmthMode ?? 'off');
+  if (Math.abs(warmthShelves.lowDb) >= 0.05) {
+    filters.push({ type: 'lowshelf', freqHz: 140, q: 0.71, gainDb: warmthShelves.lowDb });
+  }
+  if (Math.abs(warmthShelves.highDb) >= 0.05) {
+    filters.push({ type: 'highshelf', freqHz: 11500, q: 0.71, gainDb: warmthShelves.highDb });
+  }
+
   if (filters.length === 0) return 0;
 
   let maxPeakDb = 0;
@@ -619,19 +669,23 @@ export function computeCascadedEqPeakDb(dsp: DspSettings, sampleRateHz = 48000):
 
 export function computeAutoPreampDb(dsp: DspSettings): number {
   const peakDb = computeCascadedEqPeakDb(dsp);
-  if (peakDb <= 0.6) return 0;
-  // Transparent studio mastering headroom (never clips even with all 10 bands maxed to +12 dB)
-  return Math.max(-22, -Math.round((peakDb - 0.35) * 0.92 * 10) / 10);
+  const extraCutDb = computeDspExtraHeadroomDb(dsp);
+  const totalPositiveDb = peakDb + extraCutDb;
+  if (totalPositiveDb <= 0.1) return 0;
+  // Strictly negative mastering headroom (-0.6 dBFS ceiling) so EQ, MSEB, warmth, and spatial never clip
+  return Math.max(-24, -Math.round((totalPositiveDb + 0.6) * 10) / 10);
 }
 
 /**
  * Computes true cumulative anti-clipping headroom across overlapping EQ, Bass Boost,
- * Loudness, and MSEB filters so full boosts sound punchy, mastered, and clip-free.
+ * Loudness, Analog Warmth, Spatial, Reverb, and MSEB filters so boosts stay clean and clip-free.
  */
 export function computeCumulativeHeadroomDb(dsp: DspSettings): number {
   const peakDb = computeCascadedEqPeakDb(dsp);
-  if (peakDb <= 0.6) return 0;
-  return Math.max(-22, -Math.round((peakDb - 0.3) * 0.94 * 10) / 10);
+  const extraCutDb = computeDspExtraHeadroomDb(dsp);
+  const totalPositiveDb = peakDb + extraCutDb;
+  if (totalPositiveDb <= 0.1) return 0;
+  return Math.max(-24, -Math.round((totalPositiveDb + 0.6) * 10) / 10);
 }
 
 export interface EffectiveDspChain {
@@ -787,7 +841,9 @@ export function resolveEffectiveDsp(
     };
   }
 
-  const effectivePreamp = dsp.autoPreamp ? computeAutoPreampDb(dsp) : dsp.preampDb;
+  const effectivePreamp = dsp.autoPreamp
+    ? Math.min(dsp.preampDb, computeAutoPreampDb(dsp))
+    : dsp.preampDb;
   const rawPitch = Number.isFinite(dsp.pitchSemitones) ? dsp.pitchSemitones : 0;
   const effectivePitchSemitones = Math.max(-12, Math.min(12, Math.round(rawPitch * 2) / 2));
   const rawReverbPreset: ReverbPreset = dsp.reverbPreset ?? 'off';

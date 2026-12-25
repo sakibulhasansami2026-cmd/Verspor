@@ -1,6 +1,8 @@
 import {
   buildNativeDspPayload,
   clampSeekSec,
+  computeAnalogWarmthSample,
+  computeAnalogWarmthShelfGains,
   computeCumulativeHeadroomDb,
   dbToLinearGain,
   resolveEffectiveDsp,
@@ -1073,28 +1075,9 @@ class VesperAudioEngine {
 
     const samples = 2048;
     const curve = new Float32Array(samples);
-    if (mode === 'off') {
-      for (let i = 0; i < samples; i++) {
-        curve[i] = (i * 2) / (samples - 1) - 1;
-      }
-    } else if (mode === 'tube') {
-      // Subtle triode even+odd saturation
-      const drive = 1.65;
-      const norm = Math.tanh(drive);
-      for (let i = 0; i < samples; i++) {
-        const x = (i * 2) / (samples - 1) - 1;
-        const shaped = Math.tanh((x + 0.045 * x * x) * drive) / norm;
-        curve[i] = Math.max(-1, Math.min(1, shaped * 0.96));
-      }
-    } else {
-      // Warm magnetic tape soft-knee compression
-      const drive = 1.38;
-      const norm = Math.tanh(drive);
-      for (let i = 0; i < samples; i++) {
-        const x = (i * 2) / (samples - 1) - 1;
-        const shaped = Math.tanh(x * drive) / norm;
-        curve[i] = Math.max(-1, Math.min(1, shaped * 0.98));
-      }
+    for (let i = 0; i < samples; i++) {
+      const x = (i * 2) / (samples - 1) - 1;
+      curve[i] = computeAnalogWarmthSample(x, mode);
     }
     this.analogShaperNode.curve = curve;
   }
@@ -1212,9 +1195,6 @@ class VesperAudioEngine {
     // Hardware volume handles attenuation on external UAC2 / Android USB-C DAC; keep PCM stream 1.0 (0dBFS)
     if (this.usesHardwareVolume(dac)) {
       return 1.0;
-    }
-    if (dac.bitPerfectEnabled && dac.usbExclusiveMode) {
-      return Math.min(1, Math.max(0.02, dac.volumeStep / 100));
     }
     const linear = dbToLinearGain(dac.currentDb);
     return Math.min(1.0, Math.max(0.02, linear));
@@ -1438,9 +1418,12 @@ class VesperAudioEngine {
 
     const now = ctx.currentTime;
     const basePreampDb = dsp.autoPreamp
-      ? Math.min(effective.effectivePreampDb, computeCumulativeHeadroomDb(dsp))
+      ? Math.min(0, effective.effectivePreampDb, computeCumulativeHeadroomDb(dsp))
       : effective.effectivePreampDb;
-    const safePreampDb = basePreampDb + effective.effectiveGainStageDb;
+    // Keep EQ/MSEB/warmth cleanly below 0 dBFS when Auto-Preamp is active (never slam gainStage pre-EQ)
+    const safePreampDb = dsp.autoPreamp
+      ? basePreampDb
+      : basePreampDb + Math.min(6, effective.effectiveGainStageDb);
     this.preampNode.gain.setTargetAtTime(dbToLinearGain(safePreampDb), now, 0.03);
 
     this.geqFilters.forEach((filter, i) => {
@@ -1478,19 +1461,12 @@ class VesperAudioEngine {
       this.loudnessHighFilter.gain.setTargetAtTime(effective.loudnessEnabled ? 2.2 : 0, now, 0.03);
     }
 
-    // Analog Tube / Tape Saturation + Warmth shelf shaping
+    // Analog Tube / Tape Saturation + Warmth shelf shaping (matched to native DSP & auto-headroom)
     this.ensureAnalogCurve(effective.effectiveAnalogWarmthMode);
     if (this.analogWarmLowFilter && this.analogWarmHighFilter) {
-      if (effective.effectiveAnalogWarmthMode === 'tube') {
-        this.analogWarmLowFilter.gain.setTargetAtTime(2.1, now, 0.03);
-        this.analogWarmHighFilter.gain.setTargetAtTime(-1.2, now, 0.03);
-      } else if (effective.effectiveAnalogWarmthMode === 'tape') {
-        this.analogWarmLowFilter.gain.setTargetAtTime(1.5, now, 0.03);
-        this.analogWarmHighFilter.gain.setTargetAtTime(-2.6, now, 0.03);
-      } else {
-        this.analogWarmLowFilter.gain.setTargetAtTime(0, now, 0.03);
-        this.analogWarmHighFilter.gain.setTargetAtTime(0, now, 0.03);
-      }
+      const shelves = computeAnalogWarmthShelfGains(effective.effectiveAnalogWarmthMode);
+      this.analogWarmLowFilter.gain.setTargetAtTime(shelves.lowDb, now, 0.03);
+      this.analogWarmHighFilter.gain.setTargetAtTime(shelves.highDb, now, 0.03);
     }
 
     // DAC Oversampling / Reconstruction Digital Filter Shaping (bypassed in Pure Mode)
@@ -1549,7 +1525,7 @@ class VesperAudioEngine {
     if (this.virtLL && this.virtRR && this.virtLR && this.virtRL) {
       const width =
         !effective.monoMode && effective.effectiveVirtualizerPct > 0.5
-          ? 1 + (effective.effectiveVirtualizerPct / 100) * 0.75
+          ? 1 + (effective.effectiveVirtualizerPct / 100) * 0.45
           : 1;
       const diag = (1 + width) / 2;
       const cross = (1 - width) / 2;
@@ -1562,8 +1538,8 @@ class VesperAudioEngine {
     if (this.reverbDryGain && this.reverbWetGain) {
       if (effective.effectiveReverbPreset !== 'off' && effective.effectiveReverbWetPct > 0) {
         this.ensureReverbImpulse(ctx, effective.effectiveReverbPreset);
-        const wet = (effective.effectiveReverbWetPct / 100) * 0.92;
-        const dry = Math.max(0.45, 1 - wet * 0.35);
+        const wet = (effective.effectiveReverbWetPct / 100) * 0.45;
+        const dry = Math.max(0.55, 1 - wet * 0.5);
         this.reverbDryGain.gain.setTargetAtTime(dry, now, 0.04);
         this.reverbWetGain.gain.setTargetAtTime(wet, now, 0.04);
       } else {
@@ -1573,12 +1549,13 @@ class VesperAudioEngine {
     }
     if (this.nightCompressorNode && this.nightMakeupGain) {
       if (effective.nightListeningEnabled) {
-        this.nightCompressorNode.threshold.setTargetAtTime(-24, now, 0.03);
-        this.nightCompressorNode.knee.setTargetAtTime(18, now, 0.03);
-        this.nightCompressorNode.ratio.setTargetAtTime(2.6, now, 0.03);
+        // Counter Web Audio DynamicsCompressorNode's internal automatic makeup gain with 0.65 trim
+        this.nightCompressorNode.threshold.setTargetAtTime(-20, now, 0.03);
+        this.nightCompressorNode.knee.setTargetAtTime(20, now, 0.03);
+        this.nightCompressorNode.ratio.setTargetAtTime(2.2, now, 0.03);
         this.nightCompressorNode.attack.setTargetAtTime(0.012, now, 0.03);
         this.nightCompressorNode.release.setTargetAtTime(0.22, now, 0.03);
-        this.nightMakeupGain.gain.setTargetAtTime(1.32, now, 0.03);
+        this.nightMakeupGain.gain.setTargetAtTime(0.65, now, 0.03);
       } else {
         this.nightCompressorNode.ratio.setTargetAtTime(1, now, 0.03);
         this.nightMakeupGain.gain.setTargetAtTime(1.0, now, 0.03);
@@ -1588,11 +1565,11 @@ class VesperAudioEngine {
       this.limiterNode.threshold.setTargetAtTime(0, now, 0.04);
       this.limiterNode.ratio.setTargetAtTime(1, now, 0.04);
     } else {
-      this.limiterNode.threshold.setTargetAtTime(-1.8, now, 0.03);
-      this.limiterNode.knee.setTargetAtTime(3, now, 0.03);
+      this.limiterNode.threshold.setTargetAtTime(-1.2, now, 0.03);
+      this.limiterNode.knee.setTargetAtTime(0.5, now, 0.03);
       this.limiterNode.ratio.setTargetAtTime(20, now, 0.03);
-      this.limiterNode.attack.setTargetAtTime(0.0015, now, 0.03);
-      this.limiterNode.release.setTargetAtTime(0.085, now, 0.03);
+      this.limiterNode.attack.setTargetAtTime(0.002, now, 0.03);
+      this.limiterNode.release.setTargetAtTime(0.12, now, 0.03);
     }
 
     if (effective.monoMode) {

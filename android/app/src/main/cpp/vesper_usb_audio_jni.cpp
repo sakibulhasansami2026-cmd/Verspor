@@ -67,6 +67,11 @@ std::string formatOpenResultJson(const vesper::usb::OpenUsbResult& r) {
 
 extern "C" {
 
+JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* /* reserved */) {
+  vesper::usb::setJavaVmForAudioPriority(vm);
+  return JNI_VERSION_1_6;
+}
+
 JNIEXPORT jstring JNICALL
 Java_com_vesper_hifi_usb_NativeUsbAudioEngine_nativeOpenAndStart(
   JNIEnv* env,

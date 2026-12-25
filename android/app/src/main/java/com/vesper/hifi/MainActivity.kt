@@ -272,13 +272,23 @@ class MainActivity : AppCompatActivity() {
 
   private val audioDeviceCallback = object : AudioDeviceCallback() {
     override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
-      mediaService?.onUsbAudioDevicesChanged()
-      notifyUsbChanged()
+      val hasUsb = addedDevices?.any {
+        it.type == AudioDeviceInfo.TYPE_USB_DEVICE || it.type == AudioDeviceInfo.TYPE_USB_HEADSET
+      } == true
+      if (hasUsb) {
+        mediaService?.onUsbAudioDevicesChanged()
+        notifyUsbChanged()
+      }
     }
 
     override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
-      mediaService?.onUsbAudioDevicesChanged()
-      notifyUsbChanged()
+      val hasUsb = removedDevices?.any {
+        it.type == AudioDeviceInfo.TYPE_USB_DEVICE || it.type == AudioDeviceInfo.TYPE_USB_HEADSET
+      } == true
+      if (hasUsb) {
+        mediaService?.onUsbAudioDevicesChanged()
+        notifyUsbChanged()
+      }
     }
   }
 

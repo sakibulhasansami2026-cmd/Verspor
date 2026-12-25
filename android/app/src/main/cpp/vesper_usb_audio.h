@@ -109,6 +109,9 @@ double parseAndValidateFeedbackFramesPerPacket(
   int packetsPerSec
 );
 
+// Register JVM pointer so the native URB audio worker can set THREAD_PRIORITY_URGENT_AUDIO
+void setJavaVmForAudioPriority(void* vm);
+
 class VesperUsbAudioEngine {
 public:
   VesperUsbAudioEngine() = default;

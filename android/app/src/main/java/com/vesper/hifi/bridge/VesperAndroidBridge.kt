@@ -187,32 +187,28 @@ class VesperAndroidBridge(
     val audioMgr = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     val usbMgr = context.getSystemService(Context.USB_SERVICE) as UsbManager
 
-    audioMgr.getDevices(AudioManager.GET_DEVICES_OUTPUTS).forEach { dev ->
-      if (dev.type == AudioDeviceInfo.TYPE_USB_DEVICE || dev.type == AudioDeviceInfo.TYPE_USB_HEADSET) {
-        val rates = dev.sampleRates
-        val maxRate = rates.maxOrNull() ?: 192000
-        results.put(
-          JSONObject()
-            .put("id", "android-usb-${dev.id}")
-            .put("modelName", dev.productName?.toString() ?: "USB-C Audio DAC")
-            .put("maxSampleRateHz", maxRate)
-            .put("connectionType", "USB-C OTG")
-            .put("supportsNativeDsd", false)
-            .put("supportsDsdDop", false)
-            .put("hasHardwareVolume", true)
-        )
-      }
+    val alsaUsbDevs = audioMgr.getDevices(AudioManager.GET_DEVICES_OUTPUTS).filter { dev ->
+      dev.type == AudioDeviceInfo.TYPE_USB_DEVICE || dev.type == AudioDeviceInfo.TYPE_USB_HEADSET
     }
+    val usbAudioDevs = usbMgr.deviceList.values.filter { isUsbAudioDevice(it) }
 
-    usbMgr.deviceList.values.forEach { udev ->
-      if (isUsbAudioDevice(udev)) {
+    if (usbAudioDevs.isNotEmpty()) {
+      usbAudioDevs.forEach { udev ->
+        val prodName = (udev.productName ?: "").trim()
+        val matchedAlsa = alsaUsbDevs.firstOrNull { a ->
+          val aName = (a.productName?.toString() ?: "").trim()
+          prodName.isNotEmpty() && aName.isNotEmpty() &&
+            (aName.contains(prodName, ignoreCase = true) || prodName.contains(aName, ignoreCase = true))
+        } ?: if (usbAudioDevs.size == 1 && alsaUsbDevs.size == 1) alsaUsbDevs.first() else null
+        val maxRate = matchedAlsa?.sampleRates?.maxOrNull() ?: 384000
         results.put(
           JSONObject()
             .put("id", "usb-${udev.vendorId}-${udev.productId}")
-            .put("modelName", udev.productName ?: "USB UAC2 DAC")
+            .put("modelName", prodName.ifEmpty { matchedAlsa?.productName?.toString() ?: "USB UAC2 DAC" })
             .put("manufacturer", udev.manufacturerName ?: "USB Audio")
             .put("vendorId", udev.vendorId)
             .put("productId", udev.productId)
+            .put("maxSampleRateHz", maxRate)
             .put("connectionType", "USB-C OTG")
             .put("supportsNativeDsd", false)
             .put("supportsDsdDop", false)
@@ -220,6 +216,22 @@ class VesperAndroidBridge(
             .put("hasUsbHostPermission", usbMgr.hasPermission(udev))
         )
       }
+      return results.toString()
+    }
+
+    alsaUsbDevs.forEach { dev ->
+      val rates = dev.sampleRates
+      val maxRate = rates.maxOrNull() ?: 192000
+      results.put(
+        JSONObject()
+          .put("id", "android-usb-${dev.id}")
+          .put("modelName", dev.productName?.toString() ?: "USB-C Audio DAC")
+          .put("maxSampleRateHz", maxRate)
+          .put("connectionType", "USB-C OTG")
+          .put("supportsNativeDsd", false)
+          .put("supportsDsdDop", false)
+          .put("hasHardwareVolume", true)
+      )
     }
     return results.toString()
   }

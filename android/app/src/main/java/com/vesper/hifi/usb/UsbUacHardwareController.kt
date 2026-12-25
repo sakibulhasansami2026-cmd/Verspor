@@ -182,6 +182,13 @@ class UsbUacHardwareController(private val context: Context) {
       } else if (controlIface != null && !controlInterfaceForceClaimed) {
         // Upgrade existing non-exclusive control claim to force-claim (detach snd_usb_audio)
         val conn = activeConnection ?: return null
+        try {
+          if (claimedControlInterface != null) {
+            conn.releaseInterface(controlIface)
+            claimedControlInterface = null
+          }
+        } catch (_: Exception) {
+        }
         val reclaimed = try {
           conn.claimInterface(controlIface, true)
         } catch (_: Exception) {

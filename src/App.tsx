@@ -155,6 +155,7 @@ import type {
 } from './core/types';
 import {
   buildProfileFromDetectedDac,
+  isSameDetectedUsbDevice,
   requestUsbDacPermissionDetailed,
   scanUsbDacsDetailed,
   subscribeUsbDacChanges,
@@ -1016,9 +1017,11 @@ export default function App() {
 
       if (physicalDevices.length > 0) {
         const primary = physicalDevices[0];
-        if (lastConnectedUsbIdRef.current !== primary.id) {
+        if (!isSameDetectedUsbDevice(lastConnectedUsbIdRef.current, activeDacRef.current, primary)) {
           lastConnectedUsbIdRef.current = primary.id;
           activateDetectedUsbDac(primary, true);
+        } else {
+          lastConnectedUsbIdRef.current = primary.id;
         }
       } else {
         const wasConnected = lastConnectedUsbIdRef.current !== null;
