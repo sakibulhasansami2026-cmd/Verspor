@@ -7,11 +7,13 @@ import {
   Cpu,
   Download,
   ExternalLink,
+  Fingerprint,
   FlaskConical,
   Gauge,
   Headphones,
   Lock,
   RotateCcw,
+  ShieldCheck,
   Sliders,
   Sparkles,
   Terminal,
@@ -19,12 +21,17 @@ import {
 } from 'lucide-react';
 import {
   getNativePlaybackSnapshot,
+  getNativePocketGuardLockStatus,
   getNativeUsbHardwareStatus,
   getSystemAudioEffectsInfo,
   hasNativePlaybackEngine,
+  isNativeBatteryOptimizationIgnored,
+  openNativeFingerprintLockSettings,
   openSystemAudioEffectsPanel,
+  requestNativeIgnoreBatteryOptimizations,
   type NativePlaybackSnapshot,
   type NativeUsbHardwareStatus,
+  type PocketGuardLockStatus,
 } from '../../core/androidBridge';
 import { computeAutoPreampDb, computeDacGainStageDb } from '../../core/libraryEngine';
 import { DEFAULT_LOCK_SCREEN_CONFIG, sanitizeLockScreenConfig } from '../../core/persistence';
@@ -719,6 +726,8 @@ export function DeveloperOptionsPage({
                   })}
                 </div>
               </div>
+
+              <NativeLockAndBackgroundControls accentColor={accentColor} />
             </div>
           </div>
         );
@@ -1639,3 +1648,90 @@ export function DeveloperOptionsPage({
     </section>
   );
 }
+
+function NativeLockAndBackgroundControls({ accentColor }: { accentColor: string }) {
+  const [lockStatus, setLockStatus] = useState<PocketGuardLockStatus | null>(null);
+  const [batteryIgnored, setBatteryIgnored] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    const refresh = () => {
+      setLockStatus(getNativePocketGuardLockStatus());
+      setBatteryIgnored(isNativeBatteryOptimizationIgnored());
+    };
+    refresh();
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, []);
+
+  if (!lockStatus && batteryIgnored === null) {
+    return null;
+  }
+
+  const fpLabel = lockStatus?.mode === 'fingerprint'
+    ? 'Active — tapping Lock turns screen off with Fingerprint & black guard. Keep battery Unrestricted to stop OS disconnects.'
+    : lockStatus?.accessibilityReconnecting
+      ? 'Already enabled — waiting for Android to reconnect (keep battery Unrestricted to prevent disconnects)'
+      : 'One-time setup so tapping Lock turns screen off + shows black guard with Fingerprint working';
+
+  return (
+    <div className="pt-2 space-y-2.5 border-t border-slate-200/70 dark:border-white/[0.07]">
+      {batteryIgnored !== null && (
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-900 dark:text-zinc-100">
+              <ShieldCheck className="h-3.5 w-3.5 shrink-0" style={{ color: accentColor }} aria-hidden="true" />
+              <span>Background Playback Protection</span>
+            </div>
+            <div className="text-xs text-slate-500 dark:text-zinc-400">
+              {batteryIgnored
+                ? 'Unrestricted battery active — music keeps playing behind heavy apps'
+                : 'Battery optimization may pause or kill music when leaving the app'}
+            </div>
+          </div>
+          {!batteryIgnored && (
+            <button
+              type="button"
+              onClick={() => {
+                requestNativeIgnoreBatteryOptimizations();
+                window.setTimeout(() => {
+                  setBatteryIgnored(isNativeBatteryOptimizationIgnored());
+                }, 600);
+              }}
+              className="vesper-liquid-pill shrink-0 min-h-[34px] rounded-full px-3 text-xs font-semibold text-slate-800 dark:text-zinc-100"
+            >
+              Allow
+            </button>
+          )}
+        </div>
+      )}
+
+      {lockStatus?.supportsFingerprintLock && (
+        <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-200/60 dark:border-white/[0.06]">
+          <div className="min-w-0">
+            <div className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-900 dark:text-zinc-100">
+              <Fingerprint className="h-3.5 w-3.5 shrink-0" style={{ color: accentColor }} aria-hidden="true" />
+              <span>Hardware Screen Sleep</span>
+            </div>
+            <div className="text-xs text-slate-500 dark:text-zinc-400">
+              {fpLabel}
+            </div>
+          </div>
+          {lockStatus.mode !== 'fingerprint' && !lockStatus.accessibilityReconnecting && (
+            <button
+              type="button"
+              onClick={() => openNativeFingerprintLockSettings()}
+              className="vesper-liquid-pill shrink-0 min-h-[34px] rounded-full px-3 text-xs font-semibold text-slate-800 dark:text-zinc-100"
+            >
+              Setup
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+

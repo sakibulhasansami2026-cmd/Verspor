@@ -67,9 +67,11 @@ class VesperAndroidBridge(
   private val onShareTextFile: (content: String, fileName: String, title: String, mimeType: String) -> Boolean = { _, _, _, _ -> false },
   private val onEngagePocketGuardLock: () -> Boolean = { false },
   private val onReleasePocketGuardLock: () -> Unit = {},
-  private val onGetPocketGuardLockStatus: () -> String = { "{\"mode\":\"overlay\",\"accessibilityEnabled\":false,\"deviceAdminActive\":false,\"supportsFingerprintLock\":false}" },
+  private val onGetPocketGuardLockStatus: () -> String = { "{\"mode\":\"overlay\",\"accessibilityEnabled\":false,\"accessibilityReady\":false,\"accessibilityReconnecting\":false,\"deviceAdminActive\":false,\"supportsFingerprintLock\":false}" },
   private val onOpenFingerprintLockSettings: () -> Boolean = { false },
   private val onLockScreenNowOnly: () -> Boolean = { false },
+  private val onIsIgnoringBatteryOptimizations: () -> Boolean = { true },
+  private val onRequestIgnoreBatteryOptimizations: () -> Boolean = { false },
   private val onEmbedMetadataInAudioFileAsync: (requestId: String, trackIdOrUri: String, payloadJson: String) -> Unit = { _, _, _ -> },
   private val onRequestBatchMediaWriteAsync: (requestId: String, trackIdsJson: String) -> Unit = { _, _ -> },
   private val onSyncTileState: (JSONObject) -> Unit = {}
@@ -463,6 +465,16 @@ class VesperAndroidBridge(
   @JavascriptInterface
   fun lockScreenNowOnly(): Boolean {
     return onLockScreenNowOnly()
+  }
+
+  @JavascriptInterface
+  fun isIgnoringBatteryOptimizations(): Boolean {
+    return onIsIgnoringBatteryOptimizations()
+  }
+
+  @JavascriptInterface
+  fun requestIgnoreBatteryOptimizations(): Boolean {
+    return onRequestIgnoreBatteryOptimizations()
   }
 
   @JavascriptInterface

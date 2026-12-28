@@ -276,6 +276,24 @@ export const NowPlayingView = memo(function NowPlayingView({
   const [shareCardOpen, setShareCardOpen] = useState(false);
   const [layoutPickerOpen, setLayoutPickerOpen] = useState(false);
   const [showArtworkLyrics, setShowArtworkLyrics] = useState(false);
+  const [showTotalDuration, setShowTotalDuration] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('vesper-show-total-duration') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleShowTotalDuration = () => {
+    setShowTotalDuration((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('vesper-show-total-duration', next ? '1' : '0');
+      } catch {
+        // Ignore storage restrictions
+      }
+      return next;
+    });
+  };
   const [systemEqNotice, setSystemEqNotice] = useState<string | null>(null);
   const verticalTouchRef = useRef<{ x: number; y: number } | null>(null);
   const [marqueeState, setMarqueeState] = useState<{
@@ -769,7 +787,25 @@ export const NowPlayingView = memo(function NowPlayingView({
         }`}
       >
         <span>{formatDuration(effectiveTimeSec)}</span>
-        <span>-{formatDuration(Math.max(0, track.durationSec - effectiveTimeSec))}</span>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            toggleShowTotalDuration();
+          }}
+          aria-label={
+            showTotalDuration
+              ? `Total duration ${formatDuration(track.durationSec)}. Tap to show remaining time.`
+              : `Remaining time ${formatDuration(Math.max(0, track.durationSec - effectiveTimeSec))}. Tap to show total duration.`
+          }
+          title={showTotalDuration ? 'Tap for remaining time' : 'Tap for total duration'}
+          data-testid="np-duration-toggle"
+          className="cursor-pointer rounded px-1 -mr-1 text-right transition-opacity hover:opacity-80 active:opacity-60"
+        >
+          {showTotalDuration
+            ? formatDuration(track.durationSec)
+            : `-${formatDuration(Math.max(0, track.durationSec - effectiveTimeSec))}`}
+        </button>
       </div>
     </div>
   );
@@ -2049,9 +2085,25 @@ export const NowPlayingView = memo(function NowPlayingView({
                     <span>{qualityInfo.label}</span>
                   </button>
 
-                  <span className="min-w-[44px] text-right text-white/55">
-                    -{formatDuration(remainingSec)}
-                  </span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleShowTotalDuration();
+                    }}
+                    aria-label={
+                      showTotalDuration
+                        ? `Total duration ${formatDuration(track.durationSec)}. Tap to show remaining time.`
+                        : `Remaining time ${formatDuration(remainingSec)}. Tap to show total duration.`
+                    }
+                    title={showTotalDuration ? 'Tap for remaining time' : 'Tap for total duration'}
+                    data-testid="np-duration-toggle"
+                    className="min-w-[44px] cursor-pointer rounded px-1 -mr-1 text-right text-white/55 transition-colors hover:text-white/85 active:text-white"
+                  >
+                    {showTotalDuration
+                      ? formatDuration(track.durationSec)
+                      : `-${formatDuration(remainingSec)}`}
+                  </button>
                 </div>
               </div>
 

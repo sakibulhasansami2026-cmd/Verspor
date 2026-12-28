@@ -13,7 +13,6 @@ import {
   getNativeDeviceBatteryStatus,
   getNativePocketGuardLockStatus,
   lockScreenNowViaNative,
-  openNativeFingerprintLockSettings,
   type DeviceBatteryStatus,
   type PocketGuardLockStatus,
 } from '../core/androidBridge';
@@ -162,6 +161,18 @@ export function PocketGuardOverlay({
       }
     };
   }, [open]);
+
+  // While Accessibility is already enabled in Settings and temporarily rebinding, poll briefly
+  // so the Lock Screen updates cleanly as soon as Android reconnects the service.
+  useEffect(() => {
+    if (!open || !lockStatus?.accessibilityReconnecting || lockStatus.mode === 'fingerprint') {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setLockStatus(getNativePocketGuardLockStatus());
+    }, 600);
+    return () => window.clearInterval(timer);
+  }, [open, lockStatus?.accessibilityReconnecting, lockStatus?.mode]);
 
   const effectiveTimeSec = isPlaying ? liveTimeSec : currentTimeSec;
   const liveLyric = useMemo(
@@ -359,21 +370,7 @@ export function PocketGuardOverlay({
           </div>
         )}
 
-        {/* Native Android fingerprint sleep/setup (strictly monochrome) */}
-        {lockStatus?.supportsFingerprintLock && lockStatus.mode !== 'fingerprint' && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              openNativeFingerprintLockSettings();
-            }}
-            className="inline-flex items-center gap-1.5 rounded-full border border-white/20 px-3.5 py-1.5 text-[11px] font-medium text-white/75 hover:border-white/40 hover:text-white active:scale-95 transition-transform"
-          >
-            <Fingerprint className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Enable Fingerprint Lock</span>
-          </button>
-        )}
-
+        {/* Optional monochrome hardware screen sleep ONLY when Fingerprint-Safe lock is already bound */}
         {lockStatus?.mode === 'fingerprint' && (
           <button
             type="button"
@@ -384,7 +381,22 @@ export function PocketGuardOverlay({
             className="inline-flex items-center gap-1.5 rounded-full border border-white/25 px-3.5 py-1.5 text-[11px] font-medium text-white/85 hover:border-white/50 active:scale-95 transition-transform"
           >
             <Fingerprint className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Sleep Screen</span>
+            <span>Lock Screen</span>
+          </button>
+        )}
+
+        {lockStatus?.accessibilityReconnecting && lockStatus.mode !== 'fingerprint' && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              lockScreenNowViaNative();
+              setLockStatus(getNativePocketGuardLockStatus());
+            }}
+            className="inline-flex items-center gap-1.5 rounded-full border border-white/20 px-3.5 py-1.5 text-[11px] font-normal text-white/60 hover:text-white/85 active:scale-95 transition-transform"
+          >
+            <Fingerprint className="h-3 w-3" aria-hidden="true" />
+            <span>Reconnecting screen lock… Tap to retry</span>
           </button>
         )}
       </div>

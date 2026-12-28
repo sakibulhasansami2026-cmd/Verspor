@@ -54,6 +54,24 @@ export function CarModeOverlay({
   onClose,
 }: CarModeOverlayProps) {
   const [amberNight, setAmberNight] = useState(false);
+  const [showTotalDuration, setShowTotalDuration] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('vesper-show-total-duration') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleShowTotalDuration = () => {
+    setShowTotalDuration((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('vesper-show-total-duration', next ? '1' : '0');
+      } catch {
+        // Ignore storage restrictions
+      }
+      return next;
+    });
+  };
 
   if (!open) return null;
 
@@ -191,7 +209,21 @@ export function CarModeOverlay({
 
             <div className="flex items-center justify-between font-mono text-sm tabular-nums text-zinc-300">
               <span>{formatDuration(currentTimeSec)}</span>
-              <span>-{formatDuration(Math.max(0, dur - currentTimeSec))}</span>
+              <button
+                type="button"
+                onClick={toggleShowTotalDuration}
+                aria-label={
+                  showTotalDuration
+                    ? `Total duration ${formatDuration(dur)}. Tap to show remaining time.`
+                    : `Remaining time ${formatDuration(Math.max(0, dur - currentTimeSec))}. Tap to show total duration.`
+                }
+                title={showTotalDuration ? 'Tap for remaining time' : 'Tap for total duration'}
+                className="cursor-pointer rounded px-1 -mr-1 text-right hover:text-white active:opacity-70"
+              >
+                {showTotalDuration
+                  ? formatDuration(dur)
+                  : `-${formatDuration(Math.max(0, dur - currentTimeSec))}`}
+              </button>
             </div>
           </div>
 

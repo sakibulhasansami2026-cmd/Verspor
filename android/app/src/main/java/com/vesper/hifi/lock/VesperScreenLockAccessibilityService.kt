@@ -23,6 +23,13 @@ class VesperScreenLockAccessibilityService : AccessibilityService() {
   override fun onServiceConnected() {
     super.onServiceConnected()
     activeInstance = this
+    maybePerformPendingLock()
+  }
+
+  override fun onRebind(intent: android.content.Intent?) {
+    super.onRebind(intent)
+    activeInstance = this
+    maybePerformPendingLock()
   }
 
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -35,7 +42,8 @@ class VesperScreenLockAccessibilityService : AccessibilityService() {
 
   override fun onUnbind(intent: android.content.Intent?): Boolean {
     activeInstance = null
-    return super.onUnbind(intent)
+    // Return true so Android invokes onRebind() if the system reattaches the service.
+    return true
   }
 
   override fun onDestroy() {
@@ -43,13 +51,43 @@ class VesperScreenLockAccessibilityService : AccessibilityService() {
     super.onDestroy()
   }
 
+  private fun maybePerformPendingLock() {
+    val deadline = pendingLockDeadlineMs
+    if (deadline <= 0L) return
+    pendingLockDeadlineMs = 0L
+    if (System.currentTimeMillis() > deadline) return
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      try {
+        performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
+      } catch (_: Exception) {
+      }
+    }
+  }
+
   companion object {
     @Volatile
     private var activeInstance: VesperScreenLockAccessibilityService? = null
 
+    @Volatile
+    private var pendingLockDeadlineMs: Long = 0L
+
+    fun requestPendingLock(windowMs: Long = 3500L) {
+      pendingLockDeadlineMs = System.currentTimeMillis() + windowMs.coerceIn(500L, 10000L)
+    }
+
+    fun cancelPendingLock() {
+      pendingLockDeadlineMs = 0L
+    }
+
     fun isServiceEnabled(context: Context): Boolean {
       if (activeInstance != null) return true
       return try {
+        val masterEnabled = Settings.Secure.getInt(
+          context.contentResolver,
+          Settings.Secure.ACCESSIBILITY_ENABLED,
+          1
+        )
+        if (masterEnabled == 0) return false
         val enabled = Settings.Secure.getString(
           context.contentResolver,
           Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
@@ -70,11 +108,22 @@ class VesperScreenLockAccessibilityService : AccessibilityService() {
     }
 
     /**
+     * Returns true when Accessibility is already toggled ON in Android Settings
+     * but the OS temporarily unbound the service process (e.g. after backgrounding).
+     */
+    fun isReconnecting(context: Context): Boolean {
+      return Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+        activeInstance == null &&
+        isServiceEnabled(context)
+    }
+
+    /**
      * Locks the screen natively (Power-button equivalent) so Fingerprint/Face unlock remains active.
      */
     fun lockScreenNow(): Boolean {
       if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false
       val svc = activeInstance ?: return false
+      pendingLockDeadlineMs = 0L
       return try {
         svc.performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
       } catch (_: Exception) {

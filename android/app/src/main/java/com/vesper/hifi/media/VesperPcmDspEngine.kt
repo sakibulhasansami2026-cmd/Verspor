@@ -872,6 +872,7 @@ class VesperPcmDspEngine(
       runDecodeLoop(uri, max(0L, startAtMs), onPrepared, onCompletion, onError)
     }, "VesperPcmDspThread").apply {
       isDaemon = true
+      priority = Thread.MAX_PRIORITY
     }
     workerThread = t
     t.start()
@@ -1211,8 +1212,10 @@ class VesperPcmDspEngine(
         }
 
         if (!inputDone) {
-          val inIdx = codec.dequeueInputBuffer(8000L)
-          if (inIdx >= 0) {
+          var fedCount = 0
+          while (!inputDone && fedCount < 4) {
+            val inIdx = codec.dequeueInputBuffer(if (fedCount == 0) 2000L else 0L)
+            if (inIdx < 0) break
             val inBuf = codec.getInputBuffer(inIdx)
             if (inBuf != null) {
               val sampleSize = extractor.readSampleData(inBuf, 0)
@@ -1225,10 +1228,11 @@ class VesperPcmDspEngine(
                 extractor.advance()
               }
             }
+            fedCount++
           }
         }
 
-        val outIdx = codec.dequeueOutputBuffer(info, 8000L)
+        val outIdx = codec.dequeueOutputBuffer(info, 4000L)
         when {
           outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
             val outFmt = codec.outputFormat
@@ -1568,6 +1572,12 @@ class VesperPcmDspEngine(
     if (wantDirectNdkUsb && usbUacController != null) {
       val sharedHandle = usbUacController.acquireSharedConnectionForDirectUsb()
       if (sharedHandle != null) {
+        // Apply initial DAC Feature Unit volume BEFORE launching ISO URBs so controlTransfer
+        // timeouts can never stall or click the active streaming thread.
+        try {
+          usbUacController.setHardwareVolume(usbUacController.getCurrentStep(), 0, 0, true)
+        } catch (_: Exception) {
+        }
         val prefBits = min(sourceBitDepth, cfg.maxBitDepth).coerceIn(16, 32)
         val openRes = NativeUsbAudioEngine.openAndStart(
           fd = sharedHandle.fd,
@@ -1585,7 +1595,6 @@ class VesperPcmDspEngine(
           }
           val outBits = openRes.bitResolution.coerceAtLeast(openRes.bytesPerSample * 8)
           usbUacController.setDirectUsbStreamingActive(true)
-          usbUacController.setHardwareVolume(usbUacController.getCurrentStep(), 0, 0, true)
           if (paused) {
             NativeUsbAudioEngine.setPaused(true)
           }
@@ -1699,17 +1708,17 @@ class VesperPcmDspEngine(
           else -> 2
         }
         val targetMs = cfg.usbBufferMs.coerceIn(10, 120)
-        // Sonic TSM (speed != 1.0 or pitch != 1.0) requires extra lookahead headroom (~210ms) to avoid underruns/lag
-        val baseNonUsbMs = if (needsSonic) 210 else 65
-        val effectiveTargetMs = if (isUsbDev && !needsSonic) targetMs else max(targetMs, baseNonUsbMs)
+        // Keep generous background buffer floors so heavy foreground apps never starve AudioTrack
+        val baseNonUsbMs = if (needsSonic) 260 else 180
+        val effectiveTargetMs = if (isUsbDev && !needsSonic) max(targetMs, 220) else max(targetMs, baseNonUsbMs)
         val desiredBytes = ((rate.toLong() * bytesPerFrame * effectiveTargetMs) / 1000L).toInt()
         val bufFloor = if (needsSonic) {
-          max(minBuf * 4, 32768)
+          max(minBuf * 4, 49152)
         } else if (isUsbDev) {
-          val usbMinBytes = ((rate.toLong() * bytesPerFrame * max(targetMs, 60)) / 1000L).toInt()
-          max(minBuf * 3, max(24576, usbMinBytes))
+          val usbMinBytes = ((rate.toLong() * bytesPerFrame * max(targetMs, 220)) / 1000L).toInt()
+          max(minBuf * 4, max(49152, usbMinBytes))
         } else {
-          max(minBuf * 3, 24576)
+          max(minBuf * 4, 32768)
         }
         val bufSize = max(bufFloor, desiredBytes)
         val format = AudioFormat.Builder()
@@ -1851,7 +1860,7 @@ class VesperPcmDspEngine(
       if (written < 0) return true
       if (written == 0) {
         zeroWrites++
-        if (zeroWrites > 80) return false
+        if (zeroWrites > 200) return false
         try {
           Thread.sleep(2L)
         } catch (_: InterruptedException) {
@@ -1994,7 +2003,13 @@ class VesperPcmDspEngine(
       buf.get(rawBytes, 0, needed)
 
       // Read-only VU / bass / vocal meter analysis so visualizers work without altering output bytes
-      val srM = max(8000, sourceSampleRate).toDouble()
+      val meterStride = when {
+        sourceSampleRate >= 192000 -> 8
+        sourceSampleRate >= 96000 -> 4
+        sourceSampleRate >= 44100 -> 2
+        else -> 1
+      }
+      val srM = max(8000, sourceSampleRate / meterStride).toDouble()
       val bassDcAlphaM = (2.0 * PI * 32.0) / (2.0 * PI * 32.0 + srM)
       val bassLpAlphaM = (2.0 * PI * 130.0) / (2.0 * PI * 130.0 + srM)
       val vocalHpAlphaM = (2.0 * PI * 300.0) / (2.0 * PI * 300.0 + srM)
@@ -2014,6 +2029,8 @@ class VesperPcmDspEngine(
       var slotCountM = 0
       var winStartM = 0
       var winFramesM = 0
+      var sampledTotalM = 0
+      var wSampledM = 0
       var wSumSqLM = 0.0
       var wSumSqRM = 0.0
       var wMaxAbsLM = 0.0
@@ -2021,37 +2038,43 @@ class VesperPcmDspEngine(
       var wBassSumSqM = 0.0
       var wBassMaxAbsM = 0.0
       var wVocalSumSqM = 0.0
+      val basePosM = meterBuf.position()
       for (f in 0 until frameCount) {
-        val ml = readSampleNormalized(meterBuf, pcmEncoding)
-        val mr = readSampleNormalized(meterBuf, pcmEncoding)
-        val monoM = 0.5 * (ml + mr)
-        bDcM += bassDcAlphaM * (monoM - bDcM)
-        val subHp = monoM - bDcM
-        bLp1M += bassLpAlphaM * (subHp - bLp1M)
-        bLp2M += bassLpAlphaM * (bLp1M - bLp2M)
-        val bassS = bLp2M
-        vHpM += vocalHpAlphaM * (monoM - vHpM)
-        val vocalHpOut = monoM - vHpM
-        vLpM += vocalLpAlphaM * (vocalHpOut - vLpM)
-        val vocalS = vLpM
+        if (f % meterStride == 0) {
+          meterBuf.position(basePosM + f * frameBytes)
+          val ml = readSampleNormalized(meterBuf, pcmEncoding)
+          val mr = readSampleNormalized(meterBuf, pcmEncoding)
+          val monoM = 0.5 * (ml + mr)
+          bDcM += bassDcAlphaM * (monoM - bDcM)
+          val subHp = monoM - bDcM
+          bLp1M += bassLpAlphaM * (subHp - bLp1M)
+          bLp2M += bassLpAlphaM * (bLp1M - bLp2M)
+          val bassS = bLp2M
+          vHpM += vocalHpAlphaM * (monoM - vHpM)
+          val vocalHpOut = monoM - vHpM
+          vLpM += vocalLpAlphaM * (vocalHpOut - vLpM)
+          val vocalS = vLpM
 
-        val al = abs(ml)
-        val ar = abs(mr)
-        val ab = abs(bassS)
-        sumSqLM += ml * ml
-        sumSqRM += mr * mr
-        if (al > maxAbsLM) maxAbsLM = al
-        if (ar > maxAbsRM) maxAbsRM = ar
-        wSumSqLM += ml * ml
-        wSumSqRM += mr * mr
-        if (al > wMaxAbsLM) wMaxAbsLM = al
-        if (ar > wMaxAbsRM) wMaxAbsRM = ar
-        wBassSumSqM += bassS * bassS
-        if (ab > wBassMaxAbsM) wBassMaxAbsM = ab
-        wVocalSumSqM += vocalS * vocalS
+          val al = abs(ml)
+          val ar = abs(mr)
+          val ab = abs(bassS)
+          sumSqLM += ml * ml
+          sumSqRM += mr * mr
+          if (al > maxAbsLM) maxAbsLM = al
+          if (ar > maxAbsRM) maxAbsRM = ar
+          wSumSqLM += ml * ml
+          wSumSqRM += mr * mr
+          if (al > wMaxAbsLM) wMaxAbsLM = al
+          if (ar > wMaxAbsRM) wMaxAbsRM = ar
+          wBassSumSqM += bassS * bassS
+          if (ab > wBassMaxAbsM) wBassMaxAbsM = ab
+          wVocalSumSqM += vocalS * vocalS
+          sampledTotalM++
+          wSampledM++
+        }
         winFramesM++
         if (winFramesM >= subWinM || f == frameCount - 1) {
-          val inv = 1.0 / max(1, winFramesM)
+          val inv = 1.0 / max(1, wSampledM)
           scratchSubRmsL[slotCountM] = sqrt(wSumSqLM * inv).coerceIn(0.0, 1.0)
           scratchSubRmsR[slotCountM] = sqrt(wSumSqRM * inv).coerceIn(0.0, 1.0)
           scratchSubPeakL[slotCountM] = wMaxAbsLM.coerceIn(0.0, 1.0)
@@ -2064,6 +2087,7 @@ class VesperPcmDspEngine(
           slotCountM++
           winStartM = f + 1
           winFramesM = 0
+          wSampledM = 0
           wSumSqLM = 0.0
           wSumSqRM = 0.0
           wMaxAbsLM = 0.0
@@ -2078,8 +2102,9 @@ class VesperPcmDspEngine(
       meterBassLp2 = bLp2M
       meterVocalHp = vHpM
       meterVocalLp = vLpM
-      liveRmsL = sqrt(sumSqLM / frameCount).coerceIn(0.0, 1.0)
-      liveRmsR = sqrt(sumSqRM / frameCount).coerceIn(0.0, 1.0)
+      val totalInvM = 1.0 / max(1, sampledTotalM)
+      liveRmsL = sqrt(sumSqLM * totalInvM).coerceIn(0.0, 1.0)
+      liveRmsR = sqrt(sumSqRM * totalInvM).coerceIn(0.0, 1.0)
       livePeakL = maxAbsLM.coerceIn(0.0, 1.0)
       livePeakR = maxAbsRM.coerceIn(0.0, 1.0)
       val chunkStartFrameRaw = totalOutputFramesWritten

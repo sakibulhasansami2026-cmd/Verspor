@@ -33,6 +33,7 @@ import android.os.Environment
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Base64
@@ -100,6 +101,8 @@ class MainActivity : AppCompatActivity() {
   @Volatile private var pendingMediaWrite: PendingMediaWrite? = null
   @Volatile private var pendingBatchPermissionReqId: String? = null
   @Volatile private var pocketGuardActive: Boolean = false
+  private val pocketGuardLockHandler = Handler(Looper.getMainLooper())
+  private var pendingLockRunnable: Runnable? = null
   @Volatile private var pendingWidgetAction: String? = null
   @Volatile private var webPageLoaded: Boolean = false
   private val nativeHttpExecutor = Executors.newFixedThreadPool(3)
@@ -318,6 +321,7 @@ class MainActivity : AppCompatActivity() {
         }
       }
       serviceBound = true
+      mediaService?.setUiVisible(true)
       mediaService?.onUsbAudioDevicesChanged()
       syncActiveServiceSnapshotToWeb()
     }
@@ -536,6 +540,12 @@ class MainActivity : AppCompatActivity() {
       onLockScreenNowOnly = {
         sleepScreenWithGuardPrepared()
       },
+      onIsIgnoringBatteryOptimizations = {
+        isIgnoringBatteryOptimizations()
+      },
+      onRequestIgnoreBatteryOptimizations = {
+        requestIgnoreBatteryOptimizations()
+      },
       onEmbedMetadataInAudioFileAsync = { requestId, trackIdOrUri, payloadJson ->
         embedMetadataInAudioFileAsync(requestId, trackIdOrUri, payloadJson)
       },
@@ -616,6 +626,20 @@ class MainActivity : AppCompatActivity() {
 
         return assetLoader.shouldInterceptRequest(url)
       }
+
+      override fun onRenderProcessGone(
+        view: WebView?,
+        detail: android.webkit.RenderProcessGoneDetail?
+      ): Boolean {
+        // Recover gracefully if Android's low-memory killer recycles the Chromium renderer
+        // while a heavy app is in the foreground (audio in VesperMediaService stays uninterrupted!).
+        try {
+          webPageLoaded = false
+          view?.reload()
+        } catch (_: Exception) {
+        }
+        return true
+      }
     }
 
     // Start + Bind Foreground Media Service so audio survives app swipe/kill from Recents
@@ -687,10 +711,31 @@ class MainActivity : AppCompatActivity() {
     }, 180L)
   }
 
+  override fun onStart() {
+    super.onStart()
+    mediaService?.setUiVisible(true)
+  }
+
   override fun onResume() {
     super.onResume()
+    mediaService?.setUiVisible(true)
+    if (pocketGuardActive && !canSleepScreenSafely()) {
+      try {
+        val lp = window.attributes
+        if (lp.screenBrightness in 0f..0.05f) {
+          lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+          window.attributes = lp
+        }
+      } catch (_: Exception) {
+      }
+    }
     syncActiveServiceSnapshotToWeb()
     notifyHardwareVolumeChanged()
+  }
+
+  override fun onStop() {
+    mediaService?.setUiVisible(false)
+    super.onStop()
   }
 
   override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -983,6 +1028,7 @@ class MainActivity : AppCompatActivity() {
 
   override fun onDestroy() {
     volumeKeyHandler.removeCallbacksAndMessages(null)
+    cancelPendingPocketGuardLock()
     try {
       filePathCallback?.onReceiveValue(null)
     } catch (_: Exception) {
@@ -1727,12 +1773,49 @@ class MainActivity : AppCompatActivity() {
     }
   }
 
+  private fun isIgnoringBatteryOptimizations(): Boolean {
+    return try {
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
+      val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
+      pm.isIgnoringBatteryOptimizations(packageName)
+    } catch (_: Exception) {
+      true
+    }
+  }
+
+  @SuppressLint("BatteryLife")
+  private fun requestIgnoreBatteryOptimizations(): Boolean {
+    return try {
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
+      if (isIgnoringBatteryOptimizations()) return true
+      val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+        data = Uri.parse("package:$packageName")
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      startActivity(intent)
+      true
+    } catch (_: Exception) {
+      try {
+        startActivity(
+          Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          }
+        )
+        true
+      } catch (_: Exception) {
+        false
+      }
+    }
+  }
+
   private fun getPocketGuardLockStatusJson(): String {
     val supportsFp = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
     val accessibilityReady =
       supportsFp && VesperScreenLockAccessibilityService.canPerformFingerprintSafeLock()
     val accessibilityEnabled =
       supportsFp && VesperScreenLockAccessibilityService.isServiceEnabled(this)
+    val accessibilityReconnecting =
+      supportsFp && VesperScreenLockAccessibilityService.isReconnecting(this)
     val adminActive = isDeviceAdminActive()
     val mode = when {
       accessibilityReady -> "fingerprint"
@@ -1743,6 +1826,7 @@ class MainActivity : AppCompatActivity() {
       .put("mode", mode)
       .put("accessibilityEnabled", accessibilityEnabled)
       .put("accessibilityReady", accessibilityReady)
+      .put("accessibilityReconnecting", accessibilityReconnecting)
       .put("deviceAdminActive", adminActive)
       .put("supportsFingerprintLock", supportsFp)
       .toString()
@@ -1750,8 +1834,14 @@ class MainActivity : AppCompatActivity() {
 
   private fun openFingerprintLockSettings(): Boolean {
     return try {
+      val componentStr = ComponentName(this, VesperScreenLockAccessibilityService::class.java).flattenToString()
+      val bundle = Bundle().apply {
+        putString(":settings:fragment_args_key", componentStr)
+      }
       val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        putExtra(":settings:fragment_args_key", componentStr)
+        putExtra(":settings:show_fragment_args", bundle)
       }
       startActivity(intent)
       true
@@ -1792,50 +1882,91 @@ class MainActivity : AppCompatActivity() {
     }
   }
 
+  private fun cancelPendingPocketGuardLock() {
+    pendingLockRunnable?.let { pocketGuardLockHandler.removeCallbacks(it) }
+    pendingLockRunnable = null
+    VesperScreenLockAccessibilityService.cancelPendingLock()
+  }
+
+  private fun setWindowBrightness(brightness: Float) {
+    try {
+      val lp = window.attributes
+      lp.screenBrightness = brightness
+      window.attributes = lp
+    } catch (_: Exception) {
+    }
+  }
+
+  private fun isAccessibilityReconnecting(): Boolean {
+    return Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+      VesperScreenLockAccessibilityService.isReconnecting(this)
+  }
+
+  private fun scheduleHardwareLockWithFallback(delayMs: Long) {
+    pendingLockRunnable?.let { pocketGuardLockHandler.removeCallbacks(it) }
+    val runnable = Runnable {
+      pendingLockRunnable = null
+      if (!pocketGuardActive) return@Runnable
+      val locked = lockScreenNowViaPreferredMethod()
+      if (!locked) {
+        // Restore readable brightness if lock service transiently dropped,
+        // and queue lock execution the instant Android rebinds it.
+        setWindowBrightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE)
+        if (isAccessibilityReconnecting()) {
+          VesperScreenLockAccessibilityService.requestPendingLock(4000L)
+        }
+      }
+    }
+    pendingLockRunnable = runnable
+    pocketGuardLockHandler.postDelayed(runnable, delayMs)
+  }
+
   private fun sleepScreenWithGuardPrepared(): Boolean {
     val canLock = canSleepScreenSafely()
+    val reconnecting = !canLock && isAccessibilityReconnecting()
     runOnUiThread {
       applyShowWhenLocked(true)
       try {
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val lp = window.attributes
-        lp.screenBrightness = if (canLock) 0.01f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-        window.attributes = lp
       } catch (_: Exception) {
       }
       if (canLock) {
-        window.decorView.postDelayed({
-          if (!pocketGuardActive) return@postDelayed
-          lockScreenNowViaPreferredMethod()
-        }, 120L)
+        setWindowBrightness(0.01f)
+        scheduleHardwareLockWithFallback(120L)
+      } else if (reconnecting) {
+        setWindowBrightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE)
+        VesperScreenLockAccessibilityService.requestPendingLock(4000L)
+      } else {
+        setWindowBrightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE)
       }
     }
-    return canLock
+    return canLock || reconnecting
   }
 
   private fun engagePocketGuardLock(): Boolean {
     pocketGuardActive = true
     val canLock = canSleepScreenSafely()
+    val reconnecting = !canLock && isAccessibilityReconnecting()
     runOnUiThread {
-      // CRITICAL: Keep showWhenLocked = true so Pocket Touch Guard renders ON the Lock Screen
-      // (user must pass through it when waking up — it no longer hides behind keyguard and pops up AFTER unlock!).
+      // Keep showWhenLocked = true so Pocket Touch Guard renders ON the Lock Screen
+      // (user sees the OLED black guard immediately upon waking).
       applyShowWhenLocked(true)
       try {
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val lp = window.attributes
-        // Only dim to 1% when we can actually sleep the screen; otherwise keep it readable
-        // so the user can clearly see and tap "Enable Fingerprint-Safe Lock".
-        lp.screenBrightness = if (canLock) 0.01f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-        window.attributes = lp
       } catch (_: Exception) {
       }
       if (canLock) {
         // Give WebView ~180ms to paint the OLED black Pocket Guard overlay before sleeping the display,
         // preventing any bright Now Playing flash right before lock.
-        window.decorView.postDelayed({
-          if (!pocketGuardActive) return@postDelayed
-          lockScreenNowViaPreferredMethod()
-        }, 180L)
+        setWindowBrightness(0.01f)
+        scheduleHardwareLockWithFallback(180L)
+      } else if (reconnecting) {
+        // Accessibility is already granted in Settings; wait for OS rebind and lock automatically
+        // without kicking the user back into Settings or stranding the screen at 1% brightness.
+        setWindowBrightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE)
+        VesperScreenLockAccessibilityService.requestPendingLock(4500L)
+      } else {
+        setWindowBrightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE)
       }
     }
     return true
@@ -1844,13 +1975,9 @@ class MainActivity : AppCompatActivity() {
   private fun releasePocketGuardLock() {
     pocketGuardActive = false
     runOnUiThread {
+      cancelPendingPocketGuardLock()
       applyShowWhenLocked(false)
-      try {
-        val lp = window.attributes
-        lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-        window.attributes = lp
-      } catch (_: Exception) {
-      }
+      setWindowBrightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE)
       // Passing Pocket Touch Guard cleanly dismisses keyguard or prompts Fingerprint/Face immediately.
       try {
         val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager

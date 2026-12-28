@@ -34,7 +34,7 @@ namespace {
 std::atomic<JavaVM*> g_javaVm{nullptr};
 
 void boostNativeThreadUrgentAudio() {
-  setpriority(PRIO_PROCESS, 0, -16);
+  setpriority(PRIO_PROCESS, 0, -19);
   JavaVM* vm = g_javaVm.load();
   if (!vm) return;
   JNIEnv* env = nullptr;
@@ -493,8 +493,8 @@ double parseAndValidateFeedbackFramesPerPacket(
   if (!fbBuf || fbBytes < 3 || nominalFramesPerPacket <= 0.1 || packetsPerSec <= 0) {
     return -1.0;
   }
-  double lo = nominalFramesPerPacket * 0.985;
-  double hi = nominalFramesPerPacket * 1.015;
+  double lo = nominalFramesPerPacket * 0.992;
+  double hi = nominalFramesPerPacket * 1.008;
 
   if (isHighSpeed && fbBytes >= 4) {
     uint32_t raw32 = readLe32(fbBuf);
@@ -806,20 +806,20 @@ OpenUsbResult VesperUsbAudioEngine::openAndStart(
     maxPacketBytes_ = cand.maxPacketBytes;
     packetsPerSec_ = static_cast<int>(pps);
 
-    int clampedBufMs = std::clamp(bufferMs, 10, 80);
+    int clampedBufMs = std::clamp(bufferMs, 20, 120);
     if (packetsPerSec_ >= 4000) {
       packetsPerUrb_ = 32; // 4 ms per URB at 8kHz microframes
-      numUrbs_ = std::clamp((clampedBufMs + 3) / 4, 4, 8);
+      numUrbs_ = std::clamp((clampedBufMs + 3) / 4, 12, 20); // >= 48ms in-flight for heavy background apps
     } else {
       packetsPerUrb_ = 8;  // 8 ms per URB at 1kHz frames
-      numUrbs_ = std::clamp((clampedBufMs + 7) / 8, 3, 8);
+      numUrbs_ = std::clamp((clampedBufMs + 7) / 8, 6, 10);  // >= 48ms in-flight for heavy background apps
     }
-    int urbWindowMs = std::max(12, (packetsPerUrb_ * numUrbs_ * 1000) / std::max(1, packetsPerSec_));
-    size_t ringMs = static_cast<size_t>(std::max(360, clampedBufMs * 10));
+    int urbWindowMs = std::max(48, (packetsPerUrb_ * numUrbs_ * 1000) / std::max(1, packetsPerSec_));
+    size_t ringMs = static_cast<size_t>(std::max(1200, clampedBufMs * 16));
     bufferCapacityMs_.store(urbWindowMs + static_cast<int>(ringMs));
 
     size_t ringBytes = (static_cast<size_t>(sampleRateHz_) * static_cast<size_t>(frameBytes_) * ringMs) / 1000u;
-    ringBytes = std::max<size_t>(65536u, ringBytes);
+    ringBytes = std::max<size_t>(131072u, ringBytes);
     // Align cleanly to frame boundary
     ringBytes -= (ringBytes % static_cast<size_t>(frameBytes_));
 
@@ -1011,12 +1011,54 @@ void VesperUsbAudioEngine::urbWorkerLoop() {
   double activeFramesPerPkt = nominalFramesPerPkt;
   double accum = 0.0;
   bool preRollStarted = false;
+  bool lastUrbHadUnderrun = false;
+
+  // Apply tiny linear fade on PCM edges to eliminate clicks/pops during underrun transitions
+  auto applyEdgeRamp = [&](uint8_t* ptr, size_t numFrames, bool fadeIn) {
+    if (numFrames == 0 || bytesPerSample_ <= 0) return;
+    const size_t rampFrames = std::min<size_t>(numFrames, 12u);
+    for (size_t i = 0; i < rampFrames; ++i) {
+      double g = fadeIn
+        ? (static_cast<double>(i + 1) / static_cast<double>(rampFrames))
+        : (static_cast<double>(rampFrames - 1 - i) / static_cast<double>(rampFrames));
+      size_t frameIdx = fadeIn ? i : (numFrames - rampFrames + i);
+      uint8_t* fp = ptr + frameIdx * static_cast<size_t>(frameBytes_);
+      for (int ch = 0; ch < 2; ++ch) {
+        uint8_t* sp = fp + ch * bytesPerSample_;
+        if (bytesPerSample_ == 2) {
+          int16_t s = static_cast<int16_t>(static_cast<uint16_t>(sp[0]) | (static_cast<uint16_t>(sp[1]) << 8));
+          int16_t scaled = static_cast<int16_t>(std::llround(static_cast<double>(s) * g));
+          sp[0] = static_cast<uint8_t>(scaled & 0xFF);
+          sp[1] = static_cast<uint8_t>((scaled >> 8) & 0xFF);
+        } else if (bytesPerSample_ == 3) {
+          int32_t s = static_cast<int32_t>(
+            static_cast<uint32_t>(sp[0]) |
+            (static_cast<uint32_t>(sp[1]) << 8) |
+            (static_cast<uint32_t>(sp[2]) << 16)
+          );
+          if (s & 0x00800000) s |= 0xFF000000;
+          int32_t scaled = static_cast<int32_t>(std::llround(static_cast<double>(s) * g));
+          sp[0] = static_cast<uint8_t>(scaled & 0xFF);
+          sp[1] = static_cast<uint8_t>((scaled >> 8) & 0xFF);
+          sp[2] = static_cast<uint8_t>((scaled >> 16) & 0xFF);
+        } else if (bytesPerSample_ == 4) {
+          int32_t s = readLe32Signed(sp);
+          int32_t scaled = static_cast<int32_t>(std::llround(static_cast<double>(s) * g));
+          sp[0] = static_cast<uint8_t>(scaled & 0xFF);
+          sp[1] = static_cast<uint8_t>((scaled >> 8) & 0xFF);
+          sp[2] = static_cast<uint8_t>((scaled >> 16) & 0xFF);
+          sp[3] = static_cast<uint8_t>((scaled >> 24) & 0xFF);
+        }
+      }
+    }
+  };
 
   auto fillAndSubmitOutUrb = [&](UrbSlot& slot) -> bool {
     if (!slot.urb || stopRequested_.load() || paused_.load() || fd_ < 0) return false;
     if (resetAccumRequested_.exchange(false)) {
       accum = 0.0;
       preRollStarted = false;
+      lastUrbHadUnderrun = false;
       activeFramesPerPkt = nominalFramesPerPkt;
     }
 
@@ -1046,7 +1088,7 @@ void VesperUsbAudioEngine::urbWorkerLoop() {
       if (nFrames < 0) nFrames = 0;
 
       size_t pktBytes = static_cast<size_t>(nFrames) * static_cast<size_t>(frameBytes_);
-      size_t avail = ringFillBytes_;
+      size_t avail = ringFillBytes_ - (ringFillBytes_ % static_cast<size_t>(frameBytes_));
       if (avail >= pktBytes && pktBytes > 0) {
         size_t cap = ringBuf_.size();
         size_t firstPart = std::min(pktBytes, cap - ringReadPos_);
@@ -1056,14 +1098,42 @@ void VesperUsbAudioEngine::urbWorkerLoop() {
         }
         ringReadPos_ = (ringReadPos_ + pktBytes) % cap;
         ringFillBytes_ -= pktBytes;
+        if (lastUrbHadUnderrun) {
+          applyEdgeRamp(slot.data.data() + byteCursor, static_cast<size_t>(nFrames), true);
+          lastUrbHadUnderrun = false;
+        }
         audioFramesInThisUrb += nFrames;
         preRollStarted = true;
+      } else if (avail >= static_cast<size_t>(frameBytes_) && pktBytes > 0) {
+        // Drain partial packet frames cleanly with micro-fade-out instead of dropping to hard zero click
+        size_t cap = ringBuf_.size();
+        size_t copyBytes = std::min(avail, pktBytes);
+        size_t copyFrames = copyBytes / static_cast<size_t>(frameBytes_);
+        copyBytes = copyFrames * static_cast<size_t>(frameBytes_);
+        size_t firstPart = std::min(copyBytes, cap - ringReadPos_);
+        std::memcpy(slot.data.data() + byteCursor, ringBuf_.data() + ringReadPos_, firstPart);
+        if (copyBytes > firstPart) {
+          std::memcpy(slot.data.data() + byteCursor + firstPart, ringBuf_.data(), copyBytes - firstPart);
+        }
+        ringReadPos_ = (ringReadPos_ + copyBytes) % cap;
+        ringFillBytes_ -= copyBytes;
+        applyEdgeRamp(slot.data.data() + byteCursor, copyFrames, false);
+        if (pktBytes > copyBytes) {
+          std::memset(slot.data.data() + byteCursor + copyBytes, 0, pktBytes - copyBytes);
+        }
+        audioFramesInThisUrb += static_cast<int32_t>(copyFrames);
+        preRollStarted = true;
+        hadGapInUrb = true;
+        lastUrbHadUnderrun = true;
       } else {
         // Not enough PCM buffered right now: emit silent zero frames cleanly to hold ISO timing lock
         if (pktBytes > 0) {
           std::memset(slot.data.data() + byteCursor, 0, pktBytes);
         }
-        if (preRollStarted) hadGapInUrb = true;
+        if (preRollStarted) {
+          hadGapInUrb = true;
+          lastUrbHadUnderrun = true;
+        }
       }
 
       urb->iso_frame_desc[p].length = static_cast<unsigned int>(pktBytes);
@@ -1158,21 +1228,29 @@ void VesperUsbAudioEngine::urbWorkerLoop() {
 
   const size_t preRollTargetBytes = std::min<size_t>(
     ringBuf_.size() / 4,
-    std::max<size_t>(static_cast<size_t>(frameBytes_) * 256u,
-                     (static_cast<size_t>(sampleRateHz_) * static_cast<size_t>(frameBytes_) * 24u) / 1000u)
+    std::max<size_t>(static_cast<size_t>(frameBytes_) * 512u,
+                     (static_cast<size_t>(sampleRateHz_) * static_cast<size_t>(frameBytes_) * 120u) / 1000u)
   );
 
-  // Brief initial pre-roll wait (up to 35ms) so first URBs contain steady audio across transitions
+  // Initial pre-roll wait (up to 180ms) so first URBs start solidly filled without opening pops
   {
     std::unique_lock<std::mutex> lk(ringMutex_);
-    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(35);
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(180);
     while (ringFillBytes_ < preRollTargetBytes && !stopRequested_.load() && !paused_.load()) {
       if (ringHasDataCv_.wait_until(lk, deadline) == std::cv_status::timeout) break;
     }
   }
 
+  int activeSubmitted = 0;
   for (auto& s : outSlots) {
-    if (!fillAndSubmitOutUrb(s)) break;
+    if (!fillAndSubmitOutUrb(s)) {
+      if (activeSubmitted >= 4 && (errno == ENOMEM || errno == EINVAL)) {
+        VLOGW("Kernel capped in-flight ISO URBs at %d (continuing safely)", activeSubmitted);
+        break;
+      }
+      break;
+    }
+    activeSubmitted++;
   }
   submitFbUrb();
 
@@ -1205,13 +1283,18 @@ void VesperUsbAudioEngine::urbWorkerLoop() {
       resetAccumRequested_.store(true);
       {
         std::unique_lock<std::mutex> lk(ringMutex_);
-        auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(35);
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(180);
         while (ringFillBytes_ < preRollTargetBytes && !stopRequested_.load() && !paused_.load()) {
           if (ringHasDataCv_.wait_until(lk, deadline) == std::cv_status::timeout) break;
         }
       }
+      int resumedSubmitted = 0;
       for (auto& s : outSlots) {
-        if (!fillAndSubmitOutUrb(s)) break;
+        if (!fillAndSubmitOutUrb(s)) {
+          if (resumedSubmitted >= 4 && (errno == ENOMEM || errno == EINVAL)) break;
+          break;
+        }
+        resumedSubmitted++;
       }
       submitFbUrb();
       continue;
@@ -1254,7 +1337,12 @@ void VesperUsbAudioEngine::urbWorkerLoop() {
             packetsPerSec_
           );
           if (fbRate > 0.0) {
-            activeFramesPerPkt = fbRate;
+            double smoothed = activeFramesPerPkt * 0.90 + fbRate * 0.10;
+            activeFramesPerPkt = std::clamp(
+              smoothed,
+              nominalFramesPerPkt * 0.995,
+              nominalFramesPerPkt * 1.005
+            );
           }
         }
         submitFbUrb();

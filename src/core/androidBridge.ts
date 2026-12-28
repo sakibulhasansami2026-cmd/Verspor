@@ -150,6 +150,8 @@ export interface VesperAndroidBridgeApi {
   getPocketGuardLockStatus?: () => string;
   openFingerprintLockSettings?: () => boolean;
   lockScreenNowOnly?: () => boolean;
+  isIgnoringBatteryOptimizations?: () => boolean;
+  requestIgnoreBatteryOptimizations?: () => boolean;
   embedMetadataInAudioFileAsync?: (requestId: string, trackIdOrUri: string, payloadJson: string) => void;
   requestBatchMediaWriteAsync?: (requestId: string, trackIdsJson: string) => void;
   syncTileState?: (payloadJson: string) => void;
@@ -916,6 +918,7 @@ export interface PocketGuardLockStatus {
   mode: 'fingerprint' | 'overlay' | 'admin-legacy';
   accessibilityEnabled: boolean;
   accessibilityReady: boolean;
+  accessibilityReconnecting?: boolean;
   deviceAdminActive: boolean;
   supportsFingerprintLock: boolean;
 }
@@ -934,6 +937,7 @@ export function getNativePocketGuardLockStatus(): PocketGuardLockStatus | null {
           : 'overlay',
       accessibilityEnabled: Boolean(parsed.accessibilityEnabled),
       accessibilityReady: Boolean(parsed.accessibilityReady),
+      accessibilityReconnecting: Boolean(parsed.accessibilityReconnecting),
       deviceAdminActive: Boolean(parsed.deviceAdminActive),
       supportsFingerprintLock: Boolean(parsed.supportsFingerprintLock),
     };
@@ -957,6 +961,26 @@ export function lockScreenNowViaNative(): boolean {
   if (!bridge?.lockScreenNowOnly) return false;
   try {
     return Boolean(bridge.lockScreenNowOnly());
+  } catch {
+    return false;
+  }
+}
+
+export function isNativeBatteryOptimizationIgnored(): boolean | null {
+  const bridge = getAndroidBridge();
+  if (!bridge?.isIgnoringBatteryOptimizations) return null;
+  try {
+    return Boolean(bridge.isIgnoringBatteryOptimizations());
+  } catch {
+    return null;
+  }
+}
+
+export function requestNativeIgnoreBatteryOptimizations(): boolean {
+  const bridge = getAndroidBridge();
+  if (!bridge?.requestIgnoreBatteryOptimizations) return false;
+  try {
+    return Boolean(bridge.requestIgnoreBatteryOptimizations());
   } catch {
     return false;
   }

@@ -161,6 +161,16 @@ class VesperMediaService : Service() {
   private var crossfadeSec: Double = 0.0
   private var activeSleepFadeFactor: Double = 1.0
   private var crossfadeFadeInUntilMs: Long = 0L
+  @Volatile private var uiVisible: Boolean = true
+
+  fun setUiVisible(visible: Boolean) {
+    uiVisible = visible
+    if (visible && nativePlaybackActive && desiredPlaying && isPrepared) {
+      mainHandler.post {
+        onNativeStateChanged?.invoke(getPlaybackSnapshotJson())
+      }
+    }
+  }
 
   private fun resolveFocusMode(): String {
     return when (otherAppAudioMode) {
@@ -344,10 +354,10 @@ class VesperMediaService : Service() {
     override fun run() {
       if (nativePlaybackActive && desiredPlaying && isPrepared) {
         updateNativeCrossfadeVolumeEnvelope()
-        publishCurrentNativeState(notifyUi = true, forceStateSync = false)
+        publishCurrentNativeState(notifyUi = uiVisible, forceStateSync = false)
       }
       if (nativePlaybackActive && desiredPlaying) {
-        mainHandler.postDelayed(this, 220L)
+        mainHandler.postDelayed(this, if (uiVisible) 220L else 1000L)
       }
     }
   }
@@ -549,15 +559,9 @@ class VesperMediaService : Service() {
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     dispatchIntentAction(intent)
-    return START_NOT_STICKY
-  }
-
-  override fun onTaskRemoved(rootIntent: Intent?) {
-    // Keep foreground music service alive when user removes app from Recents ONLY while actively playing.
-    // If paused or idle, clean up foreground notification and stop service so nothing lingers in background.
     if (desiredPlaying && nativePlaybackActive) {
       val track = currentTrack()
-      if (track != null) {
+      if (track != null && !isForegroundStarted) {
         publishMetadataAndNotification(
           trackId = track.id,
           title = track.title,
@@ -565,6 +569,29 @@ class VesperMediaService : Service() {
           album = track.album,
           durationMs = currentDurationMs(track),
           isPlaying = true,
+          artwork = cachedBitmap
+        )
+      }
+    }
+    return START_STICKY
+  }
+
+  override fun onTaskRemoved(rootIntent: Intent?) {
+    // Keep foreground music service alive when user removes app from Recents whenever playing
+    // or a native track is loaded so playback & notification resume cleanly without killing the engine.
+    val track = currentTrack()
+    if (desiredPlaying || (nativePlaybackActive && track != null)) {
+      if (track != null) {
+        if (desiredPlaying) {
+          acquireWakeLock()
+        }
+        publishMetadataAndNotification(
+          trackId = track.id,
+          title = track.title,
+          artist = track.artist,
+          album = track.album,
+          durationMs = currentDurationMs(track),
+          isPlaying = desiredPlaying,
           artwork = cachedBitmap
         )
       }
@@ -2194,8 +2221,9 @@ class VesperMediaService : Service() {
 
   private fun acquireWakeLock() {
     try {
-      if (wakeLock?.isHeld == false) {
-        wakeLock?.acquire(4 * 60 * 60 * 1000L)
+      val wl = wakeLock ?: return
+      if (!wl.isHeld) {
+        wl.acquire(6 * 60 * 60 * 1000L)
       }
     } catch (_: Exception) {
     }
