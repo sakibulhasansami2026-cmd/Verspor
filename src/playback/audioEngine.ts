@@ -1621,6 +1621,7 @@ class VesperAudioEngine {
       skipSilence?: boolean;
       ignoreAudioFocus?: boolean;
       otherAppAudioMode?: OtherAppAudioMode;
+      nativeQueueOverride?: Track[];
     }
   ): void {
     this.cancelInFlightCrossfade();
@@ -1652,7 +1653,12 @@ class VesperAudioEngine {
     // On Android APK with MediaStore tracks, hand full queue to Foreground VesperMediaService
     // so music keeps playing cleanly across Back button, Screen Off, and Recents swipe-away.
     if (hasNativePlaybackEngine() && isNativeAndroidMediaUri(track.objectUrl)) {
-      const rawQueueList = options?.queue && options.queue.length > 0 ? options.queue : [track];
+      const rawQueueList =
+        options?.nativeQueueOverride && options.nativeQueueOverride.length > 0
+          ? options.nativeQueueOverride
+          : options?.queue && options.queue.length > 0
+          ? options.queue
+          : [track];
       const nativeQueueList = rawQueueList.filter((t) => isNativeAndroidMediaUri(t.objectUrl));
       const queueList = nativeQueueList.length > 0 ? nativeQueueList : [track];
       const startIndex = Math.max(

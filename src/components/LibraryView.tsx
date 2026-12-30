@@ -81,7 +81,7 @@ interface LibraryViewProps {
   onChangeTab: (tab: LibraryTab) => void;
   onChangeFolderPath: (path: string) => void;
   onPlayTrack: (track: Track, contextQueue?: Track[]) => void;
-  onPlayFolder: (folderTracks: Track[], autoNextFolder: boolean) => void;
+  onPlayFolder: (folderTracks: Track[], autoNextFolder: boolean, startTrack?: Track) => void;
   onAddToQueueNext: (track: Track) => void;
   onEditTags: (track: Track) => void;
   onImportLrc?: (trackId: string, lrcText: string) => void;
@@ -1475,8 +1475,7 @@ export const LibraryView = memo(function LibraryView({
               accentColor={accentColor}
               isMaterial={isMaterial}
               onPlayTrack={(t) => {
-                onPlayFolder(activeFolderNode.directTracks, true);
-                onPlayTrack(t, activeFolderNode.directTracks);
+                onPlayFolder(activeFolderNode.directTracks, true, t);
               }}
               onAddToQueueNext={onAddToQueueNext}
               onEditTags={onEditTags}

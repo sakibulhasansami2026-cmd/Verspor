@@ -94,8 +94,10 @@ import {
   supportsDirectoryPicker,
 } from './core/folderHandles';
 import {
+  addRecentSearch,
   addTrackNextInQueue,
   buildNestedFolderTree,
+  buildOrderedFolderPlaybackQueue,
   buildSimilarSongRadio,
   clampProfileVolumeToSafeLimit,
   clampVolumeStep,
@@ -105,7 +107,10 @@ import {
   filterActiveLibrary,
   filterOutHiddenTracks,
   getContrastTextColor,
+  getFolderNodeAtPath,
   getOutputProfileKey,
+  isSingleFolderQueue,
+  removeRecentSearch,
   resolveEffectiveThemeMode,
   resolveNextPlaybackAction,
   resolveOtherAppAudioMode,
@@ -1296,7 +1301,7 @@ export default function App() {
   }, []);
 
   const handlePlayTrack = useCallback(
-    (track: Track, contextQueue?: Track[]) => {
+    (track: Track, contextQueue?: Track[], repeatModeOverride?: RepeatMode) => {
       const targetQueue =
         contextQueue && contextQueue.length > 0
           ? contextQueue
@@ -1319,11 +1324,22 @@ export default function App() {
         ? sanitizeDspSettings(folderPreset.dsp, DEFAULT_DSP_SETTINGS)
         : persisted.dsp;
 
+      const effectiveRepeatMode = repeatModeOverride ?? persisted.repeatMode;
+      const shouldBuildFolderQueue =
+        (effectiveRepeatMode === 'folder' ||
+          (effectiveRepeatMode === 'all' && isSingleFolderQueue(targetQueue) !== null)) &&
+        !shuffle;
+      const nativeQueueOverride =
+        shouldBuildFolderQueue && track.folderPath
+          ? buildOrderedFolderPlaybackQueue(nestedFolderRoot, track.folderPath, targetQueue)
+          : undefined;
+
       // Dispatch hardware/audio start IMMEDIATELY inside the user gesture before React state churn
       const otherAppAudioMode = resolveOtherAppAudioMode(persisted.librarySettings);
       vesperAudio.startTrack(track, nextDspForPlay, activeDac, 0, {
         queue: targetQueue,
-        repeatMode: persisted.repeatMode,
+        nativeQueueOverride,
+        repeatMode: effectiveRepeatMode,
         shuffle,
         gaplessPlayback: persisted.librarySettings.gaplessPlayback,
         skipSilence: persisted.librarySettings.skipSilence,
@@ -1387,6 +1403,7 @@ export default function App() {
     },
     [
       queue,
+      nestedFolderRoot,
       persisted.dsp,
       activeDac,
       persisted.repeatMode,
@@ -1399,12 +1416,15 @@ export default function App() {
   );
 
   const handlePlayFolder = useCallback(
-    (folderTracks: Track[], autoNextFolder: boolean) => {
+    (folderTracks: Track[], autoNextFolder: boolean, startTrack?: Track) => {
       if (folderTracks.length === 0) return;
+      const target = startTrack ?? folderTracks[0];
       if (autoNextFolder) {
         setPersisted((prev) => ({ ...prev, repeatMode: 'folder' }));
+        handlePlayTrack(target, folderTracks, 'folder');
+        return;
       }
-      handlePlayTrack(folderTracks[0], folderTracks);
+      handlePlayTrack(target, folderTracks);
     },
     [handlePlayTrack]
   );
@@ -1560,6 +1580,9 @@ export default function App() {
   const sleepAfterTrackRef = useRef(persisted.librarySettings.sleepAfterCurrentTrack);
   const dspRef = useRef(persisted.dsp);
   const activeDacRef = useRef(activeDac);
+  const activeTracksRef = useRef(activeTracks);
+  const queueRef = useRef(queue);
+  const nestedFolderRootRef = useRef(nestedFolderRoot);
 
   useEffect(() => {
     handleNextRef.current = handleNext;
@@ -1573,6 +1596,9 @@ export default function App() {
     dspRef.current = persisted.dsp;
     activeDacRef.current = activeDac;
     persistedRef.current = persisted;
+    activeTracksRef.current = activeTracks;
+    queueRef.current = queue;
+    nestedFolderRootRef.current = nestedFolderRoot;
   }, [
     handleNext,
     handlePrev,
@@ -1585,6 +1611,9 @@ export default function App() {
     persisted.dsp,
     activeDac,
     persisted,
+    activeTracks,
+    queue,
+    nestedFolderRoot,
   ]);
 
   // Subscribe once to native <audio> ended/timeupdate/error/crossfade events (zero polling lag or glitch)
@@ -1802,6 +1831,27 @@ export default function App() {
         if (snap.trackId) {
           lastNativeSnapTrackId = snap.trackId;
           setActiveTrackId((prevId) => (prevId === snap.trackId ? prevId : snap.trackId));
+          if (trackChanged) {
+            const incoming = activeTracksRef.current.find((t) => t.id === snap.trackId);
+            const curQueue = queueRef.current;
+            const curFolder = isSingleFolderQueue(curQueue);
+            const mode = persistedRef.current.repeatMode;
+            if (
+              incoming &&
+              incoming.folderPath &&
+              curFolder &&
+              incoming.folderPath !== curFolder &&
+              (mode === 'folder' || mode === 'all')
+            ) {
+              const nextFolderNode = getFolderNodeAtPath(
+                nestedFolderRootRef.current,
+                incoming.folderPath
+              );
+              if (nextFolderNode.directTracks.length > 0) {
+                setQueue(nextFolderNode.directTracks);
+              }
+            }
+          }
         }
         setIsPlaying(Boolean(snap.isPlaying));
         if (Number.isFinite(snap.positionSec)) {
@@ -3968,6 +4018,25 @@ export default function App() {
               tracks={activeTracks}
               activeTrackId={currentTrack?.id ?? null}
               accentColor={effectiveAccent}
+              recentSearches={persisted.recentSearches}
+              onSaveRecentSearch={(term) =>
+                setPersisted((prev) => ({
+                  ...prev,
+                  recentSearches: addRecentSearch(prev.recentSearches ?? [], term),
+                }))
+              }
+              onRemoveRecentSearch={(term) =>
+                setPersisted((prev) => ({
+                  ...prev,
+                  recentSearches: removeRecentSearch(prev.recentSearches ?? [], term),
+                }))
+              }
+              onClearRecentSearches={() =>
+                setPersisted((prev) => ({
+                  ...prev,
+                  recentSearches: [],
+                }))
+              }
               onPlayTrack={handlePlayTrack}
               onAddToQueueNext={handleAddToQueueNext}
             />

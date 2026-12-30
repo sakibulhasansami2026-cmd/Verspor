@@ -32,6 +32,7 @@ export interface PersistedState {
   librarySettings: LibrarySettings;
   repeatMode: RepeatMode;
   recentlyPlayedIds: string[];
+  recentSearches?: string[];
   playHistoryEntries: PlayHistoryEntry[];
   trackOverrides: Record<
     string,
@@ -336,6 +337,7 @@ export function loadPersistedState(): PersistedState {
     librarySettings: DEFAULT_LIBRARY_SETTINGS,
     repeatMode: 'folder',
     recentlyPlayedIds: [],
+    recentSearches: [],
     playHistoryEntries: [],
     trackOverrides: {},
     savedCustomPlaylists: [],
@@ -484,6 +486,11 @@ export function loadPersistedState(): PersistedState {
       recentlyPlayedIds: Array.isArray(parsed.recentlyPlayedIds)
         ? parsed.recentlyPlayedIds
         : fallback.recentlyPlayedIds,
+      recentSearches: Array.isArray(parsed.recentSearches)
+        ? parsed.recentSearches
+            .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+            .slice(0, 12)
+        : fallback.recentSearches,
       playHistoryEntries: Array.isArray(parsed.playHistoryEntries)
         ? parsed.playHistoryEntries.slice(0, 200)
         : fallback.playHistoryEntries,

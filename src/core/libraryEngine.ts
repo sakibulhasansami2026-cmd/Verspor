@@ -331,6 +331,58 @@ export function getNextSequentialFolderTracks(
   return ordered[0];
 }
 
+export function isSingleFolderQueue(queue: Track[]): string | null {
+  if (queue.length === 0) return null;
+  const firstFolder = (queue[0].folderPath || '').trim();
+  if (!firstFolder) return null;
+  for (let i = 1; i < queue.length; i++) {
+    if ((queue[i].folderPath || '').trim() !== firstFolder) {
+      return null;
+    }
+  }
+  return firstFolder;
+}
+
+/**
+ * Builds a sequential multi-folder playback queue starting with currentQueue
+ * and followed by the next leaf folders in tree order (wrapping around once).
+ * Used to hand Android native foreground playback a seamless cross-folder queue
+ * so advancing to the next folder works even with screen off or app swiped away.
+ */
+export function buildOrderedFolderPlaybackQueue(
+  root: NestedFolderNode,
+  currentFolderPath: string,
+  currentQueue: Track[],
+  maxTracks = 500
+): Track[] {
+  const result: Track[] = [];
+  const seen = new Set<string>();
+  const pushTrack = (t: Track) => {
+    if (seen.has(t.id) || result.length >= maxTracks) return;
+    seen.add(t.id);
+    result.push(t);
+  };
+
+  for (const t of currentQueue) {
+    pushTrack(t);
+  }
+
+  const ordered = getOrderedLeafFolders(root);
+  if (ordered.length <= 1) return result;
+
+  const idx = ordered.findIndex((f) => f.folderPath === currentFolderPath);
+  const startOffset = idx >= 0 ? idx + 1 : 0;
+  for (let step = 0; step < ordered.length; step++) {
+    const folder = ordered[(startOffset + step) % ordered.length];
+    if (folder.folderPath === currentFolderPath) continue;
+    for (const t of folder.tracks) {
+      pushTrack(t);
+      if (result.length >= maxTracks) return result;
+    }
+  }
+  return result;
+}
+
 export type PlaybackAdvanceResult =
   | { action: 'stop' }
   | { action: 'restart' }
@@ -366,7 +418,10 @@ export function resolveNextPlaybackAction(params: {
     return { action: 'play', track: queue[idx + 1] };
   }
 
-  if (repeatMode === 'folder') {
+  const shouldAdvanceFolder =
+    repeatMode === 'folder' || (repeatMode === 'all' && isSingleFolderQueue(queue) !== null);
+
+  if (shouldAdvanceFolder) {
     const nextFolder = getNextSequentialFolderTracks(folderRoot, currentTrack.folderPath);
     if (nextFolder && nextFolder.tracks.length > 0 && nextFolder.folderPath !== currentTrack.folderPath) {
       return {
@@ -1010,6 +1065,26 @@ export function buildNativeDspPayload(params: {
     ignoreAudioFocus: resolvedFocusMode === 'ignore',
     otherAppAudioMode: resolvedFocusMode,
   };
+}
+
+export const MAX_RECENT_SEARCHES = 12;
+
+export function addRecentSearch(
+  history: string[],
+  rawQuery: string,
+  limit = MAX_RECENT_SEARCHES
+): string[] {
+  const clean = rawQuery.trim().replace(/\s+/g, ' ');
+  if (!clean) return history;
+  const key = clean.toLowerCase();
+  const next = [clean, ...history.filter((item) => item.trim().toLowerCase() !== key)];
+  return next.slice(0, Math.max(1, limit));
+}
+
+export function removeRecentSearch(history: string[], target: string): string[] {
+  const key = target.trim().toLowerCase();
+  if (!key) return history;
+  return history.filter((item) => item.trim().toLowerCase() !== key);
 }
 
 export function buildQuickSearchQueries(tracks: Track[], maxCount = 5): string[] {

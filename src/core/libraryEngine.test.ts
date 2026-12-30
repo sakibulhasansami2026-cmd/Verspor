@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  addRecentSearch,
   addTrackNextInQueue,
   buildFolderTree,
   buildGenreGroups,
   buildNativeDspPayload,
   buildNestedFolderTree,
+  buildOrderedFolderPlaybackQueue,
   buildSignalChainStages,
   buildSimilarSongRadio,
   clampDacVolumeDb,
@@ -35,11 +37,13 @@ import {
   getLyricLineVisualState,
   getNextSequentialFolderTracks,
   getSmartPlaylistTracks,
+  isSingleFolderQueue,
   LYRICS_ANIMATION_OPTIONS,
   parseCueSheet,
   parseLrc,
   parseM3uPaths,
   pickBestDuplicateKeeper,
+  removeRecentSearch,
   resolveEffectiveDsp,
   resolveEffectiveThemeMode,
   resolveLyricsAnimationStyle,
@@ -1558,4 +1562,69 @@ test('EQ presets, MSEB, Analog Warmth, and Spatial tuning keep strictly negative
     assert.ok(Math.abs(dc / n) < 1e-5, `expected zero DC offset for ${mode}, got ${dc / n}`);
   }
 });
+
+test('single-folder playback auto-advances to next folder in folder/all modes and builds ordered cross-folder queue', () => {
+  const active = filterActiveLibrary(SEED_TRACKS, DEFAULT_EXCLUDED_FOLDERS);
+  const root = buildNestedFolderTree(active);
+  const aftermath = getFolderNodeAtPath(root, '/Internal Storage/Music/BD Band/Aftermath');
+  const nemesis = getFolderNodeAtPath(root, '/Internal Storage/Music/BD Band/Nemesis');
+  const lastInAftermath = aftermath.directTracks[aftermath.directTracks.length - 1];
+
+  assert.equal(isSingleFolderQueue(aftermath.directTracks), aftermath.path);
+  assert.equal(isSingleFolderQueue([...aftermath.directTracks, nemesis.directTracks[0]]), null);
+
+  // Even under repeatMode='all', finishing a single-folder queue advances to the next folder instead of restarting
+  const allSingleRes = resolveNextPlaybackAction({
+    queue: aftermath.directTracks,
+    currentTrack: lastInAftermath,
+    repeatMode: 'all',
+    shuffle: false,
+    folderRoot: root,
+  });
+  assert.equal(allSingleRes.action, 'switch-folder');
+  if (allSingleRes.action === 'switch-folder') {
+    assert.equal(allSingleRes.folderName, 'Nemesis');
+  }
+
+  // Multi-folder queue under repeatMode='all' still loops back to index 0
+  const mixedQueue = [...aftermath.directTracks, nemesis.directTracks[0]];
+  const allMixedRes = resolveNextPlaybackAction({
+    queue: mixedQueue,
+    currentTrack: mixedQueue[mixedQueue.length - 1],
+    repeatMode: 'all',
+    shuffle: false,
+    folderRoot: root,
+  });
+  assert.equal(allMixedRes.action, 'play');
+  if (allMixedRes.action === 'play') {
+    assert.equal(allMixedRes.track.id, mixedQueue[0].id);
+  }
+
+  // Ordered cross-folder queue starts with current folder and immediately continues into Nemesis without duplicates
+  const orderedQueue = buildOrderedFolderPlaybackQueue(root, aftermath.path, aftermath.directTracks);
+  assert.equal(orderedQueue[0].folderPath, aftermath.path);
+  assert.equal(orderedQueue[aftermath.directTracks.length].folderPath, nemesis.path);
+  assert.equal(new Set(orderedQueue.map((t) => t.id)).size, orderedQueue.length);
+});
+
+test('addRecentSearch and removeRecentSearch normalize, dedupe case-insensitively, cap, and delete entries', () => {
+  let history: string[] = [];
+  history = addRecentSearch(history, '  FLAC  ');
+  history = addRecentSearch(history, 'Nemesis');
+  history = addRecentSearch(history, '   ');
+  history = addRecentSearch(history, 'flac');
+  assert.deepEqual(history, ['flac', 'Nemesis']);
+
+  history = removeRecentSearch(history, 'NEMESIS');
+  assert.deepEqual(history, ['flac']);
+
+  let capped: string[] = [];
+  for (let i = 1; i <= 15; i++) {
+    capped = addRecentSearch(capped, `query-${i}`, 12);
+  }
+  assert.equal(capped.length, 12);
+  assert.equal(capped[0], 'query-15');
+  assert.equal(capped[11], 'query-4');
+});
+
 
