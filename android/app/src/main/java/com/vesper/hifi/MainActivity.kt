@@ -104,6 +104,7 @@ class MainActivity : AppCompatActivity() {
   private val pocketGuardLockHandler = Handler(Looper.getMainLooper())
   private var pendingLockRunnable: Runnable? = null
   @Volatile private var pendingWidgetAction: String? = null
+  @Volatile private var pendingUsbAttachNotify: Boolean = false
   @Volatile private var webPageLoaded: Boolean = false
   private val nativeHttpExecutor = Executors.newFixedThreadPool(3)
   private val volumeKeyHandler = Handler(Looper.getMainLooper())
@@ -323,6 +324,10 @@ class MainActivity : AppCompatActivity() {
       serviceBound = true
       mediaService?.setUiVisible(true)
       mediaService?.onUsbAudioDevicesChanged()
+      if (pendingUsbAttachNotify) {
+        pendingUsbAttachNotify = false
+        notifyUsbChanged()
+      }
       syncActiveServiceSnapshotToWeb()
     }
 
@@ -336,6 +341,7 @@ class MainActivity : AppCompatActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     capturePendingWidgetAction(intent)
+    handleUsbAttachedIntent(intent)
     window.setFlags(
       WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
       WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
@@ -684,8 +690,35 @@ class MainActivity : AppCompatActivity() {
     super.onNewIntent(intent)
     setIntent(intent)
     capturePendingWidgetAction(intent)
+    handleUsbAttachedIntent(intent)
     if (webPageLoaded) {
       flushPendingWidgetAction()
+    }
+  }
+
+  private fun handleUsbAttachedIntent(incoming: Intent?) {
+    if (incoming?.action != UsbManager.ACTION_USB_DEVICE_ATTACHED) return
+    val dev: UsbDevice? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      incoming.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
+    } else {
+      @Suppress("DEPRECATION")
+      incoming.getParcelableExtra(UsbManager.EXTRA_DEVICE)
+    }
+    if (dev != null && isUsbAudioDevice(dev)) {
+      val usbMgr = getSystemService(Context.USB_SERVICE) as UsbManager
+      if (!usbMgr.hasPermission(dev)) {
+        // Rare OEM fallback: USB_DEVICE_ATTACHED usually grants permission automatically.
+        requestUsbPermission(dev)
+      }
+    }
+    val svc = mediaService
+    if (svc != null) {
+      svc.onUsbAudioDevicesChanged()
+    } else {
+      pendingUsbAttachNotify = true
+    }
+    if (webPageLoaded) {
+      notifyUsbChanged()
     }
   }
 

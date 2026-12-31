@@ -76,6 +76,8 @@ export interface NativeUsbHardwareStatus {
   usbConnected: boolean;
   usbExclusive: boolean;
   uacHardwareActive: boolean;
+  uacVolumeMode?: 'uac2-hardware' | 'uac1-hardware' | 'fixed-gain-os' | 'permission-needed' | 'none';
+  uacFeatureUnitId?: number;
   directUsbActive?: boolean;
   hasUsbHostPermission?: boolean;
   bitPerfectMixerActive?: boolean;
@@ -88,6 +90,7 @@ export interface NativeUsbHardwareStatus {
   currentDb: number;
   minDb: number;
   maxDb: number;
+  resDb?: number;
 }
 
 export interface VesperAndroidBridgeApi {
@@ -370,6 +373,16 @@ export function getNativeUsbHardwareStatus(): NativeUsbHardwareStatus | null {
           usbConnected: parsed.usbConnected,
           usbExclusive: Boolean(parsed.usbExclusive),
           uacHardwareActive: Boolean(parsed.uacHardwareActive),
+          uacVolumeMode:
+            parsed.uacVolumeMode === 'uac2-hardware' ||
+            parsed.uacVolumeMode === 'uac1-hardware' ||
+            parsed.uacVolumeMode === 'fixed-gain-os' ||
+            parsed.uacVolumeMode === 'permission-needed' ||
+            parsed.uacVolumeMode === 'none'
+              ? parsed.uacVolumeMode
+              : undefined,
+          uacFeatureUnitId:
+            typeof parsed.uacFeatureUnitId === 'number' ? parsed.uacFeatureUnitId : undefined,
           directUsbActive: Boolean(parsed.directUsbActive),
           hasUsbHostPermission:
             typeof parsed.hasUsbHostPermission === 'boolean' ? parsed.hasUsbHostPermission : undefined,
@@ -387,6 +400,7 @@ export function getNativeUsbHardwareStatus(): NativeUsbHardwareStatus | null {
           currentDb: typeof parsed.currentDb === 'number' ? parsed.currentDb : -18,
           minDb: typeof parsed.minDb === 'number' ? parsed.minDb : -60,
           maxDb: typeof parsed.maxDb === 'number' ? parsed.maxDb : 0,
+          resDb: typeof parsed.resDb === 'number' ? parsed.resDb : undefined,
         }
       : null;
   } catch {

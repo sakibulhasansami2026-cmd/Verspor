@@ -297,15 +297,17 @@ export const UsbDacView = memo(function UsbDacView({
           </div>
         </div>
         <div className="vesper-glass-inset rounded-2xl px-4 py-3">
-          <div className="text-[11px] text-slate-500 dark:text-zinc-400">UAC2 Hardware Volume</div>
+          <div className="text-[11px] text-slate-500 dark:text-zinc-400">DAC Hardware Volume</div>
           <div className="mt-1 font-mono font-semibold text-slate-900 dark:text-zinc-100">
             {nativeUsbStatus?.uacHardwareActive
-              ? `UAC Active (${nativeUsbStatus.minDb.toFixed(0)}..${nativeUsbStatus.maxDb.toFixed(1)} dB)`
+              ? `${nativeUsbStatus.uacVolumeMode === 'uac1-hardware' ? 'UAC1' : 'UAC2'} Chip${nativeUsbStatus.uacFeatureUnitId && nativeUsbStatus.uacFeatureUnitId > 0 ? ` FU#${nativeUsbStatus.uacFeatureUnitId}` : ''} (${nativeUsbStatus.minDb.toFixed(0)}..${nativeUsbStatus.maxDb.toFixed(1)} dB)`
               : nativeUsbStatus?.usbConnected && nativeUsbStatus.hasUsbHostPermission === false
               ? 'USB Permission Needed'
+              : nativeUsbStatus?.uacVolumeMode === 'fixed-gain-os'
+              ? 'Fixed-Gain (No UAC Vol)'
               : physicalUsbDacs.length > 0
               ? `Live: ${physicalUsbDacs[0].modelName}`
-              : 'USB Audio Attached'}
+              : 'USB Audio Standby'}
           </div>
         </div>
         <div className="vesper-glass-inset rounded-2xl px-4 py-3">

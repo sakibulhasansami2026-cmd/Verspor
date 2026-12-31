@@ -744,23 +744,13 @@ OpenUsbResult VesperUsbAudioEngine::openAndStart(
 
   // Try candidates in priority order
   for (const auto& cand : parsed.playbackCandidates) {
-    // Claim ALL AudioStreaming interfaces exclusively so Android HAL / other apps stay locked out
+    // Claim ONLY the selected playback AudioStreaming interface (and AudioControl above) so
+    // mic/capture/HID interfaces on combo USB-C DAC dongles stay attached for Android & other apps.
     bool detStream = false;
     if (!claimInterfaceExclusive(cand.ifaceNum, detStream)) {
       continue;
     }
     anyDetached = anyDetached || detStream;
-
-    for (uint8_t otherIface : parsed.allAudioInterfaces) {
-      if (static_cast<int>(otherIface) == controlIface_ ||
-          otherIface == cand.ifaceNum ||
-          static_cast<int>(otherIface) == alreadyClaimedControlIface) {
-        continue;
-      }
-      bool extraDet = false;
-      claimInterfaceExclusive(otherIface, extraDet);
-      anyDetached = anyDetached || extraDet;
-    }
 
     uint32_t chosenRate = chooseRateForCandidate(
       cand.discreteRates,

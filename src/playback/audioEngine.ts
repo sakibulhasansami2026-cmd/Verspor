@@ -187,8 +187,8 @@ class VesperAudioEngine {
   private skipSilenceEnabled = false;
   private smoothPlayPauseFadeEnabled = true;
   private pauseFadeTimer: number | null = null;
-  private ignoreAudioFocusEnabled = true;
-  private otherAppAudioModeSetting: OtherAppAudioMode = 'ignore';
+  private ignoreAudioFocusEnabled = false;
+  private otherAppAudioModeSetting: OtherAppAudioMode = 'pause';
   private lastNativePollMs = 0;
   private sleepFadeFactor = 1.0;
   private focusDuckFactor = 1.0;
@@ -1089,39 +1089,145 @@ class VesperAudioEngine {
 
     const specs: Record<
       Exclude<ReverbPreset, 'off'>,
-      { durationSec: number; decay: number; dampHz: number; preDelayMs: number }
+      {
+        durationSec: number;
+        rt60Sec: number;
+        dampHzStart: number;
+        dampHzEnd: number;
+        hpfHz: number;
+        preDelayMs: number;
+        attackMs: number;
+        earlyGain: number;
+      }
     > = {
-      studio: { durationSec: 0.85, decay: 3.6, dampHz: 5200, preDelayMs: 10 },
-      'concert-hall': { durationSec: 1.45, decay: 2.6, dampHz: 4100, preDelayMs: 20 },
-      cathedral: { durationSec: 2.15, decay: 1.9, dampHz: 3200, preDelayMs: 28 },
-      'slowed-reverb': { durationSec: 1.75, decay: 2.25, dampHz: 2550, preDelayMs: 16 },
+      studio: {
+        durationSec: 1.15,
+        rt60Sec: 0.95,
+        dampHzStart: 5000,
+        dampHzEnd: 2400,
+        hpfHz: 180,
+        preDelayMs: 12,
+        attackMs: 10,
+        earlyGain: 0.42,
+      },
+      'concert-hall': {
+        durationSec: 2.0,
+        rt60Sec: 1.75,
+        dampHzStart: 4200,
+        dampHzEnd: 1850,
+        hpfHz: 160,
+        preDelayMs: 22,
+        attackMs: 16,
+        earlyGain: 0.36,
+      },
+      cathedral: {
+        durationSec: 2.9,
+        rt60Sec: 2.65,
+        dampHzStart: 3500,
+        dampHzEnd: 1450,
+        hpfHz: 150,
+        preDelayMs: 32,
+        attackMs: 22,
+        earlyGain: 0.30,
+      },
+      'slowed-reverb': {
+        durationSec: 2.55,
+        rt60Sec: 2.35,
+        dampHzStart: 3100,
+        dampHzEnd: 1250,
+        hpfHz: 170,
+        preDelayMs: 20,
+        attackMs: 18,
+        earlyGain: 0.28,
+      },
     };
     const cfg = specs[preset];
     const sr = ctx.sampleRate;
     const length = Math.max(1024, Math.floor(sr * cfg.durationSec));
     const preDelaySamples = Math.floor((cfg.preDelayMs / 1000) * sr);
+    const attackSamples = Math.max(32, Math.floor((cfg.attackMs / 1000) * sr));
     const buffer = ctx.createBuffer(2, length, sr);
 
-    const alpha = Math.min(0.95, Math.max(0.05, (2 * Math.PI * cfg.dampHz) / (2 * Math.PI * cfg.dampHz + sr)));
+    const decayRate = (Math.LN10 * 3) / Math.max(0.2, cfg.rt60Sec); // -60 dB at rt60Sec
+    const hpfAlpha = Math.exp((-2 * Math.PI * cfg.hpfHz) / sr);
+    const earlyTapsMs = [7.3, 13.7, 19.1, 27.4, 34.8, 43.2];
+
+    let energyL = 0;
+    let energyR = 0;
+    const rawL = buffer.getChannelData(0);
+    const rawR = buffer.getChannelData(1);
+
     for (let ch = 0; ch < 2; ch++) {
-      const data = buffer.getChannelData(ch);
-      let lp = 0;
+      const data = ch === 0 ? rawL : rawR;
+      let lp1 = 0;
+      let lp2 = 0;
+      let hpIn = 0;
+      let hpOut = 0;
       let seed = ch === 0 ? 0x9e3779b9 : 0x85ebca6b;
+
       for (let i = 0; i < length; i++) {
         if (i < preDelaySamples) {
           data[i] = 0;
           continue;
         }
+        const tailIdx = i - preDelaySamples;
+        const t = tailIdx / sr;
+        const progress = tailIdx / Math.max(1, length - preDelaySamples);
+
+        // Smooth Gaussian-like white noise (average of 2 PRNG draws) for velvety diffuse tail
         seed = (seed * 1664525 + 1013904223) >>> 0;
-        const white = (seed / 0xffffffff) * 2 - 1;
-        lp += alpha * (white - lp);
-        const progress = (i - preDelaySamples) / Math.max(1, length - preDelaySamples);
-        const env = Math.pow(1 - progress, cfg.decay);
-        data[i] = lp * env * 0.62;
+        const u1 = (seed / 0xffffffff) * 2 - 1;
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        const u2 = (seed / 0xffffffff) * 2 - 1;
+        const white = (u1 + u2) * 0.5;
+
+        // Progressive air absorption: tail darkens organically as it decays
+        const dampHz = cfg.dampHzStart + (cfg.dampHzEnd - cfg.dampHzStart) * Math.min(1, progress * 1.15);
+        const lpAlpha = 1 - Math.exp((-2 * Math.PI * dampHz) / sr);
+        lp1 += lpAlpha * (white - lp1);
+        lp2 += lpAlpha * (lp1 - lp2);
+
+        // Smooth cosine onset fade-in + true exponential RT60 decay + tail end taper
+        const onset =
+          tailIdx < attackSamples ? 0.5 * (1 - Math.cos((Math.PI * tailIdx) / attackSamples)) : 1;
+        const tailFade = progress > 0.88 ? Math.max(0, (1 - progress) / 0.12) : 1;
+        const env = onset * Math.exp(-t * decayRate) * tailFade;
+        const diffuse = lp2 * env;
+
+        // High-pass cleanup removes muddy sub-bass rumble from impulse
+        const hp = hpfAlpha * (hpOut + diffuse - hpIn);
+        hpIn = diffuse;
+        hpOut = hp;
+        data[i] = hp;
       }
+
+      // Layer subtle stereo early reflections for realistic room depth & width
+      for (let k = 0; k < earlyTapsMs.length; k++) {
+        const chOffsetMs = ch === 0 ? 0 : (k % 2 === 0 ? 2.1 : -1.7);
+        const tapIdx = Math.floor(((cfg.preDelayMs * 0.5 + earlyTapsMs[k] + chOffsetMs) / 1000) * sr);
+        if (tapIdx >= 0 && tapIdx < length - 2) {
+          const sign = (k + ch) % 2 === 0 ? 1 : -1;
+          const amp = sign * cfg.earlyGain * Math.pow(0.76, k);
+          data[tapIdx] += amp * 0.28;
+          data[tapIdx + 1] += amp * 0.52;
+          data[tapIdx + 2] += amp * 0.20;
+        }
+      }
+
+      let e = 0;
+      for (let i = 0; i < length; i++) e += data[i] * data[i];
+      if (ch === 0) energyL = e;
+      else energyR = e;
     }
 
-    this.reverbConvolver.normalize = true;
+    // Exact RMS energy normalization so all chambers match unity steady-state level without spikes
+    const rmsNorm = 1 / Math.max(1e-6, Math.sqrt(0.5 * (energyL + energyR)));
+    for (let i = 0; i < length; i++) {
+      rawL[i] *= rmsNorm;
+      rawR[i] *= rmsNorm;
+    }
+
+    this.reverbConvolver.normalize = false;
     this.reverbConvolver.buffer = buffer;
     this.activeReverbImpulseKey = key;
   }
@@ -1538,8 +1644,9 @@ class VesperAudioEngine {
     if (this.reverbDryGain && this.reverbWetGain) {
       if (effective.effectiveReverbPreset !== 'off' && effective.effectiveReverbWetPct > 0) {
         this.ensureReverbImpulse(ctx, effective.effectiveReverbPreset);
-        const wet = (effective.effectiveReverbWetPct / 100) * 0.45;
-        const dry = Math.max(0.55, 1 - wet * 0.5);
+        const wetNorm = Math.min(1, effective.effectiveReverbWetPct / 60);
+        const dry = 1 - wetNorm * 0.22;
+        const wet = wetNorm * 0.62;
         this.reverbDryGain.gain.setTargetAtTime(dry, now, 0.04);
         this.reverbWetGain.gain.setTargetAtTime(wet, now, 0.04);
       } else {

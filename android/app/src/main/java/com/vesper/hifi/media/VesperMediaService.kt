@@ -182,6 +182,7 @@ class VesperMediaService : Service() {
   }
 
   private fun shouldKeepExclusiveUsbPlayback(): Boolean {
+    if (resolveFocusMode() != "ignore") return false
     val hasPhysicalUsb = usbUacController.hasConnectedUsbDac()
     if (!usbExclusiveMode || !hasPhysicalUsb) return false
     val mode = try {
@@ -192,9 +193,8 @@ class VesperMediaService : Service() {
     if (mode == AudioManager.MODE_RINGTONE || mode == AudioManager.MODE_IN_CALL) {
       return false
     }
-    return dspEngine.isDirectUsbActive() ||
-      currentDspConfig.driverPath == "Path B (Custom NDK libusb UAC2)" ||
-      currentDspConfig.bitPerfectEnabled
+    // Only ignore AudioFocus when Direct NDK USB is actively streaming AND user explicitly chose "ignore"
+    return desiredPlaying && dspEngine.isDirectUsbActive()
   }
 
   private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
@@ -872,8 +872,8 @@ class VesperMediaService : Service() {
     exclusive: Boolean = usbExclusiveMode,
     showHud: Boolean = false
   ): Int {
-    usbExclusiveMode = exclusive && usbUacController.hasConnectedUsbDac()
-    val status = usbUacController.setHardwareVolume(step100, vendorId, productId, usbExclusiveMode)
+    val effectiveExclusive = exclusive && usbUacController.hasConnectedUsbDac()
+    val status = usbUacController.setHardwareVolume(step100, vendorId, productId, effectiveExclusive)
     updateMediaSessionVolumeRouting()
     onHardwareVolumeChanged?.invoke(status.step100, showHud)
     return status.step100
@@ -927,7 +927,9 @@ class VesperMediaService : Service() {
   }
 
   fun shouldInterceptHardwareVolumeKeys(): Boolean {
-    return usbUacController.hasConnectedUsbDac() && (usbExclusiveMode || volumeInterceptEnabled)
+    if (!usbUacController.hasConnectedUsbDac()) return false
+    if (!(usbExclusiveMode || volumeInterceptEnabled)) return false
+    return usbUacController.isUacHardwareVolumeVerified() || (desiredPlaying && dspEngine.isDirectUsbActive())
   }
 
   fun getUsbHardwareStatusJson(): String {
@@ -1317,7 +1319,14 @@ class VesperMediaService : Service() {
     mainHandler.removeCallbacks(positionSyncRunnable)
 
     if (usingDspEngine) {
-      dspEngine.pause()
+      if (dspEngine.isDirectUsbActive()) {
+        // Hand the USB DAC back to Android kernel snd_usb_audio immediately so other apps play audio normally.
+        // resumeNative() sees !dspEngine.isPrepared() and seamlessly re-acquires Direct USB at pendingSeekMs.
+        dspEngine.releaseDirectUsbForPause()
+        isPrepared = false
+      } else {
+        dspEngine.pause()
+      }
     } else {
       val mp = mediaPlayer
       if (mp != null && isPrepared) {

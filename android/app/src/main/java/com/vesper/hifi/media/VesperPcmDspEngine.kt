@@ -92,8 +92,8 @@ class VesperPcmDspEngine(
     val resamplerQuality: String = "sox-high",
     val nightListeningEnabled: Boolean = false,
     val pcmDitherMode: String = "off",
-    val ignoreAudioFocus: Boolean = true,
-    val otherAppAudioMode: String = "ignore"
+    val ignoreAudioFocus: Boolean = false,
+    val otherAppAudioMode: String = "pause"
   )
 
   private class BiquadFilter {
@@ -330,94 +330,173 @@ class VesperPcmDspEngine(
   private var prev2ResampleL = 0.0
   private var prev2ResampleR = 0.0
 
-  // Zero-allocation stereo Schroeder reverb tank (4 parallel damped combs + 2 series allpass per channel)
-  private class SchroederReverbTank {
-    private val combBaseLengths = intArrayOf(1557, 1617, 1491, 1422)
-    private val allpassBaseLengths = intArrayOf(556, 441)
+  // Zero-allocation studio stereo Freeverb/Schroeder reverb tank:
+  // - Pre-delay + input high-pass (clears vocals, prevents muddy sub-bass bloom)
+  // - 8 parallel LP-damped combs per channel with exact RT60 & sample-rate-invariant damping
+  // - 4 series TRUE unity-magnitude Schroeder allpass diffusers per channel
+  // - Stereo cross-feed + smooth wet mix ramp (zero clicks, zero metallic ringing)
+  private class StudioReverbTank {
+    private val combBaseLengths = intArrayOf(1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617)
+    private val allpassBaseLengths = intArrayOf(556, 441, 341, 225)
     private val stereoSpread = 23
+    private val combCount = 8
+    private val apCount = 4
+    private val allpassGain = 0.5
 
     private var activeRate = 0
     private var activePreset = "off"
-    private var feedback = 0.72
-    private var damp1 = 0.30
-    private var damp2 = 0.70
+    private var dampAlpha = 0.25
+    private var hpfAlpha = 0.98
+    private var wetTrim = 1.0
+    private var wetSmooth = 0.0
+    private var wetSmoothAlpha = 0.002
+    private var inputScale = 0.055
 
-    private var combBufL = Array(4) { DoubleArray(2048) }
-    private var combBufR = Array(4) { DoubleArray(2048) }
-    private var combLenL = IntArray(4) { 1557 }
-    private var combLenR = IntArray(4) { 1580 }
-    private var combIdxL = IntArray(4)
-    private var combIdxR = IntArray(4)
-    private var combStoreL = DoubleArray(4)
-    private var combStoreR = DoubleArray(4)
+    private var preDelayBufL = DoubleArray(2048)
+    private var preDelayBufR = DoubleArray(2048)
+    private var preDelayLen = 512
+    private var preDelayIdx = 0
 
-    private var apBufL = Array(2) { DoubleArray(1024) }
-    private var apBufR = Array(2) { DoubleArray(1024) }
-    private var apLenL = IntArray(2) { 556 }
-    private var apLenR = IntArray(2) { 579 }
-    private var apIdxL = IntArray(2)
-    private var apIdxR = IntArray(2)
+    private var hpfPrevInL = 0.0
+    private var hpfPrevOutL = 0.0
+    private var hpfPrevInR = 0.0
+    private var hpfPrevOutR = 0.0
+
+    private var combBufL = Array(8) { DoubleArray(2048) }
+    private var combBufR = Array(8) { DoubleArray(2048) }
+    private var combLenL = IntArray(8) { 1116 }
+    private var combLenR = IntArray(8) { 1139 }
+    private var combIdxL = IntArray(8)
+    private var combIdxR = IntArray(8)
+    private var combStoreL = DoubleArray(8)
+    private var combStoreR = DoubleArray(8)
+    private var combFbL = DoubleArray(8) { 0.80 }
+    private var combFbR = DoubleArray(8) { 0.80 }
+
+    private var apBufL = Array(4) { DoubleArray(1024) }
+    private var apBufR = Array(4) { DoubleArray(1024) }
+    private var apLenL = IntArray(4) { 556 }
+    private var apLenR = IntArray(4) { 579 }
+    private var apIdxL = IntArray(4)
+    private var apIdxR = IntArray(4)
 
     fun configure(sampleRate: Int, preset: String) {
       val rate = max(8000, sampleRate)
       if (rate == activeRate && preset == activePreset) return
       val rateChanged = rate != activeRate
+      val presetChanged = preset != activePreset
       activeRate = rate
       activePreset = preset
 
+      val rt60Sec: Double
+      val dampHz: Double
+      val hpfHz: Double
+      val preDelayMs: Double
       when (preset) {
         "studio" -> {
-          feedback = 0.64
-          damp1 = 0.36
+          rt60Sec = 0.95
+          dampHz = 4400.0
+          hpfHz = 180.0
+          preDelayMs = 12.0
+          wetTrim = 1.0
+          inputScale = 0.33
         }
         "concert-hall" -> {
-          feedback = 0.78
-          damp1 = 0.24
+          rt60Sec = 1.75
+          dampHz = 3600.0
+          hpfHz = 160.0
+          preDelayMs = 22.0
+          wetTrim = 1.0
+          inputScale = 0.27
         }
         "cathedral" -> {
-          feedback = 0.85
-          damp1 = 0.18
+          rt60Sec = 2.65
+          dampHz = 2900.0
+          hpfHz = 150.0
+          preDelayMs = 32.0
+          wetTrim = 0.96
+          inputScale = 0.25
         }
         "slowed-reverb" -> {
-          feedback = 0.82
-          damp1 = 0.34
+          rt60Sec = 2.35
+          dampHz = 2350.0
+          hpfHz = 170.0
+          preDelayMs = 20.0
+          wetTrim = 1.0
+          inputScale = 0.28
         }
         else -> {
-          feedback = 0.60
-          damp1 = 0.35
+          rt60Sec = 1.1
+          dampHz = 3800.0
+          hpfHz = 170.0
+          preDelayMs = 14.0
+          wetTrim = 0.98
+          inputScale = 0.30
         }
       }
-      damp2 = 1.0 - damp1
 
-      if (!rateChanged) return
-      val scale = rate.toDouble() / 44100.0
-      val spreadScaled = max(8, (stereoSpread * scale).roundToInt())
-      for (i in 0 until 4) {
-        val lenL = max(64, (combBaseLengths[i] * scale).roundToInt())
-        val lenR = lenL + spreadScaled
-        combLenL[i] = lenL
-        combLenR[i] = lenR
-        if (combBufL[i].size < lenL) combBufL[i] = DoubleArray(lenL) else combBufL[i].fill(0.0)
-        if (combBufR[i].size < lenR) combBufR[i] = DoubleArray(lenR) else combBufR[i].fill(0.0)
-        combIdxL[i] = 0
-        combIdxR[i] = 0
-        combStoreL[i] = 0.0
-        combStoreR[i] = 0.0
+      val sr = rate.toDouble()
+      dampAlpha = (1.0 - kotlin.math.exp(-2.0 * PI * dampHz / sr)).coerceIn(0.02, 0.92)
+      hpfAlpha = kotlin.math.exp(-2.0 * PI * hpfHz / sr).coerceIn(0.80, 0.999)
+      wetSmoothAlpha = (1.0 - kotlin.math.exp(-1.0 / (0.018 * sr))).coerceIn(0.0001, 0.05)
+
+      val desiredPreDelay = max(16, (preDelayMs * 0.001 * sr).roundToInt())
+      if (preDelayBufL.size < desiredPreDelay) {
+        preDelayBufL = DoubleArray(desiredPreDelay)
+        preDelayBufR = DoubleArray(desiredPreDelay)
       }
-      for (i in 0 until 2) {
-        val lenL = max(32, (allpassBaseLengths[i] * scale).roundToInt())
-        val lenR = lenL + spreadScaled
-        apLenL[i] = lenL
-        apLenR[i] = lenR
-        if (apBufL[i].size < lenL) apBufL[i] = DoubleArray(lenL) else apBufL[i].fill(0.0)
-        if (apBufR[i].size < lenR) apBufR[i] = DoubleArray(lenR) else apBufR[i].fill(0.0)
-        apIdxL[i] = 0
-        apIdxR[i] = 0
+      preDelayLen = desiredPreDelay
+
+      val scale = sr / 44100.0
+      val spreadScaled = max(8, (stereoSpread * scale).roundToInt())
+
+      if (rateChanged) {
+        for (i in 0 until combCount) {
+          val lenL = max(64, (combBaseLengths[i] * scale).roundToInt())
+          val lenR = lenL + spreadScaled
+          combLenL[i] = lenL
+          combLenR[i] = lenR
+          if (combBufL[i].size < lenL) combBufL[i] = DoubleArray(lenL) else combBufL[i].fill(0.0)
+          if (combBufR[i].size < lenR) combBufR[i] = DoubleArray(lenR) else combBufR[i].fill(0.0)
+          combIdxL[i] = 0
+          combIdxR[i] = 0
+          combStoreL[i] = 0.0
+          combStoreR[i] = 0.0
+        }
+        for (i in 0 until apCount) {
+          val lenL = max(32, (allpassBaseLengths[i] * scale).roundToInt())
+          val lenR = lenL + spreadScaled
+          apLenL[i] = lenL
+          apLenR[i] = lenR
+          if (apBufL[i].size < lenL) apBufL[i] = DoubleArray(lenL) else apBufL[i].fill(0.0)
+          if (apBufR[i].size < lenR) apBufR[i] = DoubleArray(lenR) else apBufR[i].fill(0.0)
+          apIdxL[i] = 0
+          apIdxR[i] = 0
+        }
+      }
+
+      // Compute exact RT60-calibrated feedback per comb line so decay time stays identical at all sample rates
+      for (i in 0 until combCount) {
+        val delaySecL = combLenL[i].toDouble() / sr
+        val delaySecR = combLenR[i].toDouble() / sr
+        combFbL[i] = 10.0.pow(-3.0 * delaySecL / rt60Sec).coerceIn(0.45, 0.96)
+        combFbR[i] = 10.0.pow(-3.0 * delaySecR / rt60Sec).coerceIn(0.45, 0.96)
+      }
+
+      if (presetChanged || rateChanged) {
+        resetBuffersOnly()
       }
     }
 
-    fun reset() {
-      for (i in 0 until 4) {
+    private fun resetBuffersOnly() {
+      preDelayBufL.fill(0.0)
+      preDelayBufR.fill(0.0)
+      preDelayIdx = 0
+      hpfPrevInL = 0.0
+      hpfPrevOutL = 0.0
+      hpfPrevInR = 0.0
+      hpfPrevOutR = 0.0
+      for (i in 0 until combCount) {
         combBufL[i].fill(0.0)
         combBufR[i].fill(0.0)
         combIdxL[i] = 0
@@ -425,7 +504,7 @@ class VesperPcmDspEngine(
         combStoreL[i] = 0.0
         combStoreR[i] = 0.0
       }
-      for (i in 0 until 2) {
+      for (i in 0 until apCount) {
         apBufL[i].fill(0.0)
         apBufR[i].fill(0.0)
         apIdxL[i] = 0
@@ -433,56 +512,110 @@ class VesperPcmDspEngine(
       }
     }
 
+    fun reset() {
+      resetBuffersOnly()
+      wetSmooth = 0.0
+    }
+
     var outSampleL: Double = 0.0
     var outSampleR: Double = 0.0
 
     fun processStereoSample(inL: Double, inR: Double, wetMix: Double) {
-      val input = (inL + inR) * 0.018
-      var outL = 0.0
-      var outR = 0.0
+      wetSmooth += (wetMix - wetSmooth) * wetSmoothAlpha
 
-      for (i in 0 until 4) {
+      // 1-pole high-pass on reverb send so sub-bass & kick drums stay tight instead of muddying the tail
+      val hpL = hpfAlpha * (hpfPrevOutL + inL - hpfPrevInL)
+      hpfPrevInL = inL
+      hpfPrevOutL = if (abs(hpL) < 1e-18) 0.0 else hpL
+
+      val hpR = hpfAlpha * (hpfPrevOutR + inR - hpfPrevInR)
+      hpfPrevInR = inR
+      hpfPrevOutR = if (abs(hpR) < 1e-18) 0.0 else hpR
+
+      // Pre-delay ring buffer keeps dry vocals intimate and articulate before reverb blooms
+      val pdIdx = preDelayIdx
+      val preL = preDelayBufL[pdIdx]
+      val preR = preDelayBufR[pdIdx]
+      preDelayBufL[pdIdx] = hpL
+      preDelayBufR[pdIdx] = hpR
+      preDelayIdx = if (pdIdx + 1 >= preDelayLen) 0 else pdIdx + 1
+
+      // Wide stereo input with gentle cross-feed
+      val sendL = (preL * 0.80 + preR * 0.20) * inputScale
+      val sendR = (preR * 0.80 + preL * 0.20) * inputScale
+
+      var accL = 0.0
+      var accR = 0.0
+      val dA = dampAlpha
+      val dB = 1.0 - dA
+
+      for (i in 0 until combCount) {
         val idxL = combIdxL[i]
         val yL = combBufL[i][idxL]
-        val fL = yL * damp2 + combStoreL[i] * damp1
-        combStoreL[i] = fL
-        combBufL[i][idxL] = input + fL * feedback
+        val fL = yL * dA + combStoreL[i] * dB
+        combStoreL[i] = if (abs(fL) < 1e-18) 0.0 else fL
+        combBufL[i][idxL] = sendL + combStoreL[i] * combFbL[i]
         combIdxL[i] = if (idxL + 1 >= combLenL[i]) 0 else idxL + 1
-        outL += yL
+        accL += yL
 
         val idxR = combIdxR[i]
         val yR = combBufR[i][idxR]
-        val fR = yR * damp2 + combStoreR[i] * damp1
-        combStoreR[i] = fR
-        combBufR[i][idxR] = input + fR * feedback
+        val fR = yR * dA + combStoreR[i] * dB
+        combStoreR[i] = if (abs(fR) < 1e-18) 0.0 else fR
+        combBufR[i][idxR] = sendR + combStoreR[i] * combFbR[i]
         combIdxR[i] = if (idxR + 1 >= combLenR[i]) 0 else idxR + 1
-        outR += yR
+        accR += yR
       }
 
-      for (i in 0 until 2) {
+      // 4 series TRUE unity-magnitude Schroeder allpass diffusers per channel:
+      // H(z) = (z^-N - g) / (1 - g * z^-N), |H(e^jw)| == 1.0 across all frequencies
+      var outL = accL
+      var outR = accR
+      val g = allpassGain
+      for (i in 0 until apCount) {
         val idxL = apIdxL[i]
         val bufL = apBufL[i][idxL]
-        val yL = -outL + bufL
-        apBufL[i][idxL] = outL + bufL * 0.5
+        val wL = outL + g * bufL
+        outL = bufL - g * wL
+        apBufL[i][idxL] = if (abs(wL) < 1e-18) 0.0 else wL
         apIdxL[i] = if (idxL + 1 >= apLenL[i]) 0 else idxL + 1
-        outL = yL
 
         val idxR = apIdxR[i]
         val bufR = apBufR[i][idxR]
-        val yR = -outR + bufR
-        apBufR[i][idxR] = outR + bufR * 0.5
+        val wR = outR + g * bufR
+        outR = bufR - g * wR
+        apBufR[i][idxR] = if (abs(wR) < 1e-18) 0.0 else wR
         apIdxR[i] = if (idxR + 1 >= apLenR[i]) 0 else idxR + 1
-        outR = yR
       }
 
-      val dry = 1.0 - wetMix * 0.40
-      val wet = wetMix * 0.65
+      val wetNorm = (wetSmooth / 0.60).coerceIn(0.0, 1.0)
+      val dry = 1.0 - wetNorm * 0.22
+      val wet = wetNorm * 0.62 * wetTrim
       outSampleL = inL * dry + outL * wet
       outSampleR = inR * dry + outR * wet
     }
   }
 
-  private val reverbTank = SchroederReverbTank()
+  private val reverbTank = StudioReverbTank()
+  private var wasReverbActive = false
+
+  // Lock pitch to speed (pure analog tape/vinyl varispeed) when speed & pitch move in the same
+  // direction within 2.2 semitones — eliminates Android Sonic's watery WSOLA artifacts on
+  // Slowed + Reverb (0.85x, -2st) and Nightcore (1.2x, +3st).
+  private fun resolveEffectivePlaybackParams(cfg: DspConfig): Pair<Float, Float> {
+    val speed = (if (cfg.speed.isFinite()) cfg.speed else 1.0f).coerceIn(0.5f, 2.0f)
+    if (cfg.pureMode || !cfg.pitchSemitones.isFinite() || abs(cfg.pitchSemitones) <= 0.05f) {
+      return speed to 1.0f
+    }
+    val pitchSt = cfg.pitchSemitones.coerceIn(-12f, 12f)
+    val speedSt = (12.0 * kotlin.math.ln(speed.toDouble()) / kotlin.math.ln(2.0)).toFloat()
+    val sameDirection = (speed < 0.99f && pitchSt < 0f) || (speed > 1.01f && pitchSt > 0f)
+    if (sameDirection && abs(speedSt - pitchSt) <= 2.2f) {
+      return speed to speed
+    }
+    val pitchRatio = 2.0.pow(pitchSt.toDouble() / 12.0).toFloat().coerceIn(0.5f, 2.0f)
+    return speed to pitchRatio
+  }
 
   // Reusable PCM worker scratch buffers (eliminates per-chunk GC pauses during Hi-Res playback)
   private var scratchProcL = DoubleArray(4096)
@@ -795,13 +928,7 @@ class VesperPcmDspEngine(
     val prev = dspConfig
     dspConfig = next
     dspVersion += 1L
-    val rawSpeed = if (next.speed.isFinite()) next.speed else 1.0f
-    val clampedSpeed = rawSpeed.coerceIn(0.5f, 2.0f)
-    val clampedPitch = if (!next.pureMode && abs(next.pitchSemitones) > 0.05f && next.pitchSemitones.isFinite()) {
-      2.0.pow(next.pitchSemitones.toDouble() / 12.0).toFloat().coerceIn(0.5f, 2.0f)
-    } else {
-      1.0f
-    }
+    val (clampedSpeed, clampedPitch) = resolveEffectivePlaybackParams(next)
     val needsSonic = abs(clampedSpeed - 1.0f) > 0.005f || abs(clampedPitch - 1.0f) > 0.005f
     val returningToUnity =
       !needsSonic &&
@@ -919,6 +1046,16 @@ class VesperPcmDspEngine(
     } finally {
       controlLock.unlock()
     }
+  }
+
+  /**
+   * Releases the Direct NDK usbfs claim when playback pauses or loses audio focus so kernel
+   * snd_usb_audio immediately re-attaches and other apps get sound through the USB DAC.
+   */
+  fun releaseDirectUsbForPause(): Boolean {
+    if (!directUsbActive && !NativeUsbAudioEngine.isOpen()) return false
+    stopWorker(releaseTrack = true)
+    return true
   }
 
   fun seekTo(targetMs: Long) {
@@ -1190,12 +1327,7 @@ class VesperPcmDspEngine(
         } else if (pendingPlaybackParamsUpdate && audioTrack != null && !directUsbActive) {
           pendingPlaybackParamsUpdate = false
           val cfgNow = dspConfig
-          val targetSpd = (if (cfgNow.speed.isFinite()) cfgNow.speed else 1.0f).coerceIn(0.5f, 2.0f)
-          val targetPitch = if (!cfgNow.pureMode && abs(cfgNow.pitchSemitones) > 0.05f && cfgNow.pitchSemitones.isFinite()) {
-            2.0.pow(cfgNow.pitchSemitones.toDouble() / 12.0).toFloat().coerceIn(0.5f, 2.0f)
-          } else {
-            1.0f
-          }
+          val (targetSpd, targetPitch) = resolveEffectivePlaybackParams(cfgNow)
           val atNow = audioTrack
           if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && atNow != null && atNow.state == AudioTrack.STATE_INITIALIZED) {
             try {
@@ -1493,12 +1625,7 @@ class VesperPcmDspEngine(
     val isUsbDev = hasAlsaUsb || (hasPhysicalUsb && (directUsbActive || isDirectUsbIntent))
     val targetRate = chooseTargetSampleRate(sourceSampleRate, cfg, dev)
 
-    val nextSpeed = (if (cfg.speed.isFinite()) cfg.speed else 1.0f).coerceIn(0.5f, 2.0f)
-    val nextPitch = if (!cfg.pureMode && abs(cfg.pitchSemitones) > 0.05f && cfg.pitchSemitones.isFinite()) {
-      2.0.pow(cfg.pitchSemitones.toDouble() / 12.0).toFloat().coerceIn(0.5f, 2.0f)
-    } else {
-      1.0f
-    }
+    val (nextSpeed, nextPitch) = resolveEffectivePlaybackParams(cfg)
     val needsSonic = abs(nextSpeed - 1.0f) > 0.005f || abs(nextPitch - 1.0f) > 0.005f
     // Reserve direct 24/32-bit OS mixer bypass strictly for external USB-C DAC hardware when Sonic TSM is inactive.
     val wantBitPerfectDriver =
@@ -2143,8 +2270,12 @@ class VesperPcmDspEngine(
     val vocalAlpha = (2.0 * PI * 165.0) / (2.0 * PI * 165.0 + sourceSampleRate)
     val karaokeActive = !cfg.pureMode && !cfg.monoMode && cfg.vocalRemoverEnabled
     if (reverbActive) {
+      if (!wasReverbActive) {
+        reverbTank.reset()
+      }
       reverbTank.configure(sourceSampleRate, cfg.reverbPreset)
     }
+    wasReverbActive = reverbActive
     var sumSqL = 0.0
     var sumSqR = 0.0
     var maxAbsL = 0.0
@@ -2883,10 +3014,10 @@ class VesperPcmDspEngine(
         resamplerQuality = obj.optString("resamplerQuality", "sox-high"),
         nightListeningEnabled = obj.optBoolean("nightListeningEnabled", false),
         pcmDitherMode = obj.optString("pcmDitherMode", "off"),
-        ignoreAudioFocus = obj.optBoolean("ignoreAudioFocus", true),
+        ignoreAudioFocus = obj.optBoolean("ignoreAudioFocus", false),
         otherAppAudioMode = obj.optString(
           "otherAppAudioMode",
-          if (obj.optBoolean("ignoreAudioFocus", true)) "ignore" else "pause"
+          if (obj.optBoolean("ignoreAudioFocus", false)) "ignore" else "pause"
         )
       )
     }
